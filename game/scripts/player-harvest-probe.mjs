@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { possessResident } from './select-resident.mjs';
 import { tsImport } from 'tsx/esm/api';
@@ -11,6 +12,7 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const unit = vector => vector.map(value => value / Math.hypot(...vector));
 
 export default async function playerHarvest(play) {
+  await enterWorld(play);
   const { page } = play;
   const read = () => play.state(READ);
   const advance = (seconds=.25) => play.advance(seconds, {read:READ,stepSeconds:.05});
@@ -40,7 +42,7 @@ export default async function playerHarvest(play) {
   voxel.trees.push(tree);
   const data = JSON.stringify({version:2,voxel:JSON.stringify(voxel),colony:fixture});
   await page.evaluate(({key,value})=>localStorage.setItem(key,value),{key:SAVE,value:data});
-  await play.reload();
+  await reloadWorld(play);
   const initial = await play.waitFor(s=>s.seed===world.seed && s.colony?.colonists.length, {read:READ,timeoutMs:10000});
   const project = ({camera:{target,eye}}, point) => {
     const forward = unit(target.map((value,i)=>value-eye[i]));
@@ -185,7 +187,7 @@ export default async function playerHarvest(play) {
     return voxel?.edits?.length>=count && voxel.trees?.some(tree=>tree.id===treeId)===false
       && resident?.bag.some(item=>item?.resource==='steel');
   },{key:SAVE,count:(await read()).edits,id:residentId,treeId:tree.id},{timeout:10000});
-  await play.reload();
+  await reloadWorld(play);
   const restored=await play.waitFor(s=>s.seed===world.seed && s.colony.colonists.find(person=>person.id===residentId)?.bag.some(item=>item?.resource==='steel'),{read:READ,timeoutMs:10000});
   assert.equal(restored.minerals.steelOre.cells,initial.minerals.steelOre.cells-1);
   assert.ok(restored.colony.crops.some(crop => crop.planted && crop.kind === 'tomato' && crop.x === seedNear[0] && crop.z === seedNear[2]));

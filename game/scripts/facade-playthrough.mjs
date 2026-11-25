@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 import { possessResident } from './select-resident.mjs';
 // Official owner-browser acceptance: imported terrain contains no architectural source nodes.
 // All walls, entrances, extensions and removals below are ordinary player mouse input.
@@ -30,6 +31,7 @@ export function createFacadeTerrainFixture() {
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
 export default async function facadePlaythrough(play) {
+  await enterWorld(play);
   const read = () => play.state(READ);
   const wait = predicate => play.waitFor(predicate, { read: READ, timeoutMs: 15_000 });
   const advance = seconds => play.advance(seconds, { read: READ, stepSeconds: .05 });
@@ -199,7 +201,7 @@ export default async function facadePlaythrough(play) {
         return data.version === 2 && voxel.seed === seed && voxel.facadeLayout?.version === 2 && voxel.facadeLayout.groups.length > 0;
       } catch { return false; }
     }, { key: SAVE_KEY, seed: SEED }, { timeout: 12_000 });
-    await play.reload();
+    await reloadWorld(play);
     await wait(s => s.seed === SEED && s.edits === before.edits && s.pcg?.layout && layout(s) === expected);
     const state = await settled(); assert.equal(architecture(state), expectedFeatures); noEntranceOverlap(state);
     await sandbox(); assert.equal((await read()).undo, false);

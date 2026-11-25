@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
 import { possessResident } from './select-resident.mjs';
@@ -9,6 +10,7 @@ const SAVE = 'homestead.colony.v2';
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
 export default async function cropCardsProbe(play) {
+  await enterWorld(play);
   const { page } = play;
   const wait = predicate => play.waitFor(predicate, { read: READ, timeoutMs: 12_000 });
   const advance = seconds => play.advance(seconds, { read: READ, stepSeconds: .1 });
@@ -34,7 +36,7 @@ export default async function cropCardsProbe(play) {
   await page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
     key: SAVE, value: JSON.stringify({ version: 2, voxel: world.serialize(), colony: fixture }),
   });
-  await play.reload();
+  await reloadWorld(play);
 
   const lookAtFarm = async () => {
     await play.keyboard.press('KeyF');
@@ -101,7 +103,7 @@ export default async function cropCardsProbe(play) {
       const save = JSON.parse(localStorage.getItem(key) ?? 'null');
       return save?.colony.crops.find(crop => crop.id === id)?.growth >= .4;
     }, { key: SAVE, id }, { timeout: 12_000 });
-    await play.reload();
+    await reloadWorld(play);
     const restored = await wait(s => s.seed === world.seed && byId(s)?.growth >= .4);
     assert.equal(byId(restored, untouched).planted, false);
     await lookAtFarm();

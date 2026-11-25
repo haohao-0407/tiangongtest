@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
 
@@ -8,6 +9,7 @@ const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
 const unit=a=>a.map(n=>n/Math.hypot(...a));
 
 export default async function possessionProbe(play){
+  await enterWorld(play);
   const {page}=play;
   const read=()=>play.state(READ);
   const advance=(seconds=.35)=>play.advance(seconds,{read:READ,stepSeconds:.05});
@@ -120,7 +122,7 @@ export default async function possessionProbe(play){
     const data=JSON.parse(localStorage.getItem(key)??'null')?.colony;
     return data?.version===3 && data.colonists.find(person=>person.id===id)?.bagSelected===8;
   },{id:second.id,key:SAVE},{timeout:12000});
-  await play.reload();
+  await reloadWorld(play);
   const restored=await wait(s=>resident(s,second.id)?.bag[8]?.resource==='hammer');
   assert.equal(restored.player,null);
   assert.deepEqual(resident(restored,first.id).position,departed.position);
@@ -140,7 +142,7 @@ export default async function possessionProbe(play){
   }
   old.colonists[1].bag=[{resource:'stone',count:3}];
   await page.evaluate(({key,value})=>localStorage.setItem(key,value),{key:SAVE,value:JSON.stringify({version:2,voxel:oldWorld.serialize(),colony:old})});
-  await play.reload();
+  await reloadWorld(play);
   const migrated=await wait(s=>s.seed===oldWorld.seed&&s.colony.chests.some(chest=>chest.id==='chest-legacy-player'));
   const legacy=migrated.colony.chests.find(chest=>chest.id==='chest-legacy-player');
   assert.deepEqual(legacy.slots.slice(0,2),old.playerBag.slice(0,2));

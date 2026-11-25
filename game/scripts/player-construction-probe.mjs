@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { possessResident } from './select-resident.mjs';
 
@@ -7,6 +8,7 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const unit = (vector) => vector.map(value => value / Math.hypot(...vector));
 
 export default async function playerConstruction(play) {
+  await enterWorld(play);
   const read = () => play.state(READ);
   const advance = (seconds = .4) => play.advance(seconds, { read: READ, stepSeconds: .05 });
   const project = (state, position) => {
@@ -101,7 +103,7 @@ export default async function playerConstruction(play) {
     const stored = JSON.parse(localStorage.getItem('homestead.colony.v2') ?? 'null');
     return stored?.colony.buildings.some(building => building.id === id && building.complete);
   }, blueprint.id, { timeout: 8500 });
-  await play.reload();
+  await reloadWorld(play);
   const restored = await play.waitFor(s => s.colony?.buildings.some(building => building.id === blueprint.id && building.complete),
     { read: READ, timeoutMs: 10000 });
   assert.deepEqual(restored.colony.colonists.find(person=>person.id===builderId).bag[0], { resource: 'hammer', count: 1 });

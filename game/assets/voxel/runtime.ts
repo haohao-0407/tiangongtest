@@ -75,6 +75,7 @@ export const voxelGame: Plugin.Object<{ readonly environment?: string; evening:s
       let unregister: (() => void) | undefined;
       let receive: (event: MessageEvent) => void = () => {};
       let selected = 5, mode: 'build' | 'remove' = 'build', uiHover = false;
+      let opening = false;
       // 右键拖动平移：水平和垂直各自可反转，灵敏度可调（都在暂停 → 设置里）
       let invertPanX = false, invertPanY = false, panSensitivity = 0.009;
       const vitals = { maxHealth: 100, stamina: 100, maxStamina: 100 };
@@ -441,6 +442,36 @@ export const voxelGame: Plugin.Object<{ readonly environment?: string; evening:s
         buildRotation = (buildRotation + 1) % 4; hoverKey = ''; previewKey = '';
         status = `朝向 ${['北','东','南','西'][buildRotation]} · 点击放置，R 继续旋转`; refreshState = true;
       };
+      const toggleView = (leftDown: boolean) => {
+        if (viewMode==='god') {
+          const resident=tool==='inspect' ? colony.possessColonist(colonyState.selectedColonistId) : null;
+          if(!resident){status='左键选中村民，再按 R 附身';}
+          else {
+            godReturn={target:[...target],yaw,pitch,distance};
+            viewMode='character';followId=resident.id;
+            [player.x,player.y,player.z]=resident.position;
+            player.y=pcgView.walkHeight(player.x,player.z,player.y);
+            player.facing=resident.facing;player.vy=0;player.grounded=true;player.moving=false;
+            vitals.stamina=resident.stamina;
+            yaw=player.facing+Math.PI; pitch=.36; distance=12;
+            target=[player.x,player.y+1.1,player.z];
+            status='已附身'+resident.name+' · 再按 R 返回俯视';
+            selectedBuildingId=null;selectedTreeId=null;hoverKey='';
+            waitForLeftRelease=leftDown;
+            colonyState=colony.snapshot();
+          }
+        } else {
+          const ground=groundUnder(player.x,player.z,player.y+.01,Infinity);
+          colony.updateControlledPose([player.x,ground>=1?ground:player.y,player.z],player.facing,vitals.stamina);
+          colony.releaseControl();
+          viewMode='god';followId=null;
+          target=[...godReturn.target];yaw=godReturn.yaw;pitch=godReturn.pitch;distance=godReturn.distance;
+          status='已返回俯视 · 左键选中村民，按 R 附身';
+          demolitionHint=null;destructionProgress=null;hoverKey='';
+          colonyState=colony.snapshot();
+        }
+        refreshState = true;
+      };
       const cancelStroke = () => { stroke = null; terrainView.clearPreview(); previewKey = ''; terrainPreview = { cells: 0, cut: 0, fill: 0 }; };
       const finishStroke = () => {
         if (!stroke) return;
@@ -485,6 +516,11 @@ export const voxelGame: Plugin.Object<{ readonly environment?: string; evening:s
       receive = (event: MessageEvent) => {
         const c = event.data;
         if (stopped || c?.type !== 'voxel:command') return;
+        if (c.action === 'opening') {
+          opening = c.value === true;
+          if (!opening) { uiHover = false; waitForLeftRelease = true; }
+          return;
+        }
         if (colony.finale && !['save','load','reset','hover'].includes(c.action)) return;
         try {
           if (c.action === 'select' && PALETTE.includes(c.block)) { selected = c.block; mode = 'build'; tool = 'sandbox:build'; execute({action:'speed',value:0}); status = `沙盒 · 已选择 ${BLOCKS[selected]!.name}`; }
@@ -538,6 +574,14 @@ export const voxelGame: Plugin.Object<{ readonly environment?: string; evening:s
             refreshState = true;
           }
 
+          if (c.action === 'toggle-view') toggleView(true);
+          if (c.action === 'focus-chest' || c.action === 'focus-pile') {
+            const site = c.action === 'focus-chest' ? colonyState.chests.find(chest => chest.id === c.id) : colonyState.items.find(item => item.resource === c.resource && item.amount > 0);
+            if (site && viewMode === 'god') {
+              focusTarget = [site.x + 0.5, target[1], site.z + 0.5]; status = c.action === 'focus-chest' ? '镜头已对准木箱' : '镜头已对准地面物资';
+            } else status = '在上帝视角定位现存物资';
+            refreshState = true;
+          }
           if (c.action === 'focus') {
             const kind = String(c.resource || '');
             const want = PRODUCER_OF[kind];
@@ -589,7 +633,8 @@ export const voxelGame: Plugin.Object<{ readonly environment?: string; evening:s
           const input = world.getResource<InputSnapshot>(INPUT_SNAPSHOT_RESOURCE_KEY);
           const dt = Math.min(world.getResource(Time).delta, 0.1);
           const constructionId = colony.playerConstructionId;
-          colony.tick(dt); publishElapsed += dt; simViewElapsed += dt;
+          if (!opening) colony.tick(dt);
+          publishElapsed += dt; simViewElapsed += dt;
           const finale=colony.finale;
           if (finale && !beforeFinale) {
             beforeFinale={target:[...target],yaw,pitch,distance,resident:followId};
@@ -690,43 +735,14 @@ export const voxelGame: Plugin.Object<{ readonly environment?: string; evening:s
             }
             screenBlend=finale.phase==='show'?smooth((finale.elapsed-(FINALE_SECONDS-.75))/.75)
               :finale.phase==='departing'?1-smooth(finale.elapsed/1.1):0;
-          } else if (input) {
+          } else if (input && !opening) {
             const k = input.keyboard;
             const dx = Number(k.downCode('KeyD') || k.downCode('ArrowRight')) - Number(k.downCode('KeyA') || k.downCode('ArrowLeft'));
             const dz = Number(k.downCode('KeyS') || k.downCode('ArrowDown')) - Number(k.downCode('KeyW') || k.downCode('ArrowUp'));
 
             // ---- R 切换视角 ----
             if (k.justPressedCode('KeyR') && tool.startsWith('build:')) rotateBuild();
-            else if (k.justPressedCode('KeyR')) {
-              if (viewMode==='god') {
-                const resident=tool==='inspect' ? colony.possessColonist(colonyState.selectedColonistId) : null;
-                if(!resident){status='左键选中村民，再按 R 附身';}
-                else {
-                  godReturn={target:[...target],yaw,pitch,distance};
-                  viewMode='character';followId=resident.id;
-                  [player.x,player.y,player.z]=resident.position;
-                  player.y=pcgView.walkHeight(player.x,player.z,player.y);
-                  player.facing=resident.facing;player.vy=0;player.grounded=true;player.moving=false;
-                  vitals.stamina=resident.stamina;
-                  yaw=player.facing+Math.PI; pitch=.36; distance=12;
-                  target=[player.x,player.y+1.1,player.z];
-                  status='已附身'+resident.name+' · 再按 R 返回俯视';
-                  selectedBuildingId=null;selectedTreeId=null;hoverKey='';
-                  waitForLeftRelease=input.mouse.button(0);
-                  colonyState=colony.snapshot();
-                }
-              } else {
-                const ground=groundUnder(player.x,player.z,player.y+.01,Infinity);
-                colony.updateControlledPose([player.x,ground>=1?ground:player.y,player.z],player.facing,vitals.stamina);
-                colony.releaseControl();
-                viewMode='god';followId=null;
-                target=[...godReturn.target];yaw=godReturn.yaw;pitch=godReturn.pitch;distance=godReturn.distance;
-                status='已返回俯视 · 左键选中村民，按 R 附身';
-                demolitionHint=null;destructionProgress=null;hoverKey='';
-                colonyState=colony.snapshot();
-              }
-              refreshState = true;
-            }
+            else if (k.justPressedCode('KeyR')) toggleView(input.mouse.button(0));
 
             if (viewMode === 'character') {
               // 角色视角 = 玩家本人。WASD 相对相机朝向移动，空格跳跃。
@@ -859,7 +875,7 @@ export const voxelGame: Plugin.Object<{ readonly environment?: string; evening:s
           if (!input?.mouse.button(0) || input.mouse.justReleased(0)) waitForLeftRelease = false;
           let nextDemolitionHint: string | null = null;
           let nextDestructionProgress: number | null = null;
-          if (input && !uiHover && !colony.finale) {
+          if (input && !opening && !uiHover && !colony.finale) {
             const k = input.keyboard, ctrl = k.downCode('ControlLeft') || k.downCode('ControlRight') || k.downCode('MetaLeft') || k.downCode('MetaRight');
             const sandbox = tool.startsWith('sandbox:');
             if (sandbox && ctrl && k.justPressedCode('KeyZ')) editHistory(false);

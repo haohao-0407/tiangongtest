@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
 import { possessResident, selectResident } from './select-resident.mjs';
@@ -9,6 +10,7 @@ const SAVE = 'homestead.colony.v2';
 const TEXTURED = SUPPLY_TYPES;
 
 export default async function supplyItems(play) {
+  await enterWorld(play);
   const { page } = play;
   const read = () => play.state(READ);
   const wait = predicate => play.waitFor(predicate, { read: READ, timeoutMs: 12000 });
@@ -39,7 +41,7 @@ export default async function supplyItems(play) {
     await page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
       key: SAVE, value: JSON.stringify({ version: 2, voxel: world.serialize(), colony: oldSave }),
     });
-    await play.reload();
+    await reloadWorld(play);
     const upgraded = await wait(state => state.colony?.speed === 0);
     for (const resource of SUPPLY_TYPES) assert.equal(upgraded.colony.resources[resource], resource === 'flour' ? 4 : 10, resource);
   });
@@ -96,7 +98,7 @@ export default async function supplyItems(play) {
       return colony?.resources.pork === 7 && colony.colonists.find(person => person.id === id)?.bag
         .some(item => item?.resource === 'pork' && item.count === 3);
     }, { key: SAVE, id: residentId }, { timeout: 10000 });
-    await play.reload();
+    await reloadWorld(play);
     const restored = await wait(state => state.colony?.resources.pork === 7 && porkSlot(state) >= 0);
     assert.equal(restored.colony.resources.flour, 4);
     await possessResident(play, residentId);

@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 // Official owner-browser acceptance. Every mutation is an ordinary player input.
 // pnpm exec forgeax project play scripts/terrain-playthrough.mjs --require-ui --json
 // Keep the default 1280x720,1280x600 viewports: the final gate checks both layouts.
@@ -14,6 +15,7 @@ const unit = (a) => a.map((n) => n / Math.hypot(...a));
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
 export default async function terrainPlaythrough(play) {
+  await enterWorld(play);
   const read = () => play.state(READ);
   const wait = (predicate) => play.waitFor(predicate, { read: READ, timeoutMs: 10_000 });
   const control = (id) => play.page.locator(`[data-testid="${id}"]`);
@@ -346,7 +348,7 @@ export default async function terrainPlaythrough(play) {
     await clearMapUi();
     await openPanel('plan', 'tool-level');
     await capture('terrain-10-unfinished-foundation-restored-from-save');
-    await play.reload();
+    await reloadWorld(play);
     const restored = await wait((s) => s.colony?.time === baseline.colony.time && !!buildingBy(s, foundation.id) && s.colony.speed === 0);
     assert.deepEqual(clone(restored.colony), baseline.colony, 'Browser reload preserves the same unfinished groundwork.');
     assert.deepEqual(restored.worldSize, baseline.worldSize);
@@ -372,7 +374,7 @@ export default async function terrainPlaythrough(play) {
     await play.page.locator('#settings-toggle').click();
     await play.page.locator('#save').click();
     await play.page.locator('#save-status').filter({ hasText: '手动存档已保存到本机' }).waitFor({ state: 'visible' });
-    await play.reload();
+    await reloadWorld(play);
     await wait((s) => buildingBy(s, foundation.id)?.complete && s.colony.speed === 0);
     await clearMapUi();
     await checkHeights(foundation.plot, foundation.target);

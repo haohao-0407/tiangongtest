@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 // Official owner-browser acceptance. All mutations use normal player controls.
 // pnpm exec forgeax project play scripts/multiblock-playthrough.mjs --require-ui --json
 import assert from 'node:assert/strict';
@@ -11,6 +12,7 @@ const unit = (a) => a.map((n) => n / Math.hypot(...a));
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
 export default async function multiblockPlaythrough(play) {
+  await enterWorld(play);
   const read = () => play.state(READ);
   const wait = (predicate) => play.waitFor(predicate, { read: READ, timeoutMs: 10_000 });
   const control = (id) => play.page.locator(`[data-testid="${id}"]`);
@@ -258,7 +260,7 @@ export default async function multiblockPlaythrough(play) {
     assert.deepEqual(clone(loaded.colony.buildings), baseline.buildings, 'Manual load restores every complete multi-part building.');
     await clearMapUi();
     await capture('multiblock-08-open-door-and-rotated-beds-restored');
-    await play.reload();
+    await reloadWorld(play);
     const restored = await wait((state) => state.colony?.time === baseline.time && buildingBy(state, doorId)?.doorOpen === true && state.colony.speed === 0);
     assert.deepEqual(clone(restored.colony.buildings), baseline.buildings, 'Browser reload preserves all building parts, rotations, and open state.');
     await clearMapUi();

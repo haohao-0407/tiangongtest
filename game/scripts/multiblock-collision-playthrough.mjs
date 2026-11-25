@@ -1,3 +1,4 @@
+import { enterWorld } from './enter-world.mjs';
 import { possessResident } from './select-resident.mjs';
 // A real player, real resident-built door, and real movement inputs.
 // pnpm exec forgeax project play scripts/multiblock-collision-playthrough.mjs --require-ui --json
@@ -11,6 +12,7 @@ const unit = (a) => a.map((n) => n / Math.hypot(...a));
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
 export default async function multiblockCollisionPlaythrough(play) {
+  await enterWorld(play);
   const read = () => play.state(READ);
   const wait = (predicate) => play.waitFor(predicate, { read: READ, timeoutMs: 10_000 });
   const control = (id) => play.page.locator(`[data-testid="${id}"]`);

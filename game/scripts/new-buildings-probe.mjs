@@ -1,7 +1,9 @@
+import { enterWorld } from './enter-world.mjs';
 // 新导入的 33 个建筑能不能放、能不能画出来。
 const READ = 'voxel.world';
 
 export default async function newBuildings(play) {
+  await enterWorld(play);
   const advance = (s) => play.advance(s, { read: READ, stepSeconds: 0.05 });
   await advance(1.0);
 

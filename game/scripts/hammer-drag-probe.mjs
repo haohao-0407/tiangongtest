@@ -1,8 +1,10 @@
+import { enterWorld } from './enter-world.mjs';
 import { possessResident } from './select-resident.mjs';
 // 锤子应该和普通物品一样能拖。之前它被特殊分支绕过：UI 没挂拖放、引擎也拒收。
 const READ = 'voxel.world';
 
 export default async function hammerDrag(play) {
+  await enterWorld(play);
   const advance = (s) => play.advance(s, { read: READ, stepSeconds: 0.05 });
   await advance(1.0);
   // 快捷栏只在角色视角显示

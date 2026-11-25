@@ -1,8 +1,10 @@
+import { enterWorld } from './enter-world.mjs';
 import { possessResident } from './select-resident.mjs';
 // 云影：玩家视角下能看到贴地的暗斑，并且会随时间漂移。
 const READ = 'voxel.world';
 
 export default async function cloudShadow(play) {
+  await enterWorld(play);
   const advance = (s) => play.advance(s, { read: READ, stepSeconds: 0.05 });
   await advance(1.0);
   await possessResident(play);

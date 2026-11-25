@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 // Sandbox regression through the official owner browser and ordinary player input.
 // Run: pnpm exec forgeax project play scripts/sandbox-playthrough.mjs --require-ui --json
 import assert from 'node:assert/strict';
@@ -14,6 +15,7 @@ const distance = (a, b) => Math.hypot(...a.map((value, index) => value - b[index
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
 export default async function sandboxPlaythrough(play) {
+  await enterWorld(play);
   const read = () => play.state(READ);
   const wait = predicate => play.waitFor(predicate, { read: READ, timeoutMs: 10_000 });
   const control = id => play.page.locator(`[data-testid="${id}"]`);
@@ -205,7 +207,7 @@ export default async function sandboxPlaythrough(play) {
     const snapshot = await play.page.evaluate(key => localStorage.getItem(key), SAVE_KEY);
     assert.ok(snapshot);
     await capture('sandbox-11-autosaved-v2-world');
-    await play.reload();
+    await reloadWorld(play);
     const restored = await wait(s => s.seed === beforeReload.seed && s.edits === beforeReload.edits);
     assert.equal(restored.nonAirCount, beforeReload.nonAirCount);
     assert.equal(restored.colony.speed, 0);

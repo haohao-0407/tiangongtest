@@ -1,3 +1,4 @@
+import { enterWorld } from './enter-world.mjs';
 /**
  * 作物近景探针：切到角色视角看白菜，检查白边是否消失。
  *
@@ -9,6 +10,7 @@ const READ = 'voxel.world';
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
 export default async function cropCloseup(play) {
+  await enterWorld(play);
   const read = () => play.state(READ);
   const advance = (seconds) => play.advance(seconds, { read: READ, stepSeconds: 0.1 });
 

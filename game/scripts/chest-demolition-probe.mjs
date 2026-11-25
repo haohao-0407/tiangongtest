@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
 import { possessResident } from './select-resident.mjs';
@@ -8,6 +9,7 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const unit = vector => vector.map(value => value / Math.hypot(...vector));
 
 export default async function chestDemolition(play) {
+  await enterWorld(play);
   const { page } = play;
   const read = () => play.state(READ);
   const advance = (seconds = .4) => play.advance(seconds, { read: READ, stepSeconds: .05 });
@@ -38,7 +40,7 @@ export default async function chestDemolition(play) {
   }
   fixture.speed=0;
   await page.evaluate(data=>localStorage.setItem('homestead.colony.v2',data),JSON.stringify({version:2,voxel:world.serialize(),colony:fixture}));
-  await play.reload();
+  await reloadWorld(play);
   await play.waitFor(s=>s.colony.speed===0&&s.colony.colonists[0].position[0]===125.5,{read:READ,timeoutMs:10000});
 
   await page.locator('[data-menu="sandbox"]').click();
@@ -113,7 +115,7 @@ export default async function chestDemolition(play) {
     const saved = JSON.parse(localStorage.getItem('homestead.colony.v2') ?? 'null')?.colony;
     return saved?.jobs.some(job => job.type === 'demolish' && job.targetId === id);
   }, chest.id, {timeout:10000});
-  await play.reload();
+  await reloadWorld(play);
   const restored = await play.waitFor(s => s.colony.speed === 0 && !!order(s), {read:READ,timeoutMs:10000});
   assert.equal(order(restored).id, order(queued).id);
   assert.equal(restored.colony.chests.find(box => box.id === chest.id).slots[0].resource, 'hammer');

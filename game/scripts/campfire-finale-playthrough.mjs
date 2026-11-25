@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
 
@@ -30,6 +31,7 @@ function settlement(){
 }
 
 export default async function finale(play){
+  await enterWorld(play);
   const {page}=play;
   const read=()=>play.state(READ);
   const wait=p=>play.waitFor(p,{read:READ,timeoutMs:12000});
@@ -44,7 +46,7 @@ export default async function finale(play){
   const capture=async name=>assert.equal((await play.screenshot(name)).rendered,true);
   await wait(s=>s.colony?.colonists.length>0);
   await page.evaluate(({key,fixture})=>localStorage.setItem(key,JSON.stringify(fixture)),{key:SAVE,fixture:settlement()});
-  await play.reload();
+  await reloadWorld(play);
   await wait(s=>s.seed==='plaza-acceptance'&&s.colony.speed===0);
   await play.step('空仓从建造目录放置晚会广场',async()=>{
     await button('menu-build').click();
@@ -96,7 +98,7 @@ export default async function finale(play){
       const saved=JSON.parse(localStorage.getItem(key));
       return saved?.colony?.buildings.some(b=>b.kind==='campfirePlaza'&&b.complete)&&!saved.colony.finale;
     },SAVE,{timeout:16000});
-    await play.reload();
+    await reloadWorld(play);
     const loaded=await wait(s=>s.seed==='plaza-acceptance'&&s.colony.buildings[0]?.complete);
     assert.equal(loaded.colony.finale,undefined);
     await capture('plaza-completed-after-reload');

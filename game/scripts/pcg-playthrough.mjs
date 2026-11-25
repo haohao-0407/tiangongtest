@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 import { possessResident } from './select-resident.mjs';
 // Structural PCG acceptance in ForgeAX's owner browser.
 // The fixture is an ordinary imported terrain save with NO Road/Brick nodes.
@@ -34,6 +35,7 @@ export function createTerrainFixture() {
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
 export default async function pcgPlaythrough(play) {
+  await enterWorld(play);
   const read = () => play.state(READ);
   const wait = predicate => play.waitFor(predicate, { read: READ, timeoutMs: 15_000 });
   const advance = seconds => play.advance(seconds, { read: READ, stepSeconds: 0.05 });
@@ -269,7 +271,7 @@ export default async function pcgPlaythrough(play) {
     }, { key: SAVE_KEY, seed: SEED }, { timeout: 12_000 });
     const snapshot = await play.page.evaluate(key => localStorage.getItem(key), SAVE_KEY);
     assert.ok(snapshot);
-    await play.reload();
+    await reloadWorld(play);
     await wait(s => s.seed === SEED && s.edits === before.edits && s.pcg?.windows === expected.windows && s.pcg?.stairs === expected.stairs);
     await settled();
     const restored = await read();

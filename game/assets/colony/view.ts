@@ -1,3 +1,4 @@
+import { CLOUD_CLUSTER } from './cloud-shape.ts';
 import type { World, EntityHandle } from '@forgeax/engine/ecs';
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import { createBoxGeometry } from '@forgeax/engine/geometry';
@@ -119,20 +120,13 @@ export class ColonyView {
     // 每片云由几个错开的小块拼出来。
     // 单个矩形投出来的影子是规整的方块，一眼就看出是几何体；
     // 错开叠一叠，轮廓才有起伏，像真的云。
-    const CLUSTER:[number,number,number,number][]=[
-      // 相对偏移, 相对尺寸
-      [0,0,1,1],
-      [0.58,0.16,0.52,0.66],
-      [-0.46,-0.26,0.46,0.6],
-      [0.06,-0.52,0.42,0.46],
-    ];
     const parts:Part[]=[];
     for(const [bx,bz,bw,bd]of SHAPES){
       // 云在世界里飘。用取模让它们绕地图循环，否则跑几个小时后全飘出地图。
       const wrap=(v:number)=>((v%256)+256)%256;
       const x=wrap(CX+bx+time*DRIFT_X);
       const z=wrap(CZ+bz+time*DRIFT_Z);
-      for(const [ox,oz,sw,sd]of CLUSTER){
+      for(const [ox,oz,sw,sd]of CLOUD_CLUSTER){
         parts.push({
           p:[x+ox*bw,CLOUD_Y+(ox+oz)*0.8,z+oz*bd],
           s:[bw*sw,0.6,bd*sd],

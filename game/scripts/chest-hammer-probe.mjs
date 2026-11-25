@@ -1,9 +1,11 @@
+import { enterWorld } from './enter-world.mjs';
 // 锤子放进木箱后，木箱面板必须还能正常显示。
 // 之前的崩法：排序里 RESOURCE_NAMES['hammer'] 是 undefined，.localeCompare 抛异常，
 // 整个 draw() 挂掉，面板只剩一条空条。
 const READ = 'voxel.world';
 
 export default async function chestWithHammer(play) {
+  await enterWorld(play);
   const advance = (s) => play.advance(s, { read: READ, stepSeconds: 0.05 });
   await advance(1.0);
 

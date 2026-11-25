@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 // 玩家角色 + 双视角验收探针。
 // Run from the game root:
 //   pnpm exec forgeax project play scripts/dual-view-probe.mjs --require-ui --json
@@ -11,6 +12,7 @@ const READ = 'voxel.world';
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
 export default async function dualViewProbe(play) {
+  await enterWorld(play);
   const read = () => play.state(READ);
   const advance = (seconds) => play.advance(seconds, { read: READ, stepSeconds: 0.05 });
   const controllerId=(await read()).colony.colonists[0].id;
@@ -696,7 +698,7 @@ export default async function dualViewProbe(play) {
     const stored = JSON.parse(localStorage.getItem('homestead.colony.v2') ?? 'null');
     return stored?.colony.buildings.some(building => building.id === id && building.storage);
   }, second.id, { timeout: 8500 });
-  await play.reload();
+  await reloadWorld(play);
   const restored = await play.waitFor(s => s.colony?.chests.length === 2 && s.colony.speed === 0, { read: READ, timeoutMs: 10_000 });
   assert.deepEqual(restored.colony.chests, placed.colony.chests);
   assert.deepEqual(follower(restored).bag, follower(placed).bag);

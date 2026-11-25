@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
 import { createFacadeTerrainFixture } from './facade-playthrough.mjs';
@@ -11,6 +12,7 @@ const groups = {
 };
 
 export default async function buildingModels(play) {
+  await enterWorld(play);
   const read = 'voxel.world';
   const advance = () => play.advance(.25, {read, stepSeconds:.05});
   const wait = predicate => play.waitFor(predicate, {read, timeoutMs:15000});
@@ -77,7 +79,7 @@ export default async function buildingModels(play) {
       await play.page.locator('[data-menu="inspect"]').click();
     }
   }
-  await play.reload();
+  await reloadWorld(play);
   await wait(s => s.colony.buildings[0]?.id === 'model-agriculture-0');
   assert.equal(verified.size,36);
   return {models:[...verified],restored:true};

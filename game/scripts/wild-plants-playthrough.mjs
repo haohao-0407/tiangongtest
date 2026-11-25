@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
 
@@ -6,6 +7,7 @@ const { WILD_PLANT_KINDS, visibleWildPlants } = await tsImport('../assets/voxel/
 const read = 'voxel.world';
 
 export default async function wildPlantsPlaythrough(play) {
+  await enterWorld(play);
   const ready = () => play.waitFor(s => WILD_PLANT_KINDS.every(k => s.wildPlants?.[k] > 0), { read });
   const state = await ready();
   const [width, height, depth] = state.dimensions;
@@ -57,7 +59,7 @@ export default async function wildPlantsPlaythrough(play) {
       return { x: plant.x, y: plant.y, z: plant.z, count: counts[kind] };
     });
   }
-  await play.reload();
+  await reloadWorld(play);
   assert.deepEqual((await ready()).wildPlants, counts);
   return { seed: state.seed, counts };
 }

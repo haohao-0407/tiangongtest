@@ -1,8 +1,10 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { possessResident } from './select-resident.mjs';
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
 export default async function characterPlaythrough(play) {
+  await enterWorld(play);
   const read = 'voxel.world';
   const advance = seconds => play.advance(seconds, {read, stepSeconds:0.05});
   const capture = async name => assert.equal((await play.screenshot(name)).rendered, true);
@@ -42,7 +44,7 @@ export default async function characterPlaythrough(play) {
   assert.equal(jumping.characters.player.meshes, 1);
   assert.equal(jumping.characters.player.id, controlled.player.id);
   assert.equal((await advance(1.5)).player.grounded, true);
-  await play.reload();
+  await reloadWorld(play);
   const restored = await ready();
   assert.deepEqual(outfits(restored), outfits(initial));
   assert.equal(restored.characters.player, null);

@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
 import { possessResident } from './select-resident.mjs';
@@ -13,6 +14,7 @@ const unit = vector => vector.map(value => value / Math.hypot(...vector));
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
 export default async function cropVarieties(play) {
+  await enterWorld(play);
   const { page } = play;
   const read = () => play.state(READ);
   const wait = predicate => play.waitFor(predicate, { read: READ, timeoutMs: 12000 });
@@ -64,7 +66,7 @@ export default async function cropVarieties(play) {
   await page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
     key: SAVE, value: JSON.stringify({ version: 2, voxel: world.serialize(), colony: fixture }),
   });
-  await play.reload();
+  await reloadWorld(play);
   const viewCrops = async () => {
     await play.keyboard.press('KeyF');
     await play.keyboard.hold('KeyQ', s => s.camera.yaw < .04, { read: READ });
@@ -246,7 +248,7 @@ export default async function cropVarieties(play) {
       return save?.colony.zones.some(zone => zone.x === 129 && zone.z === 134 && zone.crop === 'tomato')
         && save.colony.items.some(item => item.resource === 'tomato');
     }, SAVE, { timeout: 12000 });
-    await play.reload();
+    await reloadWorld(play);
     const restored = await wait(s => s.colony.zones.some(zone => zone.x === 129 && zone.z === 134 && zone.crop === 'tomato')
       && s.colony.items.some(item => item.resource === 'tomato'));
     assert.ok(CROP_KINDS.every(kind => restored.colony.crops.some(crop => crop.kind === kind)));

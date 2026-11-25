@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
 
@@ -6,6 +7,7 @@ const { WILD_ANIMAL_KINDS, visibleWildAnimals, wildAnimalPose } = await tsImport
 const read = 'voxel.world';
 
 export default async function wildAnimalsPlaythrough(play) {
+  await enterWorld(play);
   const ready = () => play.waitFor(s => WILD_ANIMAL_KINDS.every(k => s.wildAnimals?.[k] > 0), { read });
   const start = await ready();
   const [width,height,depth] = start.dimensions;
@@ -47,7 +49,7 @@ export default async function wildAnimalsPlaythrough(play) {
     assert.equal((await play.screenshot('wild-'+kind)).rendered, true);
     return {count:counts[kind], x:p.x, z:p.z};
   });
-  await play.reload();
+  await reloadWorld(play);
   assert.deepEqual((await ready()).wildAnimals, counts);
   return {seed:start.seed, counts};
 }

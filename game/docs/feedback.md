@@ -23,3 +23,5 @@
 - 2026-11-19 / Engine 0.5.0 / Windows UI 资源热更新：修改 `assets/guide.ui.html` 和 `assets/guide.ui.css` 后，两次 `project play --require-ui` 启动均在加载 `ui/guide` 时返回 `asset-package-invalid`，原因是 `publication generation`。`asset inspect` 仍能解析原 GUID。项目撤回这两处资源变动，使用已有 UI 插件挂载破坏进度控件。
 
 - 2026-11-19 / Engine 0.5.0、本地 ForgeAX 插件。在已有静态 Preview 运行时重新构建，构建成功，`forgeax_run_current_game` 和 `forgeax-game preview stop` 均返回 `preview_ownership_unverified: preview_static_digest_mismatch`。状态查询确认原进程的启动身份仍匹配。插件的静态服务回退检查将当前提供的 forgeax-dist.json 摘要与启动时记录的摘要比较，构建更新后两者可能不同。
+
+- 2026-11-24 / ForgeAX View：场景树翻到第二页（offset = 1000）时，View 前端将 revision 写成字符串（例如 `"1582"`）；`scene.tree.get` 接口要求整数，返回 `view-workspace-invalid-args`，第二页无法加载。该请求属于场景树读取，和 PNG 导入是不同流程。

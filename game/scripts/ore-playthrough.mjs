@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 // Official owner-browser acceptance. No runtime state injection or preplaced ores.
 // Candidate locations are independently regenerated from the public world seed;
 // the real camera, hover/inspect input and resident jobs must confirm every action.
@@ -62,6 +63,7 @@ function candidatesFor(state) {
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
 export default async function orePlaythrough(play) {
+  await enterWorld(play);
   const read = () => play.state(READ);
   const wait = predicate => play.waitFor(predicate, { read: READ, timeoutMs: 10_000 });
   const control = id => play.page.locator(`[data-testid="${id}"]`);
@@ -254,7 +256,7 @@ export default async function orePlaythrough(play) {
     await center(mined); await inspectCell(mined, false);
     await center(removed); await inspectCell(removed, false);
     await capture('ore-06-manual-load-keeps-mined-and-removed-cells-empty');
-    await play.reload(); await wait(state => state.generatorVersion === 3 && oreCount(state) === savedCount && state.colony?.speed === 0);
+    await reloadWorld(play); await wait(state => state.generatorVersion === 3 && oreCount(state) === savedCount && state.colony?.speed === 0);
     assert.equal(steel(await read()), savedSteel);
     await center(mined); await inspectCell(mined, false);
     await capture('ore-07-reload-keeps-veins-and-mined-resource-count');

@@ -1,8 +1,10 @@
+import { enterWorld } from './enter-world.mjs';
 import { possessResident } from './select-resident.mjs';
 // 开局就够得着箱子：切进角色视角，提示必须自己冒出来。
 const READ = 'voxel.world';
 
 export default async function nearHint(play) {
+  await enterWorld(play);
   const advance = (s) => play.advance(s, { read: READ, stepSeconds: 0.05 });
   await advance(0.8);
 

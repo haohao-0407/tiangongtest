@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 // Official owner-browser acceptance. Mutations are ordinary player inputs only.
 // Run from the game root:
 // pnpm exec forgeax project play scripts/colony-playthrough.mjs --require-ui --json
@@ -13,6 +14,7 @@ const pointDistance = (a, b) => Math.hypot(...a.map((n, index) => n - b[index]))
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
 export default async function colonyPlaythrough(play) {
+  await enterWorld(play);
   const read = () => play.state(READ);
   const wait = (predicate) => play.waitFor(predicate, { read: READ, timeoutMs: 10_000 });
   const control = (id) => play.page.locator(`[data-testid="${id}"]`);
@@ -283,7 +285,7 @@ export default async function colonyPlaythrough(play) {
     assert.equal(loaded.nonAirCount, baseline.nonAirCount);
     assert.equal(loaded.edits, baseline.edits);
     await capture('colony-12-manual-save-restored-colony');
-    await play.reload();
+    await reloadWorld(play);
     const restored = await wait((s) => s.colony?.time === baseline.colony.time && s.colony?.speed === 0);
     assert.deepEqual(clone(restored.colony), baseline.colony, 'Browser reload must retain the complete paused simulation.');
     assert.equal(restored.seed, baseline.seed);

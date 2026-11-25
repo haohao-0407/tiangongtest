@@ -1,3 +1,4 @@
+import { enterWorld, reloadWorld } from './enter-world.mjs';
 // Official owner-browser acceptance; every mutation uses normal player input.
 // node node_modules/@forgeax/engine/dist/bin/forgeax.mjs project play scripts/tree-playthrough.mjs --require-ui --json
 import assert from 'node:assert/strict';
@@ -15,6 +16,7 @@ const wood = state => state.colony.resources.wood
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
 export default async function treePlaythrough(play) {
+  await enterWorld(play);
   const read = () => play.state(READ);
   const wait = predicate => play.waitFor(predicate, { read: READ, timeoutMs: 10_000 });
   const control = id => play.page.locator(`[data-testid="${id}"]`);
@@ -235,7 +237,7 @@ export default async function treePlaythrough(play) {
     const loaded = await wait(state => !treeBy(state, removed.id) && !treeBy(state, harvested.id) && state.colony.speed === 0);
     assert.deepEqual(clone(loaded.trees), baseline);
     await clearUi(); await capture('tree-09-manual-load-keeps-removed-trees-absent');
-    await play.reload();
+    await reloadWorld(play);
     const restored = await wait(state => state.trees?.length === baseline.length && state.treeModel?.instances === baseline.length && state.colony?.speed === 0);
     assert.deepEqual(clone(restored.trees), baseline);
     assert.ok(!treeBy(restored, removed.id) && !treeBy(restored, harvested.id));

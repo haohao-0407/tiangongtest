@@ -1,3 +1,4 @@
+import { enterWorld } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 
 const READ = 'voxel.world';
@@ -6,6 +7,7 @@ const wide = { width: 1920, height: 1080 };
 const compact = { width: 390, height: 520 };
 
 export default async function windowLayout(play) {
+  await enterWorld(play);
   const workspace = play.page.locator('#workspace');
   const advance = () => play.advance(0.2, { read: READ, stepSeconds: 0.05 });
   const close = () => play.page.locator('#panel-close').click();
