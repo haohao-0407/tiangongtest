@@ -8,3 +8,30 @@ export async function reloadWorld(play) {
   await play.reload();
   await enterWorld(play);
 }
+
+const PARENT_MENU = { plan: 'build', production: 'build', research: 'build', sandbox: 'build', work: 'follower' };
+
+export async function openGameMenu(play, menu) {
+  const { page } = play;
+  const parent = PARENT_MENU[menu];
+  if (!parent) { await page.getByTestId('menu-' + menu).click(); return; }
+  const tab = page.getByTestId('tab-' + menu);
+  if (!(await tab.isVisible())) await page.getByTestId('menu-' + parent).click();
+  await tab.click();
+}
+
+export async function clickGameControl(play, id) {
+  if (id.startsWith('menu-')) { await openGameMenu(play, id.slice(5)); return; }
+  const { page } = play;
+  const control = page.getByTestId(id);
+  if (id.startsWith('priority-')) {
+    const current = Number(await control.textContent()) || 0;
+    await control.click();
+    await page.getByTestId('ui-confirm-action-' + current).click();
+    return;
+  }
+  await control.click();
+  if (id.startsWith('build-') && await control.evaluate(el => el.classList.contains('build-card'))) {
+    await page.getByTestId('enter-building-placement').click();
+  }
+}

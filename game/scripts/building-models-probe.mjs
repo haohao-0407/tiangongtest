@@ -1,4 +1,5 @@
-import { enterWorld, reloadWorld } from './enter-world.mjs';
+import { enterWorld, reloadWorld, clickGameControl } from './enter-world.mjs';
+import { returnToMap } from './return-to-map.mjs';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
 import { createFacadeTerrainFixture } from './facade-playthrough.mjs';
@@ -59,9 +60,9 @@ export default async function buildingModels(play) {
       const bed = (await play.state(read)).colony.buildings.find(b => b.kind === 'bed');
       assert.deepEqual([bed.w,bed.d,bed.rotation],[2,1,1]);
       await play.page.locator('[data-menu="build"]').click();
-      await play.page.locator('[data-testid="build-bed"]').click();
+      await clickGameControl(play, 'build-bed');
       await wait(s => s.tool === 'build:bed');
-      await play.page.locator('#panel-close').click();
+      await play.page.locator('#workspace').waitFor({ state: 'hidden' });
       await play.mouse.move([.66,.67]);
       await play.keyboard.press('KeyR');
       await wait(s => s.buildRotation === 1 && !!s.hoverCell);
@@ -76,7 +77,7 @@ export default async function buildingModels(play) {
       await wait(s => s.colony.buildings.some(b => b.kind === 'bed' && b.rotation === 1 && !b.complete));
       await play.mouse.move([.81,.63]); await advance();
       await capture('building-models-placed-blueprint');
-      await play.page.locator('[data-menu="inspect"]').click();
+      await returnToMap(play);
     }
   }
   await reloadWorld(play);

@@ -1,4 +1,4 @@
-import { enterWorld, reloadWorld } from './enter-world.mjs';
+import { enterWorld, reloadWorld, openGameMenu } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
 import { possessResident } from './select-resident.mjs';
@@ -201,7 +201,7 @@ export default async function cropVarieties(play) {
   });
 
   await play.step('在规划中选择番茄并用鼠标划出农田', async () => {
-    await control('menu-plan').click();
+    await openGameMenu(play, 'plan');
     for (const kind of CROP_KINDS) assert.ok(await control(`crop-${kind}`).isEnabled());
     assert.equal(await control('crop-rice').count(), 0);
     assert.match(await control('crop-blueberry').getAttribute('title'), /播种消耗 1 颗蓝莓/);

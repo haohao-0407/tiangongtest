@@ -5,8 +5,9 @@ import {buildingDimensions,buildingParts,buildingBlocksMovement} from './buildin
 import { DUSK_SECONDS, PAN_SECONDS, FINALE_SECONDS, gatheringSpot, plazaObstacle, smooth } from './plaza.ts';
 import type { FinalePhase, FinaleView } from './contracts.ts';
 import {buildingProtectingVoxel} from './interaction.ts';
+import { recipeCost, recipeFor, type Recipe } from './recipes.ts';
 import {
-  BUILDING_DEFS, CROP_DEFS, CROP_SEEDS, DEFAULT_CROP, RESEARCH_DEFS, cropPlantingItem, cropForPlantingItem, JOB_TYPES, JOB_NAMES, RESOURCE_TYPES, SCHEDULES, SUPPLY_TYPES, isCropKind, isSupplyType, type CropKind,
+  BUILDING_DEFS, CROP_DEFS, CROP_SEEDS, DEFAULT_CROP, RESEARCH_DEFS, cropPlantingItem, cropForPlantingItem, JOB_TYPES, JOB_NAMES, RESOURCE_TYPES, SCHEDULES, SUPPLY_TYPES, isCropKind, type CropKind,
   CHEST_SLOTS, CHEST_WOOD_COST, CHOP_WORK, HAMMER, PICKAXE, TOOL_KINDS, COLONIST_CHOP_STAMINA, ITEM_PICKUP_DELAY, ITEM_PICKUP_RANGE, PLAYER_BUILD_MULTIPLIER, PLAYER_BUILD_REACH, PLAYER_DELIVERY_TARGET, PLAYER_STAMINA_REGEN, PLAYER_WORK_REACH, workPercent,
   PLAYER_SLOTS, RESOURCE_NAMES, STACK_LIMIT, inventorySpace, isToolKind, isResource, buildingItemKind, itemName,
   type BuildingKind, type BuildingView, type BuildingRotation, type ColonyCommand, type ColonyEvent,
@@ -19,11 +20,10 @@ export * from './contracts.ts';
 
 const STEP = 0.25;
 export const DAY_SECONDS = 360;
-export const STEEL_ORE_YIELD = 12;
+export const IRON_ORE_YIELD = 12;
 const SPEEDS = [0, 1, 3, 6];
 const STARTER_SEED_PACKS = 9;
 const STARTER_SUPPLIES = 10;
-const SEED_PACK_PRICE = 2;
 const EMPTY_RESOURCES = (): Resources => Object.fromEntries(RESOURCE_TYPES.map((r) => [r, 0])) as Resources;
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const clamp = (n: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, n));
@@ -38,7 +38,7 @@ const PLAYER_TERRAIN: Partial<Record<number, { resource: Resource; amount: numbe
   [BLOCK.Grass]: {resource:'dirt',amount:1,seconds:.7,tool:null},
   [BLOCK.Dirt]: {resource:'dirt',amount:1,seconds:.7,tool:null},
   [BLOCK.Stone]: {resource:'stone',amount:8,seconds:1.2,tool:PICKAXE},
-  [BLOCK.SteelOre]: {resource:'steel',amount:STEEL_ORE_YIELD,seconds:1.6,tool:PICKAXE},
+  [BLOCK.SteelOre]: {resource:'pigIron',amount:IRON_ORE_YIELD,seconds:1.6,tool:PICKAXE},
 };
 export const playerTerrainRule = (block: number) => PLAYER_TERRAIN[block];
 export const withinPlayerWorkReach = ([x, , z]: Position, cellX: number, cellZ: number): boolean =>
@@ -58,8 +58,8 @@ type SavedState = {
   nextId: number; speed: number; decision: number; lastDay: number; spoilage: number;
   resources: Resources; colonists: Colonist[]; buildings: BuildingView[]; zones: ZoneView[];
   crops: CropView[]; items: ItemView[]; jobs: Job[]; events: ColonyEvent[]; terrainPlans:TerrainPlan[];
-  research: ColonySnapshot['research']; power: ColonySnapshot['power']; trade: ColonySnapshot['trade'];
-  bills: ColonySnapshot['bills']; metrics: ColonySnapshot['metrics']; selectedColonistId: string|null;
+  research: ColonySnapshot['research']; power: ColonySnapshot['power'];
+  metrics: ColonySnapshot['metrics']; selectedColonistId: string|null;
   weather: string; temperature: number;
 };
 
@@ -201,9 +201,6 @@ export class ColonySimulation {
       colonists: [], buildings: [], zones: [], crops: [], items: [], jobs: [], events: [],terrainPlans:[],
       research: { active: null, progress: {}, completed: [] },
       power: { generation: 0, demand: 0, stored: 0, capacity: 0, supplied: 0, coldStorage: false },
-      trade: { available: true, leavesAt: DAY_SECONDS / 3 + 120, stock: { ...EMPTY_RESOURCES(), wood: 40, stone: 30, steel: 25, food: 35, meal: 12, medicine: 10, cloth: 20, silver: 500, components: 6 },
-        prices: { ...EMPTY_RESOURCES(), ...Object.fromEntries(CROP_SEEDS.map(seed => [seed, SEED_PACK_PRICE])), wood: 2, stone: 2, steel: 4, food: 3, meal: 7, medicine: 12, cloth: 4, silver: 1, components: 18, dirt: 1 } },
-      bills: { meal: 16, medicine: 8, components: 4 },
       metrics: { jobsCompleted: 0, built: 0, harvested: 0, hauled: 0, cooked: 0, researched: 0, treated: 0, spoiled: 0, distanceWalked: 0 },
       selectedColonistId: null, weather: '晴朗', temperature: 22,
     };
@@ -231,7 +228,6 @@ export class ColonySimulation {
     this.drop('wood', 12, cx, cz + 2);
     this.drop('stone', 10, cx + 2, cz + 2);
     this.event('info', '三位旅人抵达河谷。和平营地已建立：先种田、搬运物资，再安排研究与建设。');
-    this.event('trade', '友善商队正在营地附近停留，可用银币交易物资。购入物资需要居民搬入仓储。');
     this.navigationDirty = true;
     this.updateRooms();
     this.refreshJobs();
@@ -493,9 +489,6 @@ export class ColonySimulation {
     this.s.time += dt;
     this.syncWorld();
     if (this.day() !== this.s.lastDay) this.newDay();
-    if (this.s.trade.available && this.s.time >= this.s.trade.leavesAt) {
-      this.s.trade.available = false; this.event('trade', '商队启程离开，下次拜访将在数日后。');
-    }
     this.updateClimate();
     this.updatePower(dt);
     for (const crop of this.s.crops) if (crop.planted && crop.growth < 1) {
@@ -591,15 +584,42 @@ export class ColonySimulation {
         this.event('research', `开始研究：${def.name}。`); this.refreshJobs();
         return {ok:true,message:`已安排${def.name}`};
       }
-      if (c.action === 'bill') {
-        if (!['meal','medicine','components'].includes(c.kind ?? '') || !Number.isInteger(c.target) || c.target! < 0 || c.target! > 200) throw new Error('生产目标必须为 0–200。');
-        if (c.kind === 'components' && !this.s.research.completed.includes('fabrication')) throw new Error('请先研究精密制作。');
-        this.s.bills[c.kind as keyof SavedState['bills']] = c.target!; this.refreshJobs();
-        return {ok:true,message:'生产目标已更新'};
-      }
-      if (c.action === 'trade') return this.trade(c);
+      if (c.action === 'craft') return this.orderRecipe(c.recipe, c.amount ?? 1);
       throw new Error('未知营地指令。');
     } catch (error) { return {ok:false,message:error instanceof Error ? error.message : '无法执行指令'}; }
+  }
+
+  private orderRecipe(id: unknown, amount: number): CommandResult {
+    const recipe = recipeFor(id);
+    if (!recipe) throw new Error('这个制作配方不存在。');
+    if (!Number.isInteger(amount) || amount < 1 || amount > 99) throw new Error('制作批次须为 1–99。');
+    if (!recipe.station) throw new Error(`尚无${recipe.plannedStation}，暂不能安排制作。`);
+    if (recipe.requires && !this.s.research.completed.includes(recipe.requires)) {
+      throw new Error(`请先研究${RESEARCH_DEFS[recipe.requires]!.name}。`);
+    }
+    const queued = this.s.jobs.filter(job => job.recipe);
+    const station = this.s.buildings.filter(b => b.complete && b.kind === recipe.station)
+      .sort((a, b) => queued.filter(job => job.targetId === a.id).length - queued.filter(job => job.targetId === b.id).length)[0];
+    if (!station) throw new Error(`请先建好${BUILDING_DEFS[recipe.station].name}。`);
+    const name = RESOURCE_NAMES[recipe.output];
+    const job = this.addJob(recipe.job, station.id, station.x, station.y, station.z, recipe.work * amount, `制作${name}`);
+    job.recipe = recipe.output;
+    job.amount = amount;
+    job.phase = 'pickup';
+    const missing = this.missingRecipeMaterials(recipeCost(recipe, amount));
+    if (missing) {
+      job.state = 'blocked';
+      job.label = missing;
+    }
+    return { ok: true, id: job.id, message: missing ? `已安排制作${name} · ${missing}` : `已安排制作${name}` };
+  }
+
+  private missingRecipeMaterials(cost: Partial<Resources>): string | undefined {
+    const missing = RESOURCE_TYPES.flatMap(resource => {
+      const shortage = (cost[resource] ?? 0) - this.s.resources[resource];
+      return shortage > 0 ? [`${RESOURCE_NAMES[resource]} × ${shortage}`] : [];
+    });
+    return missing.length ? `缺少${missing.join('、')}` : undefined;
   }
 
   private validCell(x: unknown,z: unknown): asserts x is number {
@@ -701,7 +721,7 @@ export class ColonySimulation {
     // Earthwork may cut natural soil/rock; authored voxels cannot disappear to make room for furniture.
     for(const p of buildingParts({kind:def.id,x,y,z:zz,rotation:rotationValue})){
       const block=this.world.get(p.x,p.y,p.z);
-      if(block===BLOCK.SteelOre)throw new Error('物体体积内有钢矿，请先开采钢矿。');
+      if(block===BLOCK.SteelOre)throw new Error('物体体积内有铁矿，请先开采铁矿。');
       if(![BLOCK.Air,BLOCK.Water,BLOCK.Leaves,BLOCK.Grass,BLOCK.Dirt,BLOCK.Stone,BLOCK.Sand].includes(block as never))throw new Error('物体体积内有方块障碍，请先清理。');
     }
     const building: BuildingView = {id:this.id('building'),kind:def.id,x,y,z:zz,w,h,d,rotation:rotationValue,...(def.id==='door'?{doorOpen:false}:{}),phase:'preparingTerrain',complete:false,progress:0,reserved:{},powered:false,comfort:0,roomId:null};
@@ -766,7 +786,7 @@ export class ColonySimulation {
     if(this.terrainTrees(x,z,target).length)return '等待居民清理树木';
     if(this.world.waterSurfaceHeight(x,z)>target)return '目标地面仍有积水，请提高标高';
     // Ore must use the mining work/yield path, even above a low blueprint's immediate clearance.
-    for(let y=target;y<Math.min(this.world.height,Math.max(target+2,this.world.terrainHeight(x,z)));y++)if(this.world.get(x,y,z)===BLOCK.SteelOre)return '请先开采钢矿，再继续整地';
+    for(let y=target;y<Math.min(this.world.height,Math.max(target+2,this.world.terrainHeight(x,z)));y++)if(this.world.get(x,y,z)===BLOCK.SteelOre)return '请先开采铁矿，再继续整地';
     for(let y=target;y<Math.min(this.world.height,target+2);y++)if(![BLOCK.Air,BLOCK.Water,BLOCK.Leaves,BLOCK.Grass,BLOCK.Dirt,BLOCK.Stone,BLOCK.Sand].includes(this.world.get(x,y,z) as never))return '等待清理地面障碍';
     return undefined;
   }
@@ -965,7 +985,7 @@ export class ColonySimulation {
         const y=this.world.surfaceHeight(xx,zz,false);
         const block=this.world.get(xx,y,zz);
         if(y>0 && mineableTerrain(block)
-          && !this.s.jobs.some(j=>j.type==='mine'&&j.x===xx&&j.z===zz)) {this.addJob('mine',`rock:${xx}:${zz}:${y}`,xx,y,zz,19,block===BLOCK.SteelOre?'开采钢矿':'开采地表');added++;}
+          && !this.s.jobs.some(j=>j.type==='mine'&&j.x===xx&&j.z===zz)) {this.addJob('mine',`rock:${xx}:${zz}:${y}`,xx,y,zz,19,block===BLOCK.SteelOre?'开采铁矿':'开采地表');added++;}
       } else if(c.kind==='harvest') {
         for(const crop of this.s.crops.filter(p=>p.x===xx&&p.z===zz&&p.planted&&p.growth>=0.95)) {
           if(!this.s.jobs.some(j=>j.type==='harvest'&&j.targetId===crop.id)){this.addJob('harvest',crop.id,xx,crop.y,zz,6,'收获'+CROP_DEFS[crop.kind].name);added++;}
@@ -1044,29 +1064,6 @@ export class ColonySimulation {
     }
     throw new Error('未找到可取消的蓝图、区域或工作。');
   }
-  private trade(c:ColonyCommand):CommandResult {
-    if(!this.s.trade.available)throw new Error('目前没有商队。');
-    if(!RESOURCE_TYPES.includes(c.resource as Resource)||c.resource==='silver'||!Number.isInteger(c.amount)||c.amount!<=0||c.amount!>100||typeof c.buy!=='boolean')throw new Error('交易需要有效物资、方向及 1–100 的整数数量。');
-    const resource=c.resource as Resource,amount=c.amount!,price=this.s.trade.prices[resource];
-    if (isSupplyType(resource) && price === 0) throw new Error('这种物品尚未设置交易价格。');
-    if(c.buy) {
-      const cost=price*amount;
-      if(this.s.trade.stock[resource]<amount)throw new Error('商队库存不足。');
-      if(this.s.resources.silver<cost)throw new Error('银币不足。');
-      const resident=this.s.colonists[0]!;
-      const p=this.closestOpen(Math.floor(resident.position[0]),Math.floor(resident.position[2]));
-      if(!p)throw new Error('营地无可接收货物的地面。');
-      this.s.resources.silver-=cost;this.s.trade.stock.silver+=cost;this.s.trade.stock[resource]-=amount;
-      this.drop(resource,amount,Math.floor(p[0]),Math.floor(p[2]));
-    } else {
-      const revenue=Math.max(1,Math.floor(price*0.6))*amount;
-      if(this.s.resources[resource]<amount)throw new Error('可出售的仓储物资不足。');
-      if(this.s.trade.stock.silver<revenue)throw new Error('商队银币不足。');
-      this.s.resources[resource]-=amount;this.s.resources.silver+=revenue;this.s.trade.stock.silver-=revenue;this.s.trade.stock[resource]+=amount;
-    }
-    this.refreshJobs();return{ok:true,message:c.buy?'货物已卸下，等待搬运入库':'交易完成，银币已入库'};
-  }
-
   private refreshGroundCell(x:number,z:number):void {
     let y=-1;
     for(let h=1;h<this.world.height-1;h++) {
@@ -1310,10 +1307,6 @@ export class ColonySimulation {
   private afford(cost:Partial<Resources>):boolean{return RESOURCE_TYPES.every(r=>this.s.resources[r]>=(cost[r]??0));}
   private take(cost:Partial<Resources>):void{for(const r of RESOURCE_TYPES)this.s.resources[r]-=cost[r]??0;}
   private give(cost:Partial<Resources>):void{for(const r of RESOURCE_TYPES)this.s.resources[r]+=cost[r]??0;}
-  private owned(resource:Resource):number {
-    return this.s.resources[resource]+this.s.items.filter(i=>i.resource===resource).reduce((sum,i)=>sum+i.amount,0)
-      +this.s.colonists.reduce((sum,c)=>sum+(c.carrying[resource]??0),0);
-  }
 
   private addJob(type:OrderType,targetId:string,x:number,y:number,z:number,work:number,label:string):Job {
     const job:Job={id:this.id('job'),type,targetId,x,y,z,progress:0,work,state:'queued',assignedTo:null,reserved:{},label,phase:type==='haul'?'pickup':'work',amount:0,destination:null};
@@ -1330,19 +1323,10 @@ export class ColonySimulation {
     }
     if(this.storageTarget())for(const item of this.s.items)if(isResource(item.resource)&&!item.playerOnly&&!item.reservedBy&&!has('haul',item.id))this.addJob('haul',item.id,item.x,item.y,item.z,1,'搬运物资');
     const complete=(kind:BuildingKind)=>this.s.buildings.find(b=>b.complete&&b.kind===kind);
-    const stove=complete('stove');
-    if(stove&&this.owned('meal')<this.s.bills.meal&&!has('cook',stove.id))this.addJob('cook',stove.id,stove.x,stove.y,stove.z,8,'烹饪熟食');
-    const bench=complete('workbench');
-    if(bench&&!has('craft',bench.id)){
-      const kind=this.owned('medicine')<this.s.bills.medicine?'medicine':this.owned('components')<this.s.bills.components&&this.s.research.completed.includes('fabrication')?'components':null;
-      if(kind){const job=this.addJob('craft',bench.id,bench.x,bench.y,bench.z,14,kind==='medicine'?'制作药品':'制作零件');job.resource=kind;}
-    }
     const desk=complete('researchDesk'),active=this.s.research.active;
     if(desk&&active&&!has('research',active))this.addJob('research',active,desk.x,desk.y,desk.z,RESEARCH_DEFS[active]!.work,'研究'+RESEARCH_DEFS[active]!.name).progress=this.s.research.progress[active]??0;
     for(const c of this.s.colonists)if(c.disease>15&&!has('doctor',c.id))this.addJob('doctor',c.id,Math.floor(c.position[0]),c.position[1],Math.floor(c.position[2]),9,`治疗${c.name}`);
     for(const j of [...this.s.jobs]){
-      const product=j.type==='cook'?'meal':j.type==='craft'?j.resource:null;
-      if(product&&j.progress===0&&this.owned(product)>=this.s.bills[product as keyof SavedState['bills']]){this.removeJob(j,true);continue;}
       if(j.type==='haul'&&j.targetId!==PLAYER_DELIVERY_TARGET&&j.phase==='pickup'&&!this.s.items.some(i=>i.id===j.targetId))this.removeJob(j,true);
       if(j.type==='doctor'){const p=this.s.colonists.find(c=>c.id===j.targetId);if(!p||p.disease<=0)this.removeJob(j,true);else if(!j.assignedTo){j.x=Math.floor(p.position[0]);j.y=p.position[1];j.z=Math.floor(p.position[2]);}}
     }
@@ -1351,7 +1335,12 @@ export class ColonySimulation {
     const job=this.s.jobs.find(j=>j.id===c.jobId);
     if(job){
       job.assignedTo=null;job.state='queued';
-      if (job.targetId === PLAYER_DELIVERY_TARGET) {
+      if (job.recipe) {
+        this.give(job.reserved);
+        job.reserved = {};
+        job.phase = 'pickup';
+        job.destination = null;
+      } else if (job.targetId === PLAYER_DELIVERY_TARGET) {
         job.phase = 'pickup';
       } else if(job.type==='haul'){
         for(const r of RESOURCE_TYPES)if(c.carrying[r])this.drop(r,c.carrying[r]!,Math.floor(c.position[0]),Math.floor(c.position[2]));
@@ -1447,6 +1436,8 @@ export class ColonySimulation {
     const job=this.s.jobs.find(j=>j.id===c.jobId);if(!job){c.jobId=null;return;}
     if(job.type==='chop'&&!this.world.getTree(job.targetId)){this.removeJob(job,false);return;}
     if (job.targetId === PLAYER_DELIVERY_TARGET) { this.deliverToPlayer(c, job, dt); return; }
+    const recipe = recipeFor(job.recipe);
+    if (recipe) { this.runRecipe(c, job, recipe, dt); return; }
     c.task=c.path.length?`前往${job.label}`:job.label;
     if(!this.move(c,dt)||c.jobId!==job.id)return;
     if (job.type === 'demolish') {
@@ -1534,6 +1525,11 @@ export class ColonySimulation {
       .sort((a,b)=>Number(b.targetId===PLAYER_DELIVERY_TARGET)-Number(a.targetId===PLAYER_DELIVERY_TARGET)
         ||c.priorities[workSkill(a.type)]-c.priorities[workSkill(b.type)]||Math.hypot(a.x-c.position[0],a.z-c.position[2])-Math.hypot(b.x-c.position[0],b.z-c.position[2]));
     for(const job of options){
+      const recipe = recipeFor(job.recipe);
+      if (recipe) {
+        if (this.assignRecipe(c, job, recipe)) return true;
+        continue;
+      }
       if (job.targetId === PLAYER_DELIVERY_TARGET) {
         const source = this.storageTarget(c.position);
         if (!source || !this.route(c, source)) { job.state = 'blocked'; continue; }
@@ -1549,8 +1545,6 @@ export class ColonySimulation {
       let cost:Partial<Resources>={};
       if(!Object.keys(job.reserved).length){
         if (crop) cost = { [cropPlantingItem(crop.kind)]: 1 };
-        if(job.type==='cook')cost=this.rawFoodCost(2);
-        if(job.type==='craft')cost=job.resource==='components'?{steel:4,wood:2}:{...this.rawFoodCost(2),cloth:1};
         if(job.type==='doctor')cost={medicine:1};
       }
       if (!this.afford(cost)) {
@@ -1564,7 +1558,7 @@ export class ColonySimulation {
         if(!this.storageTarget())continue;
       }
       const target:Position=[job.x+.5,job.y,job.z+.5];
-      const adjacent=['construct','chop','mine','cook','craft','research','doctor'].includes(job.type);
+      const adjacent=['construct','chop','mine','research','doctor'].includes(job.type);
       if(job.type==='terraform'){
         const work=this.earthwork.get(this.cellKey(job.x,job.z));
         if(!work)continue;
@@ -1586,6 +1580,61 @@ export class ColonySimulation {
       if(job.type==='haul'){const item=this.s.items.find(i=>i.id===job.targetId)!;item.reservedBy=job.id;}
       return true;
     }return false;
+  }
+
+  private assignRecipe(worker: Colonist, job: Job, recipe: Recipe): boolean {
+    if (this.s.jobs.some(other => other.recipe && other.targetId === job.targetId && other.assignedTo)) return false;
+    const station = this.s.buildings.find(b => b.id === job.targetId && b.complete);
+    if (!station) { this.removeJob(job, true); return false; }
+    const missing = this.missingRecipeMaterials(recipeCost(recipe, job.amount));
+    const source = missing ? null : this.storageTarget(worker.position);
+    if (!source || !this.buildingStand(station, source) || !this.route(worker, source)) {
+      job.state = 'blocked';
+      job.label = missing ?? '等待可达的仓储区和工作站';
+      return false;
+    }
+    job.state = 'working';
+    job.label = `领取${RESOURCE_NAMES[recipe.output]}的原料`;
+    job.destination = source;
+    job.assignedTo = worker.id;
+    worker.jobId = job.id;
+    return true;
+  }
+
+  private runRecipe(worker: Colonist, job: Job, recipe: Recipe, dt: number): void {
+    const station = this.s.buildings.find(b => b.id === job.targetId && b.complete);
+    if (!station) { this.removeJob(job, true); return; }
+    worker.task = worker.path.length ? `前往${job.label}` : job.label;
+    if (!this.move(worker, dt) || worker.jobId !== job.id) return;
+    const x = Math.floor(worker.position[0]), z = Math.floor(worker.position[2]);
+    if (job.phase === 'pickup') {
+      const cost = recipeCost(recipe, job.amount);
+      const missing = this.missingRecipeMaterials(cost);
+      const inStorage = this.s.zones.some(zone => zone.kind === 'stockpile' &&
+        x >= zone.x && x < zone.x + zone.w && z >= zone.z && z < zone.z + zone.d);
+      const path = inStorage && !missing ? this.buildingStand(station, worker.position) : null;
+      if (!path) {
+        this.releasePerson(worker);
+        job.state = 'blocked';
+        job.label = missing ?? '等待可达的仓储区和工作站';
+        return;
+      }
+      this.take(cost);
+      job.reserved = cost;
+      job.phase = 'work';
+      job.destination = null;
+      job.label = `制作${RESOURCE_NAMES[recipe.output]}`;
+      worker.path = path;
+      worker.destination = [station.x + .5, station.y, station.z + .5];
+      return;
+    }
+    if (!this.canWorkBeside(station, x, z)) { this.releasePerson(worker); return; }
+    job.progress += dt * this.workRate(worker, recipe.job);
+    if (job.progress < job.work) return;
+    const output = recipe.count * job.amount;
+    this.drop(recipe.output, output, x, z);
+    if (recipe.job === 'cook') this.s.metrics.cooked += output;
+    this.finish(worker, job);
   }
 
   private deliverToPlayer(c: Colonist, job: Job, dt: number): void {
@@ -1677,10 +1726,6 @@ export class ColonySimulation {
     }else if(job.type==='harvest'){
       const crop = this.s.crops.find(p => p.id === job.targetId);
       if (crop?.planted) this.clearCrop(crop, CROP_DEFS[crop.kind].yieldCount + Math.floor(c.skills.harvest / 5));
-    }else if(job.type==='cook'){
-      this.drop('meal',3,job.x,job.z);this.s.metrics.cooked+=3;
-    }else if(job.type==='craft'){
-      this.drop(job.resource==='components'?'components':'medicine',job.resource==='components'?1:2,job.x,job.z);
     }else if(job.type==='research'){
       this.s.research.progress[job.targetId]=job.work;
       if(!this.s.research.completed.includes(job.targetId)){this.s.research.completed.push(job.targetId);this.s.metrics.researched++;this.event('research',`研究完成：${RESEARCH_DEFS[job.targetId]!.name}。`);}
@@ -1700,11 +1745,11 @@ export class ColonySimulation {
       if(Math.abs(standX-job.x)+Math.abs(standZ-job.z)!==1||Math.abs(this.groundY(standX,standZ)-(job.y+1))>1.01){this.releasePerson(c);return;}
       const block=this.world.get(job.x,job.y,job.z);
       this.world.set(job.x,job.y,job.z,BLOCK.Air,{recordHistory:false});this.refreshGround();this.navigationDirty=true;
-      if(block===BLOCK.SteelOre)this.drop('steel',STEEL_ORE_YIELD,job.x,job.z);
+      if(block===BLOCK.SteelOre)this.drop('pigIron',IRON_ORE_YIELD,job.x,job.z);
       else{
         this.drop('stone',block===BLOCK.Stone?8:3,job.x,job.z);
-        // Existing saves retain their original steel source; new worlds have finite ore veins.
-        if(block===BLOCK.Stone&&this.world.generatorVersion<3)this.drop('steel',2,job.x,job.z);
+        // Maps generated before ore veins can still supply iron through ordinary stone.
+        if(block===BLOCK.Stone&&this.world.generatorVersion<3)this.drop('pigIron',2,job.x,job.z);
       }
     }
     const skill = workSkill(job.type);
@@ -1761,11 +1806,6 @@ export class ColonySimulation {
     this.s.lastDay=this.day();const roll=this.random();
     this.s.weather=roll<.1?'热浪':roll<.2?'寒潮':roll<.42?'细雨':roll<.64?'多云':'晴朗';
     this.event('weather',`第 ${this.day()} 天：${this.season()}，预计${this.s.weather}。留意居民需求与食品供应。`);
-    if(this.day()%3===1){
-      this.s.trade.available=true;this.s.trade.leavesAt=this.s.time+150;
-      this.s.trade.stock={...EMPTY_RESOURCES(),wood:40,stone:30,steel:25,food:35,meal:12,medicine:10,cloth:20,silver:500,components:6};
-      this.event('trade','友善商队抵达，可在贸易面板交换物资。');
-    }
     if(this.day()%3===2&&this.s.colonists.length){
       const c=this.s.colonists[Math.floor(this.random()*this.s.colonists.length)]!;c.disease=Math.min(100,c.disease+45);c.health=Math.max(20,c.health-8);
       this.event('health',`${c.name}出现季节性感冒。安排医生、药品与休养可帮助恢复。`);
@@ -1777,10 +1817,11 @@ export class ColonySimulation {
 
   /** Internal renderer projection; consumers must never mutate simulation data. */
   renderState(){
-    const deliveries = this.s.jobs.filter(job => job.targetId === PLAYER_DELIVERY_TARGET && job.phase === 'deliver' && job.assignedTo);
-    const colonists = deliveries.length ? this.s.colonists.map(colonist => {
-      const delivery = deliveries.find(job => job.assignedTo === colonist.id);
-      return delivery ? { ...colonist, carrying: delivery.reserved } : colonist;
+    const carriers = this.s.jobs.filter(job => job.assignedTo &&
+      (job.targetId === PLAYER_DELIVERY_TARGET && job.phase === 'deliver' || job.recipe && job.phase === 'work'));
+    const colonists = carriers.length ? this.s.colonists.map(colonist => {
+      const carrying = carriers.find(job => job.assignedTo === colonist.id);
+      return carrying ? { ...colonist, carrying: carrying.reserved } : colonist;
     }) : this.s.colonists;
     return {colonists,buildings:this.s.buildings,zones:this.s.zones,crops:this.s.crops,items:this.s.items,selectedColonistId:this.s.selectedColonistId};
   }
@@ -1790,9 +1831,12 @@ export class ColonySimulation {
     const snapshot=copy({version:1 as const,speed:this.s.speed,time:this.s.time,day:this.day(),hour:this.hour(),season:this.season(),weather:this.s.weather,temperature:this.s.temperature,
       resources:this.s.resources,playerBag:this.inventoryColonist?.bag??emptySlots(PLAYER_SLOTS),bagSelected:this.inventoryColonist?.bagSelected??0,controlledColonistId:this.controlled?.id??null,chests,
       colonists:displayed.map(({path,personal,destination,retryAt,...view})=>view),buildings:this.s.buildings,zones:this.s.zones,crops:this.s.crops,
-      items:this.s.items,jobs:this.s.jobs.map(({phase,resource,amount,destination,...view})=>view.targetId===PLAYER_DELIVERY_TARGET
-        ? {...view,deliveryPhase:phase==='deliver'?'deliver' as const:'pickup' as const} : view),rooms:this.rooms,research:this.s.research,power:this.s.power,trade:this.s.trade,
-      bills:this.s.bills,events:this.s.events,metrics:this.s.metrics,selectedColonistId:this.s.selectedColonistId});
+      items:this.s.items,jobs:this.s.jobs.map(({phase,resource,amount,destination,...view}) => {
+        if (view.recipe) return { ...view, craftAmount: amount, craftPhase: phase === 'pickup' ? 'pickup' as const : 'work' as const };
+        if (view.targetId === PLAYER_DELIVERY_TARGET) return { ...view, deliveryPhase: phase === 'deliver' ? 'deliver' as const : 'pickup' as const };
+        return view;
+      }),rooms:this.rooms,research:this.s.research,power:this.s.power,
+      events:this.s.events,metrics:this.s.metrics,selectedColonistId:this.s.selectedColonistId});
     const terrainPlans=this.s.terrainPlans.map(({initialWork,cells,...view})=>{
       let stable=this.terrainCellViews.get(view.id);if(!stable){stable=cells.map(([x,z])=>Object.freeze([x,z]) as unknown as [number,number]);Object.freeze(stable);this.terrainCellViews.set(view.id,stable);}
       return {...view,cells:stable};
@@ -1827,11 +1871,12 @@ export class ColonySimulation {
   private validate(data:unknown):SavedState {
     const fail=():never=>{throw new Error('殖民地存档数据不完整、损坏或版本不兼容。');};
     if(!data||typeof data!=='object')fail();
-    const s=copy(data) as Omit<SavedState,'version'> & {version:1|2|3;chests?:ChestView[];playerBag?:PlayerInventorySlot[];bagSelected?:number};
+    const s=copy(data) as Omit<SavedState,'version'> & {version:1|2|3;chests?:ChestView[];playerBag?:PlayerInventorySlot[];bagSelected?:number;trade?:unknown;bills?:unknown};
     if(s.version!==1&&s.version!==2&&s.version!==3)fail();
     const legacy=s.version<3;
     const legacyChests=s.version===1?(s.chests??[this.starterChest()]):[];
     // Legacy objects are upgraded together, on the private copy, before any live state changes.
+    if (Array.isArray(s.events)) s.events = s.events.filter(event => (event?.type as string) !== 'trade');
     s.terrainPlans??=[];
     const oldBag=legacy ? s.playerBag??[{ resource: HAMMER, count: 1 }, ...emptySlots(PLAYER_SLOTS-1)] : undefined;
 
@@ -1852,8 +1897,6 @@ export class ColonySimulation {
       if (Array.isArray(slots)) for (const slot of slots) migrateSeedItem(slot);
     };
     migrateSeedAmounts(s.resources);
-    migrateSeedAmounts(s.trade?.stock);
-    if (s.trade?.prices) delete (s.trade.prices as Partial<Resources> & { riceSeed?: number }).riceSeed;
     migrateSeedSlots(oldBag);
     if (Array.isArray(legacyChests)) for (const chest of legacyChests) migrateSeedSlots(chest?.slots);
     if (Array.isArray(s.buildings)) for (const building of s.buildings) migrateSeedSlots(building?.storage);
@@ -1883,17 +1926,6 @@ export class ColonySimulation {
       if (!Object.hasOwn(s.resources, 'lambChopStew')) s.resources.lambChopStew = 10;
       for (const r of RESOURCE_TYPES) if (!Object.hasOwn(s.resources, r)) s.resources[r] = 0;
     }
-    if(s.trade?.stock&&s.trade?.prices){
-      s.trade.stock.dirt??=0;s.trade.prices.dirt??=1;
-      for (const seed of CROP_SEEDS) {
-        s.trade.stock[seed] ??= 0;
-        s.trade.prices[seed] ??= SEED_PACK_PRICE;
-      }
-      for (const resource of SUPPLY_TYPES) {
-        if (!Object.hasOwn(s.trade.stock, resource)) s.trade.stock[resource] = 0;
-        if (!Object.hasOwn(s.trade.prices, resource)) s.trade.prices[resource] = 0;
-      }
-    }
     const legacyBuildings=new Set<string>();
     if(Array.isArray(s.buildings))for(const b of s.buildings)if(b&&typeof b==='object'){
       if(b.rotation===undefined&&b.h===undefined){legacyBuildings.add(b.id);b.rotation=0;b.h=BUILDING_DEFS[b.kind]?.height??1;if(b.kind==='door')b.doorOpen??=false;}
@@ -1915,6 +1947,23 @@ export class ColonySimulation {
       &&RESOURCE_TYPES.every(k=>partial&&(r as Resources)[k]===undefined||integer((r as Resources)[k],0,1e7));
     if(s.type!=='peaceful-colony'||s.worldSeed!==this.world.seed||!finite(s.time)||!finite(s.accumulator,0,STEP)||!integer(s.rng,1,4294967295)||!integer(s.nextId,1)||!SPEEDS.includes(s.speed)||!finite(s.decision,0,1)||!integer(s.lastDay,1)||!finite(s.spoilage,0,1000))fail();
     if(!resources(s.resources)||!list(s.colonists,20)||s.colonists.length<1||!list(s.buildings,area)||!list(s.zones,area)||!list(s.crops,area)||!list(s.items,Math.max(5000,area))||!list(s.jobs,Math.max(6000,area))||!list(s.events,80)||!list(s.terrainPlans,area))fail();
+    // Retire inventory-target jobs and refund reservations exactly once on import.
+    const retired = new Set<string>();
+    s.jobs = s.jobs.filter(job => {
+      if (!job || job.recipe !== undefined || (job.type !== 'cook' && job.type !== 'craft')) return true;
+      if (!text(job.id, 80) || retired.has(job.id) || !resources(job.reserved, true)) fail();
+      retired.add(job.id);
+      for (const resource of RESOURCE_TYPES) s.resources[resource] += job.reserved[resource] ?? 0;
+      return false;
+    });
+    if (retired.size) for (const resident of s.colonists) {
+      if (!resident?.jobId || !retired.has(resident.jobId)) continue;
+      resident.jobId = null;
+      resident.path = [];
+      resident.destination = null;
+      resident.task = '等待工作';
+    }
+    if (!resources(s.resources)) fail();
     const unique=(rows:{id:string}[])=>{const ids=new Set<string>();for(const row of rows){if(!row||!text(row.id,80)||!row.id||ids.has(row.id))fail();ids.add(row.id);}return ids;};
     if (legacy&&!inventory(oldBag,PLAYER_SLOTS) || !list(legacyChests,area))fail();
     unique(legacyChests);
@@ -2006,9 +2055,22 @@ export class ColonySimulation {
       }else if(!integer(item.amount,1,1e7)||item.reservedBy!==null&&!jobIds.has(item.reservedBy))fail();
     }
     const demolitionTargets = new Set<string>();
+    const staffedStations = new Set<string>();
     for(const j of s.jobs){
       if(!location(j)||!(j.type==='demolish'||JOB_TYPES.includes(j.type))||!text(j.targetId,j.type==='chop'?120:80)||!finite(j.progress)||!finite(j.work,.01,10000)||!['queued','working','blocked'].includes(j.state)||j.assignedTo!==null&&!colonistIds.has(j.assignedTo)||!resources(j.reserved,true)||!text(j.label)||!['work','pickup','deliver'].includes(j.phase)||!integer(j.amount,0,10000)||j.destination!==null&&!position(j.destination)||j.resource!==undefined&&!RESOURCE_TYPES.includes(j.resource))fail();
-      if (j.type === 'demolish') {
+      if (j.type === 'cook' || j.type === 'craft' || j.recipe !== undefined) {
+        const recipe = recipeFor(j.recipe);
+        const station = s.buildings.find(b => b.id === j.targetId);
+        if (!recipe?.station || recipe.job !== j.type || !station?.complete || station.kind !== recipe.station ||
+            !integer(j.amount, 1, 99) || j.work !== recipe.work * j.amount || j.progress >= j.work ||
+            j.x !== station.x || j.y !== station.y || j.z !== station.z || j.recipientId !== undefined ||
+            (j.phase !== 'pickup' && j.phase !== 'work') || (j.phase === 'work' && !j.assignedTo) ||
+            (j.phase === 'pickup' && Boolean(j.destination) !== Boolean(j.assignedTo)) ||
+            (j.assignedTo && staffedStations.has(j.targetId))) fail();
+        const expectedCost = j.phase === 'work' ? recipeCost(recipe!, j.amount) : {};
+        if (RESOURCE_TYPES.some(r => (j.reserved[r] ?? 0) !== (expectedCost[r] ?? 0))) fail();
+        if (j.assignedTo) staffedStations.add(j.targetId);
+      } else if (j.type === 'demolish') {
         const b = s.buildings.find(building => building.id === j.targetId);
         if (!b?.complete || b.x !== j.x || b.y !== j.y || b.z !== j.z || demolitionTargets.has(b.id)
           || j.phase !== 'work' || j.progress >= j.work || Object.keys(j.reserved).length) fail();
@@ -2031,9 +2093,8 @@ export class ColonySimulation {
     }
     if(!s.research||!list(s.research.completed,10)||!s.research.completed.every(id=>!!RESEARCH_DEFS[id])||new Set(s.research.completed).size!==s.research.completed.length||s.research.active!==null&&!RESEARCH_DEFS[s.research.active]||!s.research.progress||Object.entries(s.research.progress).some(([id,p])=>!RESEARCH_DEFS[id]||!finite(p,0,RESEARCH_DEFS[id]!.work)))fail();
     if(!s.power||!['generation','demand','stored','capacity','supplied'].every(k=>finite(s.power[k as keyof typeof s.power]))||typeof s.power.coldStorage!=='boolean'||s.power.stored>s.power.capacity+1e-6)fail();
-    if(!s.trade||typeof s.trade.available!=='boolean'||!finite(s.trade.leavesAt)||!resources(s.trade.stock)||!resources(s.trade.prices)||!s.bills||!['meal','medicine','components'].every(k=>integer(s.bills[k as keyof typeof s.bills],0,200)))fail();
     if(!s.metrics||!Object.values(s.metrics).every(v=>finite(v))||!text(s.weather,20)||!['晴朗','多云','细雨','热浪','寒潮'].includes(s.weather)||!finite(s.temperature,-40,70)||s.selectedColonistId!==null&&!colonistIds.has(s.selectedColonistId))fail();
-    for(const e of s.events)if(!finite(e.time)||!integer(e.day,1)||!finite(e.hour,0,24)||!text(e.text,300)||!['info','weather','health','trade','research','arrival'].includes(e.type))fail();
+    for(const e of s.events)if(!finite(e.time)||!integer(e.day,1)||!finite(e.hour,0,24)||!text(e.text,300)||!['info','weather','health','research','arrival'].includes(e.type))fail();
     // Old saves used tree:x:z rather than an object identity. Preserve valid work once,
     // release stale/duplicate assignments, and never interpret hand-built wood as a tree.
     const chopTargets=new Set<string>();
@@ -2052,6 +2113,8 @@ export class ColonySimulation {
       if(moved&&job.assignedTo){const c=s.colonists.find(c=>c.id===job.assignedTo);if(c){c.jobId=null;c.path=[];c.destination=null;c.retryAt=0;}job.assignedTo=null;job.state='queued';}
       return true;
     });
+    delete s.trade;
+    delete s.bills;
     delete s.chests;
     delete s.playerBag;
     delete s.bagSelected;

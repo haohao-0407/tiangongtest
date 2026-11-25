@@ -1,7 +1,9 @@
-import { enterWorld, reloadWorld } from './enter-world.mjs';
+import { enterWorld, reloadWorld, clickGameControl } from './enter-world.mjs';
+import { returnToMap } from './return-to-map.mjs';
 // Official owner-browser acceptance. All mutations use normal player controls.
 // pnpm exec forgeax project play scripts/multiblock-playthrough.mjs --require-ui --json
 import assert from 'node:assert/strict';
+import { stockConstructionFixture } from './construction-supplies.mjs';
 
 const READ = 'voxel.world';
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -16,7 +18,7 @@ export default async function multiblockPlaythrough(play) {
   const read = () => play.state(READ);
   const wait = (predicate) => play.waitFor(predicate, { read: READ, timeoutMs: 10_000 });
   const control = (id) => play.page.locator(`[data-testid="${id}"]`);
-  const click = (id) => control(id).click();
+  const click = (id) => clickGameControl(play, id);
   const advance = (seconds) => play.advance(seconds, { read: READ, stepSeconds: 0.05 });
   const capture = async (name) => {
     assert.equal((await play.screenshot(name)).rendered, true, `${name}: native game pixels must be rendered`);
@@ -49,7 +51,7 @@ export default async function multiblockPlaythrough(play) {
   };
   const inspect = async () => {
     await clearMapUi();
-    await click('menu-inspect');
+    await returnToMap(play);
     await wait((state) => state.tool === 'inspect');
   };
   const setPriority = async (id, job, target) => {
@@ -188,6 +190,7 @@ export default async function multiblockPlaythrough(play) {
     }
     await clearMapUi();
     await speed(0);
+    await stockConstructionFixture(play, { plank: 120 });
     for (const pawn of initial.colony.colonists) {
       await setPriority(pawn.id, 'construct', 1);
       await setPriority(pawn.id, 'terraform', 1);

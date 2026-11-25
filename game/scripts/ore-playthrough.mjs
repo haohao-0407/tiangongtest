@@ -1,4 +1,5 @@
-import { enterWorld, reloadWorld } from './enter-world.mjs';
+import { enterWorld, reloadWorld, clickGameControl } from './enter-world.mjs';
+import { returnToMap } from './return-to-map.mjs';
 // Official owner-browser acceptance. No runtime state injection or preplaced ores.
 // Candidate locations are independently regenerated from the public world seed;
 // the real camera, hover/inspect input and resident jobs must confirm every action.
@@ -13,9 +14,9 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const unit = a => a.map(n => n / Math.hypot(...a));
 const oreCount = state => state.minerals.steelOre.cells;
 const miningJobs = (state, ore) => state.colony.jobs.filter(job => job.type === 'mine' && job.x === ore.x && job.z === ore.z);
-const steel = state => state.colony.resources.steel
-  + state.colony.items.filter(item => item.resource === 'steel').reduce((sum, item) => sum + item.amount, 0)
-  + state.colony.colonists.reduce((sum, pawn) => sum + (pawn.carrying.steel ?? 0), 0);
+const iron = state => state.colony.resources.pigIron
+  + state.colony.items.filter(item => item.resource === 'pigIron').reduce((sum, item) => sum + item.amount, 0)
+  + state.colony.colonists.reduce((sum, pawn) => sum + (pawn.carrying.pigIron ?? 0), 0);
 
 /** Find natural surface ore with a reachable adjacent working position. */
 function candidatesFor(state) {
@@ -67,7 +68,7 @@ export default async function orePlaythrough(play) {
   const read = () => play.state(READ);
   const wait = predicate => play.waitFor(predicate, { read: READ, timeoutMs: 10_000 });
   const control = id => play.page.locator(`[data-testid="${id}"]`);
-  const click = id => control(id).click();
+  const click = id => clickGameControl(play, id);
   const advance = seconds => play.advance(seconds, { read: READ, stepSeconds: .05 });
   const capture = async name => assert.equal((await play.screenshot(name)).rendered, true, `${name}: expected native rendered game`);
   const closePanel = async () => { if (await play.page.locator('#panel-close').isVisible()) await play.page.locator('#panel-close').click(); };
@@ -86,7 +87,7 @@ export default async function orePlaythrough(play) {
   const speed = async value => {
     if ((await read()).colony.speed === value) return read();
     if (value && (await read()).tool.startsWith('sandbox:')) {
-      await click('menu-inspect'); await wait(state => state.tool === 'inspect');
+      await returnToMap(play); await wait(state => state.tool === 'inspect');
     }
     await focusMap();
     await play.page.keyboard.press(value === 0 ? 'Space' : ({ 1: 'Digit1', 3: 'Digit2', 6: 'Digit3' })[value]);
@@ -96,7 +97,7 @@ export default async function orePlaythrough(play) {
     await clearUi(); await click(`menu-${menu}`); await click(id);
     await wait(state => state.tool === tool); await closePanel();
   };
-  const inspect = async () => { await clearUi(); await click('menu-inspect'); await wait(state => state.tool === 'inspect'); };
+  const inspect = async () => { await clearUi(); await returnToMap(play); await wait(state => state.tool === 'inspect'); };
   const project = (state, position) => {
     const camera = state.camera, forward = unit(camera.target.map((n, i) => n - camera.eye[i]));
     const right = unit(cross(forward, [0, 1, 0])), up = cross(right, forward);
@@ -161,8 +162,8 @@ export default async function orePlaythrough(play) {
     const hit = await hover(ore, isOre ? ore.y + 1 : ore.y); assert.ok(hit, `Cannot point at ${ore.x},${ore.z}`);
     await play.mouse.click(hit.point);
     const text = `[${ore.x}, ${ore.z}]`;
-    const state = await wait(s => s.status.includes(text) && s.status.startsWith('钢矿 ') === isOre);
-    assert.equal(state.status.startsWith('钢矿 '), isOre, state.status);
+    const state = await wait(s => s.status.includes(text) && s.status.startsWith('铁矿 ') === isOre);
+    assert.equal(state.status.startsWith('铁矿 '), isOre, state.status);
     return state;
   };
   const settings = async () => {
@@ -225,7 +226,7 @@ export default async function orePlaythrough(play) {
     await speed(0); state = await read();
     assert.equal(oreCount(state), initialCount - 1, JSON.stringify({ jobs: miningJobs(state, mined), residents: state.colony.colonists.map(p => ({ task: p.task, position: p.position })) }));
     assert.ok(working && beside, 'A resident must reach a neighbouring work cell before extracting the ore.');
-    assert.equal(steel(state), steel(before) + 12); assert.equal(miningJobs(state, mined).length, 0);
+    assert.equal(iron(state), iron(before) + 12); assert.equal(miningJobs(state, mined).length, 0);
     await inspectCell(mined, false); await capture('ore-03-resident-depleted-one-cell-and-produced-steel');
   });
 
@@ -235,7 +236,7 @@ export default async function orePlaythrough(play) {
     await choose('sandbox', 'sandbox-remove', 'sandbox:remove');
     const hit = await hover(ore); assert.ok(hit); const before = clone(await read());
     await play.mouse.click(hit.point); await wait(state => oreCount(state) === initialCount - 2);
-    assert.equal(steel(await read()), steel(before), 'Sandbox removal has no harvest yield.');
+    assert.equal(iron(await read()), iron(before), 'Sandbox removal has no harvest yield.');
     await focusMap(); await play.keyboard.press('Control+KeyZ');
     await wait(state => oreCount(state) === initialCount - 1 && state.redo);
     await capture('ore-04-undo-restores-only-sandbox-removed-ore');
@@ -247,17 +248,17 @@ export default async function orePlaythrough(play) {
   await play.step('save-load-and-browser-reload-preserve-veins-and-depletion', async () => {
     await settings(); await play.page.locator('#save').click();
     await play.page.locator('#save-status').filter({ hasText: '手动存档已保存到本机' }).waitFor({ state: 'visible' });
-    const savedCount = oreCount(await read()), savedSteel = steel(await read());
+    const savedCount = oreCount(await read()), savedSteel = iron(await read());
     await choose('sandbox', 'sandbox-remove', 'sandbox:remove'); await focusMap();
     await play.keyboard.press('Control+KeyZ'); await wait(state => oreCount(state) === savedCount + 1);
     await settings(); await play.page.locator('#load').click();
     await wait(state => oreCount(state) === savedCount && state.colony.speed === 0);
-    assert.equal(steel(await read()), savedSteel);
+    assert.equal(iron(await read()), savedSteel);
     await center(mined); await inspectCell(mined, false);
     await center(removed); await inspectCell(removed, false);
     await capture('ore-06-manual-load-keeps-mined-and-removed-cells-empty');
     await reloadWorld(play); await wait(state => state.generatorVersion === 3 && oreCount(state) === savedCount && state.colony?.speed === 0);
-    assert.equal(steel(await read()), savedSteel);
+    assert.equal(iron(await read()), savedSteel);
     await center(mined); await inspectCell(mined, false);
     await capture('ore-07-reload-keeps-veins-and-mined-resource-count');
   });

@@ -1,4 +1,4 @@
-import { enterWorld, reloadWorld } from './enter-world.mjs';
+import { enterWorld, reloadWorld, openGameMenu } from './enter-world.mjs';
 import { possessResident } from './select-resident.mjs';
 // Structural PCG acceptance in ForgeAX's owner browser.
 // The fixture is an ordinary imported terrain save with NO Road/Brick nodes.
@@ -60,7 +60,7 @@ export default async function pcgPlaythrough(play) {
     await play.page.locator('#settings').waitFor({ state: 'visible' });
   };
   const sandbox = async block => {
-    if (!(await control('sandbox-build').isVisible())) await control('menu-sandbox').click();
+    if (!(await control('sandbox-build').isVisible())) await openGameMenu(play, 'sandbox');
     await control('sandbox-build').click();
     await control(`block-${block}`).click();
     await wait(s => s.tool === 'sandbox:build' && s.selected === block && s.colony.speed === 0);

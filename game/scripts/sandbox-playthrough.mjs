@@ -1,4 +1,4 @@
-import { enterWorld, reloadWorld } from './enter-world.mjs';
+import { enterWorld, reloadWorld, openGameMenu } from './enter-world.mjs';
 // Sandbox regression through the official owner browser and ordinary player input.
 // Run: pnpm exec forgeax project play scripts/sandbox-playthrough.mjs --require-ui --json
 import assert from 'node:assert/strict';
@@ -29,7 +29,7 @@ export default async function sandboxPlaythrough(play) {
     await play.mouse.move([0.5, 0.46]);
   };
   const sandbox = async (keepOpen = false) => {
-    if (!(await control('sandbox-build').isVisible())) await control('menu-sandbox').click();
+    if (!(await control('sandbox-build').isVisible())) await openGameMenu(play, 'sandbox');
     await control('sandbox-build').click();
     await wait(s => s.tool === 'sandbox:build' && s.colony.speed === 0);
     if (!keepOpen) await closePanel();

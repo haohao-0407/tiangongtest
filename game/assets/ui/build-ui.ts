@@ -5,18 +5,21 @@ import { mountUi, type UiAsset, type UiInstance } from '@forgeax/engine/ui';
 import {
   BUILDING_DEFS, HAMMER, AXE, PICKAXE, JOB_NAMES, JOB_TYPES, PLAYER_DELIVERY_TARGET, PLAYER_SLOTS,
   CROP_DEFS, CROP_KINDS, CROP_SEEDS, CROP_TYPES, DEFAULT_CROP, DISH_TYPES, RESEARCH_DEFS, RESOURCE_NAMES, RESOURCE_TYPES, SCHEDULES, buildingItemKind, cropPlantingItem, cropForPlantingItem, inventorySpace, isCropSeed, isResource, isSupplyType, itemName, workPercent,
-  type ColonyCommand, type ColonySnapshot, type CropSeed, type CropType, type DishType, type ColonistView, type InventoryItem, type InventoryLocation, type PlayerInventorySlot, type Resource, type SupplyType,
+  type ColonyCommand, type ColonySnapshot, type CropSeed, type CropType, type DishType, type ColonistView, type InventoryItem, type InventoryLocation, type PlayerInventorySlot, type Resource, type SupplyType, type MapToolMenu,
 } from '../colony/contracts.ts';
 import { buildingDimensions } from '../colony/buildings.ts';
 import { PLAZA_RECIPE } from '../colony/plaza.ts';
 import type { TreeInstance } from '../voxel/trees.ts';
+import buildingIcons from './building-icons.json';
+import { RECIPES, recipeCost, recipeFor } from '../colony/recipes.ts';
 
 const plazaIngredients=PLAZA_RECIPE.map(({name,quantity})=>quantity ? `${name} × ${quantity}` : name).join('、');
 const SAVE_KEY = 'homestead.colony.v2';
 const MANUAL_KEY = 'homestead.colony.v2.manual';
 const LEGACY_KEY = 'homestead.voxel.v1';
+const SHADOW_SETTING_KEY = 'homestead.settings.sunShadows';
 type State = { seed: string; selected: number; mode: string; tool?: string; crop?: string; edits: number; undo: boolean; redo: boolean; hoverCell?: unknown; status?: string; revision?: number; colony?: ColonySnapshot;
-  manualCropEdits?: number; finaleFade?:number;
+  manualCropEdits?: number; finaleFade?:number; mapToolReturn?: number;
   worldSize?: [number, number, number]; buildHeight?: number | null; buildRotation?: number; selectedBuildingId?: string | null;
   trees?: TreeInstance[]; selectedTreeId?: string | null;
   terrain?: { target: number; size: number; shape: 'brush' | 'rectangle'; sample: boolean; minHeight: number; maxHeight: number; preview?: { cells: number; cut: number; fill: number } };
@@ -36,11 +39,11 @@ type State = { seed: string; selected: number; mode: string; tool?: string; crop
   } | null };
 type SaveIntent = 'auto' | 'manual' | 'export';
 const PANEL_GROUPS = [
-  { entry: 'build', pages: [['build', '建筑目录'], ['plan', '规划'], ['production', '生产'], ['research', '研究'], ['sandbox', '沙盒']] },
-  { entry: 'warehouse', pages: [['warehouse', '仓库总览'], ['trade', '贸易']] },
+  { entry: 'build', pages: [['build', '建筑目录'], ['plan', '规划'], ['production', '制作清单'], ['research', '研究'], ['sandbox', '沙盒']] },
+  { entry: 'warehouse', pages: [['warehouse', '仓库总览']] },
   { entry: 'follower', pages: [['follower', '居民列表'], ['work', '工作配置']] },
 ];
-const MENU_NAMES: Record<string, string> = { build: '为家园添一座建筑', plan: '规划土地与资源', work: '每个人都有擅长的事', production: '让生活物资不断供', research: '一点一点，学会新方法', trade: '远道而来的朋友', logs: '家园记事', sandbox: '自由塑造这片土地', warehouse: '所有家当都在这里', follower: '一起生活的人', chest: '木箱', followerBag: '随从' };
+const MENU_NAMES: Record<string, string> = { build: '为家园添一座建筑', plan: '规划土地与资源', work: '每个人都有擅长的事', production: '制作清单', research: '一点一点，学会新方法', logs: '家园记事', sandbox: '自由塑造这片土地', warehouse: '所有家当都在这里', follower: '一起生活的人', chest: '木箱', followerBag: '随从' };
 const BUILD_ICONS: Record<string, string> = {
   bed: '▱', table: '▤', stove: '♨', workbench: '⚒', researchDesk: '◇', solar: '☀', battery: '▥', cooler: '❄', medicalBed: '+', wall: '▧', door: '▯', floor: '▦',
   // 结构
@@ -58,7 +61,7 @@ const SUPPLY_TEXTURES = [
   'egg', 'milk', 'oil', 'blueberryWine', 'flour', 'cheese', 'chickenMeat', 'beef', 'pork', 'sugar', 'wool', 'mutton',
 ] as const satisfies readonly SupplyType[];
 const RESOURCE_ICONS: Record<Exclude<Resource, CropSeed | CropType | DishType | typeof SUPPLY_TEXTURES[number]>, string> = {
-  wood: '▰', stone: '◆', steel: '▱', dirt: '▩', food: '♧', meal: '◉', medicine: '+', cloth: '▨', silver: '○', components: '⚙',
+  wood: '▰', stone: '◆', steel: '▱', pigIron: '◈', plank: '▤', stoneBrick: '▦', dirt: '▩', food: '♧', meal: '◉', medicine: '+', cloth: '▨', silver: '○', components: '⚙',
 
 };
 const int = (value: number) => Math.floor(Number.isFinite(value) ? value : 0);
@@ -71,7 +74,11 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   const ui = mounted.value, shadow = ui.host.shadowRoot!, port = host.presentationPort ?? host.port;
   const doc = host.uiRoot.ownerDocument, win = doc.defaultView!;
   const itemImages = new Map<string, string>();
+  let buildAtlasUrl: string;
   try {
+    const buildAtlas = ui.resourceUrl('ui/building-icons.png');
+    if (!buildAtlas.ok) throw buildAtlas.error;
+    buildAtlasUrl = buildAtlas.value;
     for (const [folder, items] of [['crop-icons', CROP_TYPES], ['dish-icons', DISH_TYPES], ['seed-icons', CROP_SEEDS], ['supply-icons', SUPPLY_TEXTURES]] as const) {
       for (const item of items) {
         const icon = ui.resourceUrl(`ui/${folder}/${item}.png`);
@@ -88,9 +95,24 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string): HTMLElementTagNameMap[K] => {
     const el = doc.createElement(tag); el.className = className; if (text !== undefined) el.textContent = text; return el;
   };
+  const buildingCardIcon = (id: keyof typeof BUILDING_DEFS) => {
+    const [column, row] = buildingIcons.tiles[id]!;
+    const { columns, rows } = buildingIcons;
+    const icon = make('span', 'building-thumbnail');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.style.cssText = 'flex:0 0 48px;width:48px;height:48px;background-repeat:no-repeat;filter:drop-shadow(0 2px 1px #29382f30)';
+    icon.style.backgroundImage = `url("${buildAtlasUrl}")`;
+    icon.style.backgroundSize = `${columns * 100}% ${rows * 100}%`;
+    icon.style.backgroundPosition = `${column / (columns - 1) * 100}% ${row / (rows - 1) * 100}%`;
+    return icon;
+  };
   const on = (node: EventTarget, type: string, fn: EventListener) => { node.addEventListener(type, fn); releases.push(() => node.removeEventListener(type, fn)); };
   releases.push(installRailMotion(shadow.querySelector<HTMLElement>('.tool-rail')!, shadow.querySelector<HTMLElement>('.shell')!, win));
   let state: State | undefined, panel = '', currentTool = 'inspect', selectedResident: string | null = null, selectedBuilding: string | null = null;
+  let mapToolSession: { menu: MapToolMenu; scrollTop: number } | null = null, mapToolReturn = 0;
+  let planningPanelOpen = false;
+  let craftBatch = 1;
+  let activeMenu = '';
   let selectedTree: string | null = null, lastSelectedTree: string | null = null;
   // 视角标记挂在 .shell 上（UI 在 Shadow DOM 里，不能用 body）
   let shellEl: HTMLElement | null = null;
@@ -193,6 +215,10 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   }
   const buildingPhase = (phase?: string) => ({ preparingTerrain: '整平地基', readyToBuild: '等待施工', constructing: '正在施工', completed: '已完工' }[phase ?? ''] ?? '等待施工');
   function syncTerrainControls() {
+    if (activeMenu !== panel) {
+      activeMenu = panel;
+      syncPanelNavigation();
+    }
     const t = state?.terrain, active = shadow.activeElement;
     const min = t?.minHeight ?? 1, max = t?.maxHeight ?? (state?.worldSize?.[1] ?? 24) - 2;
     terrainHeight.input.min = String(min); terrainHeight.input.max = String(max);
@@ -209,15 +235,78 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       : `目标标高 ${t?.target ?? 6} · ${t?.shape === 'rectangle' ? '拖动框选任意范围' : `${t?.size ?? 3} × ${t?.size ?? 3} 格笔刷`} · 普通土方只消耗工时`;
     const floating = get('terrain-toolbar');
     const inPlan = panel === 'plan' && !get('workspace').hidden;
+    if (inPlan !== planningPanelOpen) {
+      planningPanelOpen = inPlan;
+      send('planning-panel', { open: inPlan });
+    }
     floating.hidden = inPlan || currentTool !== 'level' || (state?.camera?.mode ?? 'god') !== 'god' || !!panel || !get('settings').hidden || !get('help').hidden || !get('inspector').hidden;
     if (!inPlan && !floating.hidden && terrainControls.parentElement !== floating) floating.append(terrainControls);
     syncBuildControls();
   }
+  const workspace = get('workspace');
+  const workspaceFrame = workspace.parentElement!;
+  const workspaceTitle = workspace.querySelector<HTMLElement>('.panel-heading')!;
+  const workspacePositions = new Map<string, { x: number; y: number }>();
+  let workspaceDrag: { pointerId: number; panel: string; offsetX: number; offsetY: number } | null = null;
+  workspaceTitle.style.cursor = 'grab';
+  workspaceTitle.style.touchAction = 'none';
+
   const syncHover = () => {
     const active = shadow.activeElement?.tagName;
     const hovering = [...shadow.querySelectorAll<HTMLElement>('[data-interactive]')].some(el => !el.hidden && el.matches(':hover'));
-    send('hover', { value: hovering || active === 'INPUT' || active === 'SELECT' || active === 'TEXTAREA' });
+    send('hover', { value: !!workspaceDrag || hovering || active === 'INPUT' || active === 'SELECT' || active === 'TEXTAREA' });
   };
+  const endWorkspaceDrag = () => {
+    if (!workspaceDrag) return;
+    const { pointerId } = workspaceDrag;
+    workspaceDrag = null;
+    workspaceTitle.style.cursor = 'grab';
+    if (workspaceTitle.hasPointerCapture(pointerId)) workspaceTitle.releasePointerCapture(pointerId);
+    syncHover();
+  };
+  const keepWorkspaceInView = (x: number, y: number) => {
+    const margin = 12;
+    return {
+      x: Math.max(margin, Math.min(x, workspaceFrame.clientWidth - workspace.offsetWidth - margin)),
+      y: Math.max(margin, Math.min(y, workspaceFrame.clientHeight - workspace.offsetHeight - margin)),
+    };
+  };
+  const placeWorkspace = () => {
+    const saved = workspacePositions.get(panel);
+    const position = saved && !workspace.hidden ? keepWorkspaceInView(saved.x, saved.y) : null;
+    workspace.style.left = position ? `${position.x}px` : '';
+    workspace.style.top = position ? `${position.y}px` : '';
+    workspace.style.transform = position ? 'none' : '';
+    // A moved panel can overlap the hotbar. Keep its controls above the slots.
+    workspace.style.zIndex = position ? '23' : '';
+  };
+  workspaceTitle.addEventListener('pointerdown', event => {
+    if (!panel || event.button !== 0 || !event.isPrimary || workspaceDrag ||
+        (event.target as Element).closest('button')) return;
+    const { left, top } = workspace.getBoundingClientRect();
+    workspaceTitle.setPointerCapture(event.pointerId);
+    workspaceDrag = { pointerId: event.pointerId, panel, offsetX: event.clientX - left, offsetY: event.clientY - top };
+    workspaceTitle.style.cursor = 'grabbing';
+    send('hover', { value: true });
+    event.preventDefault();
+  });
+  workspaceTitle.addEventListener('pointermove', event => {
+    const drag = workspaceDrag;
+    if (!drag || event.pointerId !== drag.pointerId || drag.panel !== panel || workspace.hidden) return;
+    const frame = workspaceFrame.getBoundingClientRect();
+    workspacePositions.set(panel, keepWorkspaceInView(event.clientX - frame.left - drag.offsetX, event.clientY - frame.top - drag.offsetY));
+    placeWorkspace();
+  });
+  on(workspaceTitle, 'lostpointercapture', endWorkspaceDrag);
+  on(win, 'blur', endWorkspaceDrag);
+  const workspaceResize = new ResizeObserver(() => {
+    if (workspace.hidden) endWorkspaceDrag();
+    placeWorkspace();
+  });
+  workspaceResize.observe(workspaceFrame);
+  workspaceResize.observe(workspace);
+  releases.push(() => workspaceResize.disconnect());
+
   for (const el of shadow.querySelectorAll<HTMLElement>('[data-interactive]')) {
     on(el, 'pointerenter', () => send('hover', { value: true }));
     on(el, 'pointerleave', syncHover);
@@ -231,16 +320,19 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   });
 
   const showTool = (tool: string) => {
-    const hints: Record<string, string> = { inspect: '查看模式 · 左键选中村民，按 R 附身', interact: '门交互 · 点击门的任一部分开关 · 关门阻挡通行', demolish: '拆除任务 · 点击设施任一部分，居民按建造优先级接单', 'zone:farm': '农田规划 · 左键划定 3 × 3 种植区', 'zone:stockpile': '仓储规划 · 左键划定 3 × 3 仓储区', chop: '伐木规划 · 点击树干或树冠，安排整棵砍伐', mine: '采矿规划 · 点击地表钢矿或石块，居民会开采并搬运', harvest: '收获规划 · 点击成熟作物', cancel: '取消规划 · 点击已有蓝图或工作标记', 'place-chest': '木箱 · 左键点击空地放置', 'sandbox:build': '沙盒 · 材料无限 · 左键放置方块', 'sandbox:remove': '沙盒 · 左键拆除 · Ctrl Z / Y 撤销重做' };
+    const hints: Record<string, string> = { inspect: '查看模式 · 左键选中村民，按 R 附身', interact: '门交互 · 点击门的任一部分开关 · 关门阻挡通行', demolish: '拆除任务 · 点击设施任一部分，居民按建造优先级接单', 'zone:farm': '农田规划 · 左键划定 3 × 3 种植区', 'zone:stockpile': '仓储规划 · 左键划定 3 × 3 仓储区', chop: '伐木规划 · 点击树干或树冠，安排整棵砍伐', mine: '采矿规划 · 点击地表铁矿或石块，居民会开采并搬运', harvest: '收获规划 · 点击成熟作物', cancel: '取消规划 · 点击已有蓝图或工作标记', 'place-chest': '木箱 · 左键点击空地放置', 'sandbox:build': '沙盒 · 材料无限 · 左键放置方块', 'sandbox:remove': '沙盒 · 左键拆除 · Ctrl Z / Y 撤销重做' };
     if (state?.selected === 10) hints['sandbox:build'] = '铺设道路 · 左键替换地表 · 路沿与台阶随连接自动更新';
     else if (state?.selected === 6) hints['sandbox:build'] = '砖墙 · 三格起宽、两格高自动排窗组 · 留空作入口 · 增删保留有效窗位';
+    const placementHint = mapToolSession?.menu === 'build' ? ' · Ctrl + 左键连续摆放' : '';
     get('tool-hint').textContent = tool === 'level'
       ? `等高整地 · 标高 ${state?.terrain?.target ?? 6} · ${state?.terrain?.shape === 'rectangle' ? '左键拖框' : '左键拖涂'} · 松开提交 · Shift 取样`
-      : tool.startsWith('build:') ? `建造 ${BUILDING_DEFS[tool.slice(6) as keyof typeof BUILDING_DEFS]?.name ?? ''} · R 旋转 ${orientationText(state?.buildRotation)} · ${state?.buildHeight == null ? '取落点标高' : `地基标高 ${state.buildHeight}`} · 先整平，再施工` : hints[tool] ?? '点击地图执行当前规划';
+      : tool.startsWith('build:') ? `建造 ${BUILDING_DEFS[tool.slice(6) as keyof typeof BUILDING_DEFS]?.name ?? ''} · R 旋转 ${orientationText(state?.buildRotation)}${placementHint} · ${state?.buildHeight == null ? '取落点标高' : `地基标高 ${state.buildHeight}`}`
+        : tool === 'place-chest' ? `木箱 · 左键放置${placementHint}` : hints[tool] ?? '点击地图执行当前规划';
     syncTerrainControls();
   };
-  const chooseTool = (tool: string) => {
-    currentTool = tool; send('tool', { value: tool }); showTool(tool);
+  const chooseTool = (tool: string, menu?: MapToolMenu) => {
+    if (!menu) mapToolSession = null;
+    currentTool = tool; send('tool', { value: tool, menu }); showTool(tool);
     lastPanelStamp = ''; renderPanel(true);
   };
   const hideSidePanels = () => { get('settings').hidden = true; get('help').hidden = true; get('inspector').hidden = true; };
@@ -251,17 +343,23 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     get('settings').hidden = !open; syncTerrainControls(); syncHover();
   };
   const openPanel = (next: string, toggle = true) => {
+    endWorkspaceDrag();
     cancelInventoryDrag?.();
+    if (mapToolSession) chooseTool('inspect');
     if (!get('inspector').hidden && (next !== 'warehouse' || !selectedResident)) clearSelection();
     hideSidePanels(); panel = toggle && panel === next ? '' : next;
     get('panel-content').scrollTop = 0;
-    if (next === 'inspect') { panel = ''; chooseTool('inspect'); }
     if (next === 'sandbox' && panel) chooseTool('sandbox:build');
-    const workspace = get('workspace');
     workspace.dataset.panel = panel;
     workspace.hidden = !panel;
     syncPanelNavigation();
-    lastPanelStamp = ''; renderPanel(true); syncTerrainControls(); syncHover();
+    lastPanelStamp = ''; renderPanel(true); placeWorkspace(); syncTerrainControls(); syncHover();
+  };
+  const startMapTool = (menu: MapToolMenu, tool: string) => {
+    const scrollTop = get('panel-content').scrollTop;
+    openPanel('', false);
+    mapToolSession = { menu, scrollTop };
+    chooseTool(tool, menu);
   };
 
   function syncPanelNavigation() {
@@ -282,14 +380,14 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
 
   let selectedBuild: keyof typeof BUILDING_DEFS | undefined, buildCategory = 'all';
   function renderBuild(c: ColonySnapshot, root: HTMLElement) {
-    root.append(note('点击选择建筑，用 R 或旋转按钮调整朝向。床头床尾、门的上下部分作为整体放置；先整平地基，再由居民施工。'));
+    root.append(note('选中建筑后点击「进入放置」，再到地图上左键放置。Ctrl + 左键连续摆放，Esc 或右键返回建造面板，R 旋转。'));
     root.append(buildControls); syncBuildControls();
     const selection = selectedBuild && BUILDING_DEFS[selectedBuild];
     if (selection) {
       const selected = make('div', 'selected-build');
       const place = withArt(button('进入放置', 'enter-building-placement', undefined, 'primary'), '09_confirm');
       place.disabled = !!selection.research && !c.research.completed.includes(selection.research);
-      place.addEventListener('click', () => { openPanel('', false); chooseTool(selection.id === 'chest' ? 'place-chest' : 'build:' + selection.id); });
+      place.addEventListener('click', () => { startMapTool('build', selection.id === 'chest' ? 'place-chest' : 'build:' + selection.id); });
       selected.append(note('已选中：' + selection.name), place); root.append(selected);
     }
     const actions = make('div', 'building-tool-actions');
@@ -307,7 +405,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       { key: 'core', label: '核心' },
       { key: 'structure', label: '结构' },
       { key: 'furniture', label: '家具' },
-      { key: 'production', label: '生产' },
+      { key: 'production', label: '制作清单' },
       { key: 'agriculture', label: '农业' },
     ];
     const grouped = new Map<string, typeof BUILDING_DEFS[keyof typeof BUILDING_DEFS][]>();
@@ -336,7 +434,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       const b = button('', `build-${def.id}`, undefined, 'build-card');
       b.setAttribute('aria-pressed', String(selectedBuild === def.id));
       b.addEventListener('click', () => { selectedBuild = def.id; renderPanel(true); });
-      const title = make('span', 'card-title'); title.append(make('span', 'card-icon', BUILD_ICONS[def.id] ?? '▧'), make('span', '', def.name));
+      const title = make('span', 'card-title'); title.append(buildingCardIcon(def.id), make('span', '', def.name));
       const dimensions = buildingDimensions(def.id, state?.buildRotation ?? 0);
       b.append(title, make('span', 'card-description', `${dimensions.w} × ${dimensions.d} 格 · 高 ${dimensions.h} 格 · ${def.description}`),
         make('span','card-cost',def.id==='campfirePlaza'?'测试配方 · 全部材料消耗 0':costText(def.cost)));
@@ -362,13 +460,13 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     }
   }
   function renderPlan(c: ColonySnapshot, root: HTMLElement) {
-    root.append(note('先选择等高整地并设置标高，拖涂或框选后松开提交蓝图。可暂停规划，再恢复模拟让居民填挖。农田与仓储仍为 3 × 3 格。'));
+    root.append(note('选工具后在地图上操作。等高整地可拖涂或框选，松开左键提交。Esc 或右键返回规划面板，农田与仓储每次划定 3 × 3 格。'));
     root.append(terrainControls); syncTerrainControls();
     const grid = make('div', 'planning-tools');
     const entries = [
       ['level', '等高整地', '涂抹或框选，将选区填挖到同一标高。', 'tool-level'],
       ['zone:farm', '农田', '每格播种消耗 1 包对应种子。', 'tool-zone-farm'], ['zone:stockpile', '仓储', '搬运散落物资，集中保管。', 'tool-zone-stockpile'],
-      ['chop', '伐木', '点击任一部分，整棵砍伐获取木材。', 'tool-chop'], ['mine', '采矿', '地表钢矿产出钢铁，普通石块产出石材。', 'tool-mine'],
+      ['chop', '伐木', '点击任一部分，整棵砍伐获取木材。', 'tool-chop'], ['mine', '采矿', '地表铁矿产出生铁，普通石块产出石材。', 'tool-mine'],
       ['harvest', '收获', '标记成熟作物。', 'tool-harvest'], ['cancel', '取消规划', '移除未完成的规划或工作。', 'tool-cancel'],
       ['interact', '开关门', '点击门的任一部分开关；关闭时阻挡通行。', 'tool-interact'], ['demolish', '拆除任务', '点击设施任一部分，居民按建造优先级前往拆除。', 'tool-demolish'],
     ];
@@ -431,27 +529,78 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     root.append(note('均衡作息兼顾睡眠、工作与娱乐；日班和夜班错峰工作；休养优先恢复需求与健康。'));
   }
   function renderProduction(c: ColonySnapshot, root: HTMLElement) {
-    root.append(note('生产目标为希望保有的库存。低于目标时，居民会在对应设施生产；达到目标后停止，缺原料时等待。'));
-    const list = make('div', 'row-list');
-    const recipes = [
-      { kind: 'meal' as const, title: '熟食', detail: '炉灶 · 2 生食 → 3 熟食', facility: 'stove', step: 3 },
-      { kind: 'medicine' as const, title: '药品', detail: '工作台 · 2 生食 + 1 布料 → 2 药品', facility: 'workbench', step: 1 },
-      { kind: 'components' as const, title: '零件', detail: '工作台 · 4 钢铁 + 2 木材 → 1 零件', facility: 'workbench', step: 1 },
-    ];
-    for (const r of recipes) {
-      const row = make('div', 'production-row'), main = make('div', 'row-main');
-      const ready = c.buildings.some(b => b.kind === r.facility && b.complete);
-      const unlocked = r.kind !== 'components' || c.research.completed.includes('fabrication');
-      main.append(make('strong', '', r.title), make('p', '', `${r.detail} · 当前 ${int(c.resources[r.kind])}${ready ? '' : ' · 缺少设施'}${unlocked ? '' : ' · 尚未解锁'}`));
-      const actions = make('div', 'row-actions'), value = c.bills[r.kind];
-      const less = button('', `bill-${r.kind}-minus`, { action: 'bill', kind: r.kind, target: Math.max(0, value - r.step) }); less.setAttribute('aria-label', '降低生产目标'); withArt(less, '04_minus'); less.disabled = !unlocked || value === 0;
-      const more = button('', `bill-${r.kind}-plus`, { action: 'bill', kind: r.kind, target: Math.min(200, value + r.step) }); more.setAttribute('aria-label', '提高生产目标'); withArt(more, '03_add'); more.disabled = !unlocked || value >= 200;
-      actions.append(less, make('span', '', `目标 ${value}`), more);
-      row.append(main, actions); list.append(row);
+    root.append(note('下单后，村民会从仓储区取料并到工作站制作，成品留在工作站旁等待搬运。'));
+    const batchLabel = make('label', 'schedule-row', '每次安排');
+    const batch = make('select');
+    batch.id = 'craft-batch';
+    for (const quantity of [1, 5, 10, 20]) {
+      const choice = make('option', '', `${quantity} 批`);
+      choice.value = String(quantity);
+      batch.append(choice);
     }
-    root.append(list);
-    const p = c.power;
-    const power = make('div', 'detail-section'); power.append(make('h3', '', '电力与储存'), make('p', 'muted', `发电 ${int(p.generation)} W · 需求 ${int(p.demand)} W · 已供 ${int(p.supplied)} W · 电池 ${int(p.stored)} / ${int(p.capacity)} · ${p.coldStorage ? '冷藏运行中' : '冷藏未启用'}`)); root.append(power);
+    batch.value = String(craftBatch);
+    batchLabel.append(batch);
+    root.append(batchLabel);
+
+    const queue = c.jobs.filter(job => job.recipe);
+    if (queue.length) {
+      root.append(make('h3', 'build-group-title', '制作任务'));
+      const orders = make('div', 'row-list');
+      for (const job of queue) {
+        const recipe = recipeFor(job.recipe)!;
+        const worker = c.colonists.find(resident => resident.id === job.assignedTo);
+        const row = make('div', 'production-row'), main = make('div', 'row-main');
+        row.dataset.testid = `craft-order-${job.id}`;
+        main.append(make('strong', '', `${RESOURCE_NAMES[recipe.output]} × ${recipe.count * (job.craftAmount ?? 1)}`));
+        const progress = job.state === 'blocked' ? job.label : worker ? `${worker.name} · ${worker.task}` : '等待村民';
+        const completed = workPercent(job.progress, job.work);
+        main.append(make('p', '', `${progress} · ${completed}%`));
+        const track = make('div', 'progress-track'), fill = make('span');
+        fill.style.width = `${completed}%`;
+        track.append(fill);
+        main.append(track);
+        const actions = make('div', 'row-actions');
+        actions.append(button('取消', `craft-cancel-${job.id}`, { action: 'cancel', id: job.id }));
+        row.append(main, actions);
+        orders.append(row);
+      }
+      root.append(orders);
+    }
+
+    const stationKinds = new Set(c.buildings.filter(b => b.complete).map(b => b.kind));
+    for (const [category, title] of [['craft', '加工材料'], ['cook', '料理']] as const) {
+      root.append(make('h3', 'build-group-title', title));
+      const list = make('div', 'row-list');
+      for (const recipe of RECIPES.filter(recipe => recipe.job === category)) {
+        const row = make('div', 'production-row'), main = make('div', 'row-main');
+        const name = RESOURCE_NAMES[recipe.output];
+        const locked = recipe.requires && !c.research.completed.includes(recipe.requires);
+        const unavailable = !recipe.station || !stationKinds.has(recipe.station);
+        const station = recipe.station ? BUILDING_DEFS[recipe.station].name : recipe.plannedStation;
+        const cost = recipeCost(recipe, craftBatch);
+        main.append(make('strong', '', `${name} × ${recipe.count * craftBatch}`));
+        main.append(make('p', '', Object.entries(cost).map(([resource, count]) => `${RESOURCE_NAMES[resource as Resource]} × ${count}`).join(' + ')));
+        const detail = !recipe.station ? `${station} · 设施待加入`
+          : locked ? `${station} · 需研究${RESEARCH_DEFS[recipe.requires!]!.name}`
+          : unavailable ? `${station} · 待完工`
+          : `${station} · ${recipe.work * craftBatch} 工作量`;
+        main.append(make('p', '', detail));
+        const missing = Object.entries(cost).filter(([resource, count]) => c.resources[resource as Resource] < count);
+        if (!unavailable && !locked && missing.length) {
+          main.append(make('p', 'thought bad', `缺少${missing.map(([resource, count]) => `${RESOURCE_NAMES[resource as Resource]} × ${count - c.resources[resource as Resource]}`).join('、')}`));
+        }
+        const makeOrder = button('下单', `craft-order-${recipe.output}`, { action: 'craft', recipe: recipe.output, amount: craftBatch });
+        makeOrder.disabled = unavailable || !!locked;
+        const actions = make('div', 'row-actions');
+        actions.append(makeOrder);
+        row.append(itemIcon(recipe.output, 'wh-icon'), main, actions);
+        list.append(row);
+      }
+      root.append(list);
+    }
+    const power = c.power;
+    root.append(make('h3', 'build-group-title', '电力与储存'),
+      note(`发电 ${int(power.generation)} W · 需求 ${int(power.demand)} W · 已供 ${int(power.supplied)} W · 电池 ${int(power.stored)} / ${int(power.capacity)} · ${power.coldStorage ? '冷藏运行中' : '冷藏未启用'}`));
   }
   function renderResearch(c: ColonySnapshot, root: HTMLElement) {
     root.append(note('建好研究桌，并为居民启用研究工作。选择一个项目后，研究员会在空闲且需求满足时积累进度。'));
@@ -479,21 +628,6 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
         link.addEventListener('click', () => { selectedBuild = building as keyof typeof BUILDING_DEFS; buildCategory = 'all'; openPanel('build', false); }); row.append(link);
       }
       list.append(row);
-    }
-    root.append(list);
-  }
-  function renderTrade(c: ColonySnapshot, root: HTMLElement) {
-    if (!c.trade.available) { root.append(empty('暂时没有商队停留。旅人到来时会在家园记录中通知；可以先准备银币与可出售的物资。')); return; }
-    const banner = make('div', 'trade-banner'); banner.append(make('span', '', '行商正在营地停留'), make('span', '', `银币 ${int(c.resources.silver)} · 余 ${Math.max(0, Math.ceil(c.trade.leavesAt - c.time))} 秒`)); root.append(banner);
-    const list = make('div', 'row-list');
-    for (const resource of RESOURCE_TYPES.filter(r => r !== 'silver' && (!isSupplyType(r) || c.trade.prices[r] > 0))) {
-      const row = make('div', 'trade-row'), main = make('div', 'row-main'), price = c.trade.prices[resource];
-      const sellPrice = Math.max(1, Math.floor(price * 0.6));
-      main.append(make('strong', '', RESOURCE_NAMES[resource]), make('p', '', `我方 ${int(c.resources[resource])} · 商队 ${int(c.trade.stock[resource])} · 买 ${price} / 卖 ${sellPrice} 银币`));
-      const actions = make('div', 'row-actions');
-      const buy = button('买 1', `trade-buy-${resource}`, { action: 'trade', resource, amount: 1, buy: true }); buy.disabled = c.trade.stock[resource] < 1 || c.resources.silver < price;
-      const sell = button('卖 1', `trade-sell-${resource}`, { action: 'trade', resource, amount: 1, buy: false }); sell.disabled = c.resources[resource] < 1 || c.trade.stock.silver < sellPrice;
-      actions.append(buy, sell); row.append(main, actions); list.append(row);
     }
     root.append(list);
   }
@@ -670,7 +804,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   let chestPanelId: string | null = null;
   // Unity 那边只分「方块 / 非方块」两类，这里照搬
   const CATEGORY_OF: Record<string, string> = {
-    wood: 'block', stone: 'block', steel: 'block', dirt: 'block',
+    wood: 'block', stone: 'block', steel: 'block', pigIron: 'block', plank: 'block', stoneBrick: 'block', dirt: 'block',
     food: 'item', meal: 'item', medicine: 'item', cloth: 'item', silver: 'item', components: 'item',
     wheat: 'crop', corn: 'crop', blueberry: 'crop', sugarcane: 'crop',
     cabbage: 'crop', leek: 'crop', potato: 'crop', tomato: 'crop',
@@ -1142,7 +1276,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const nameEl = get('hotbar-name');
     if (nameEl) {
       const cur = bag[selected];
-      const toolHints: Record<string, string> = { hammer: '锤子 · 左键蓝图施工', axe: '木斧 · 左键砍树（更快）', pickaxe: '石镐 · 长按左键采石和钢矿' };
+      const toolHints: Record<string, string> = { hammer: '锤子 · 左键蓝图施工', axe: '木斧 · 左键砍树（更快）', pickaxe: '石镐 · 长按左键采石和铁矿' };
       nameEl.textContent = cur ? (toolHints[cur.resource] ?? (buildingItemKind(cur.resource) ? `${nameOf(cur.resource)} · 左键放置 · T 旋转` : cropForPlantingItem(cur.resource) ? `${nameOf(cur.resource)} · 右键播种` : nameOf(cur.resource))) : '';
     }
   }
@@ -1158,7 +1292,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       : panel === 'followerBag' ? [panel, follower && [follower.id, follower.name, follower.task, follower.jobId,
         Math.round(follower.health), Math.round(follower.stamina), follower.bag, follower.carrying]]
       : panel === 'warehouse' ? [panel, c?.resources, c?.items.map(item => [item.id, item.amount]),c?.chests.map(chest => [chest.id, chest.slots]),c?.selectedColonistId,c && warehouseDeliveries(c)]
-      : [panel, currentTool, state.crop, state.selected, state.edits, state.undo, state.redo, state.buildHeight, state.buildRotation, state.terrain && [state.terrain.target, state.terrain.size, state.terrain.shape, state.terrain.sample], c && { resources: c.resources, priorities: c.colonists.map(p => [p.id, p.priorities, p.schedule]), research: c.research, power: c.power, bills: c.bills, trade: c.trade, events: c.events.length, buildings: c.buildings.map(b => [b.id, b.complete, b.phase, b.blockedReason, b.rotation, b.doorOpen, percent(b.progress * 100)]), terrainPlans: c.terrainPlans?.map(p => [p.id, p.state, p.remainingCut, p.remainingFill, p.blockedReason]), jobs: c.jobs.map(j => [j.id, j.state, j.label]), zones: c.zones.length, time: Math.floor(c.time) }]);
+      : [panel, currentTool, state.crop, state.selected, state.edits, state.undo, state.redo, state.buildHeight, state.buildRotation, state.terrain && [state.terrain.target, state.terrain.size, state.terrain.shape, state.terrain.sample], c && { resources: c.resources, priorities: c.colonists.map(p => [p.id, p.priorities, p.schedule]), research: c.research, power: c.power, events: c.events.length, buildings: c.buildings.map(b => [b.id, b.complete, b.phase, b.blockedReason, b.rotation, b.doorOpen, percent(b.progress * 100)]), terrainPlans: c.terrainPlans?.map(p => [p.id, p.state, p.remainingCut, p.remainingFill, p.blockedReason]), jobs: c.jobs.map(j => [j.id, j.state, j.label, j.recipe && workPercent(j.progress, j.work)]), zones: c.zones.length, time: Math.floor(c.time) }]);
     if (!force && stamp === lastPanelStamp) return;
     lastPanelStamp = stamp;
     // 随从面板的标题是那个人的名字，不是栏目名
@@ -1167,7 +1301,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const root = get('panel-content'), scrollTop = root.scrollTop; clear(root);
     if (panel === 'sandbox') { renderSandbox(root); root.scrollTop = scrollTop; return; }
     if (!c) { root.append(empty('正在等待居民与世界数据…')); return; }
-    ({ build: renderBuild, plan: renderPlan, work: renderWork, production: renderProduction, research: renderResearch, trade: renderTrade, logs: renderLogs, warehouse: renderWarehouse, follower: renderFollower, chest: renderChest, followerBag: renderFollowerBag } as Record<string, (c: ColonySnapshot, root: HTMLElement) => void>)[panel]?.(c, root);
+    ({ build: renderBuild, plan: renderPlan, work: renderWork, production: renderProduction, research: renderResearch, logs: renderLogs, warehouse: renderWarehouse, follower: renderFollower, chest: renderChest, followerBag: renderFollowerBag } as Record<string, (c: ColonySnapshot, root: HTMLElement) => void>)[panel]?.(c, root);
     root.scrollTop = scrollTop;
   }
   function renderBuildingInspector(c: ColonySnapshot, force = false) {
@@ -1345,6 +1479,11 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   on(shadow, 'change', (event) => {
     const field = event.target as HTMLInputElement | HTMLSelectElement | null;
     if (!field) return;
+    if (field.id === 'craft-batch') {
+      craftBatch = Number(field.value);
+      renderPanel(true);
+      return;
+    }
     if (field.id === 'terrain-shape') {
       send('terrain-settings', { shape: field.value }); return;
     }
@@ -1373,27 +1512,22 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     if (b.id === 'view-toggle') { send('toggle-view'); return; }
     if (b.dataset.panelTab) { openPanel(b.dataset.panelTab, false); return; }
     if (b.dataset.menu) { openPanel(b.dataset.menu); return; }
-    if (b.dataset.tool) { chooseTool(b.dataset.tool); return; }
+    if (b.dataset.tool) {
+      if (panel === 'plan') startMapTool('plan', b.dataset.tool);
+      else chooseTool(b.dataset.tool);
+      return;
+    }
     if (b.dataset.crop) { send('crop', { value: b.dataset.crop }); return; }
     if (b.dataset.block) { send('select', { block: Number(b.dataset.block) }); chooseTool('sandbox:build'); return; }
     if (b.dataset.voxelAction) { send(b.dataset.voxelAction); return; }
-    if (b.dataset.terrainAction === 'sample') { chooseTool('level'); send('terrain-sample'); return; }
+    if (b.dataset.terrainAction === 'sample') {
+      if (panel === 'plan') startMapTool('plan', 'level');
+      send('terrain-sample');
+      return;
+    }
     if (b.dataset.command) {
       if (b.dataset.resident) { selectedResident = b.dataset.resident; selectedBuilding = null; selectedTree = null; panel = ''; get('workspace').hidden = true; hideSidePanels(); get('inspector').hidden = false; chooseTool('inspect'); if (state?.colony) renderInspector(state.colony, true); }
-      const command = JSON.parse(b.dataset.command) as ColonyCommand;
-      if (command.action === 'trade' && command.resource && command.amount && state?.colony) {
-        const resource = RESOURCE_TYPES.find(r => r === command.resource);
-        if (!resource) return;
-        const amount = command.amount;
-        const trade = state.colony.trade, unit = trade.prices[resource];
-        const price = command.buy ? unit : Math.max(1, Math.floor(unit * 0.6));
-        const verb = command.buy ? '买入' : '卖出';
-        showUiChoices(verb + ' ' + amount + ' ' + RESOURCE_NAMES[resource] + ' · ' + (command.buy ? '支付 ' : '获得 ') + price * amount + ' 银币',
-          [['确认' + verb, () => {
-            if (state?.colony?.trade.available && state.colony.trade.prices[resource] === unit) colonyCommand(command);
-            else showUiChoices('交易条件已变，请重新选择商品', [['返回列表', () => {}]]);
-          }]]);
-      } else colonyCommand(command);
+      colonyCommand(JSON.parse(b.dataset.command) as ColonyCommand);
       return;
     }
     switch (b.id) {
@@ -1433,6 +1567,21 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   };
   let inventoryNoticeTimer = 0;
   releases.push(() => win.clearTimeout(inventoryNoticeTimer));
+  const shadowRow = make('label', 'opt-row');
+  const sunShadows = make('select');
+  sunShadows.id = 'opt-sun-shadows';
+  sunShadows.style.cssText = 'color-scheme:dark;color:#eee9d3;background:#1f2923;border:1px solid #50624e;border-radius:3px;padding:3px 6px;font:inherit;cursor:pointer';
+  for (const [value, label] of [['auto', '随镜头延伸'], ['near', '仅近处（100 格）'], ['off', '关闭']] as const) {
+    const option = make('option', '', label);
+    option.value = value;
+    sunShadows.append(option);
+  }
+  shadowRow.append(make('span', '', '日光阴影'), sunShadows);
+  get('options-world').before(shadowRow);
+  try {
+    sunShadows.value = win.localStorage.getItem(SHADOW_SETTING_KEY) ?? 'auto';
+    if (!sunShadows.value) sunShadows.value = 'auto';
+  } catch { /* Use the default when browser storage is unavailable. */ }
   const message = (event: Event) => {
     const msg = (event as MessageEvent).data;
     if (msg?.type === 'voxel:loaded' && typeof msg.data === 'string') {
@@ -1494,17 +1643,28 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       const switched=!!shellEl.dataset.viewMode;
       shellEl.dataset.viewMode=viewMode;
       if(switched){
+        mapToolSession = null;
         cancelInventoryDrag?.();closeItemMenu();
         panel='';get('workspace').hidden=true;hideSidePanels();syncHover();
       }
     }
     if (state.tool) { currentTool = state.tool; showTool(currentTool); }
+    if ((state.mapToolReturn ?? 0) !== mapToolReturn) {
+      mapToolReturn = state.mapToolReturn ?? 0;
+      const session = mapToolSession;
+      mapToolSession = null;
+      if (session && !panel && viewMode === 'god' && !state.colony?.finale
+          && get('settings').hidden && get('help').hidden && get('inspector').hidden) {
+        openPanel(session.menu, false);
+        get('panel-content').scrollTop = session.scrollTop;
+      }
+    }
     get('status').textContent = state.status ?? '选择一项规划，让居民开始工作';
     get('cell').textContent = Array.isArray(state.hoverCell) ? `[ ${state.hoverCell.join(', ')} ]` : '';
     if (state.seed !== lastWorldSeed) { lastWorldSeed = state.seed; get<HTMLInputElement>('seed').value = state.seed; }
     get('world-size').textContent = state.worldSize ? `当前地图 ${state.worldSize[0]} × ${state.worldSize[2]} 格 · 新地图默认 250 × 250` : '新地图默认 250 × 250 格';
     const c = state.colony;
-    latestStamp = JSON.stringify([state.seed, state.revision, state.edits, state.manualCropEdits, c && [c.speed, c.buildings.map(b => [b.id, b.complete, b.phase, b.rotation, b.doorOpen]), c.terrainPlans?.map(p => [p.id, p.target, p.cells.length, p.state]), c.zones, c.bills, c.research.active, c.playerBag, c.bagSelected, c.chests, c.colonists.map(p => [p.id, p.priorities, p.schedule, p.bag,p.bagSelected]),c.jobs.filter(j => j.type === 'demolish').map(j => j.id),c.controlledColonistId,state.player&&[state.player.x,state.player.y,state.player.z].map(n=>Math.round(n*10)),warehouseDeliveries(c)]]);
+    latestStamp = JSON.stringify([state.seed, state.revision, state.edits, state.manualCropEdits, c && [c.speed, c.buildings.map(b => [b.id, b.complete, b.phase, b.rotation, b.doorOpen]), c.terrainPlans?.map(p => [p.id, p.target, p.cells.length, p.state]), c.zones, c.research.active, c.playerBag, c.bagSelected, c.chests, c.colonists.map(p => [p.id, p.priorities, p.schedule, p.bag,p.bagSelected]),c.jobs.filter(j => j.type === 'demolish' || j.recipe).map(j => [j.id, j.craftPhase]),c.controlledColonistId,state.player&&[state.player.x,state.player.y,state.player.z].map(n=>Math.round(n*10)),warehouseDeliveries(c)]]);
     if (c?.finale) latestStamp+=`/晚会/${c.finale.phase}/${Math.floor(c.finale.elapsed/3)}`;
     updateItemAmount();
     if (c) renderColony(c); else renderPanel();
@@ -1515,6 +1675,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     syncTerrainControls();
     if (!booted) {
       booted = true; lastSavedStamp = latestStamp; lastSavedSim = c?.time ?? 0;
+      send('setting', { key: 'sunShadows', value: sunShadows.value });
       const data = readSave(false); if (data) requestLoad(data, '正在恢复上次的家园…');
     }
     enterWhenReady();
@@ -1585,7 +1746,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   on(get('main-settings'), 'click', () => { openPanel('', false); setPaused(true); optionsLayer.hidden = false; syncSettingsHighlight(); });
 
   const onEscape = (event: KeyboardEvent) => {
-    if (event.code !== 'Escape') return;
+    if (event.code !== 'Escape' || event.repeat) return;
     if (!intro.hidden) return;
     if (!choiceLayer.hidden || worldOpenedFromPause) {
       if (!choiceLayer.hidden) closeUiChoices(); else closeWorldSettings();
@@ -1600,6 +1761,11 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
         event.preventDefault();
         return;
       }
+      if (mapToolSession && !panel) {
+        send('cancel-map-tool');
+        event.preventDefault();
+        return;
+      }
       const workspaceOpen = !get('workspace').hidden;
       const sideOpen = !get('settings').hidden || !get('help').hidden || !get('inspector').hidden;
       // 1) 有面板：先关面板
@@ -1607,6 +1773,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
         panel = '';
         get('workspace').hidden = true;
         hideSidePanels();
+        if (currentTool !== 'inspect') chooseTool('inspect');
         clearSelection();
         syncTerrainControls();
         syncHover();
@@ -1690,6 +1857,11 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   const optInvertY = get<HTMLInputElement>('opt-invert-y');
   const optSens = get<HTMLInputElement>('opt-sensitivity');
   const optSensValue = get('opt-sensitivity-value');
+  on(sunShadows, 'change', () => {
+    send('setting', { key: 'sunShadows', value: sunShadows.value });
+    try { win.localStorage.setItem(SHADOW_SETTING_KEY, sunShadows.value); }
+    catch { /* The selection still applies for this session. */ }
+  });
   if (optInvertX) on(optInvertX, 'change', () => send('setting', { key: 'invertPanX', value: optInvertX.checked }));
   if (optInvertY) on(optInvertY, 'change', () => send('setting', { key: 'invertPanY', value: optInvertY.checked }));
   if (optSens) {

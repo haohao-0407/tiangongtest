@@ -1,4 +1,5 @@
-import { enterWorld } from './enter-world.mjs';
+import { enterWorld, clickGameControl } from './enter-world.mjs';
+import { returnToMap } from './return-to-map.mjs';
 import { possessResident } from './select-resident.mjs';
 // A real player, real resident-built door, and real movement inputs.
 // pnpm exec forgeax project play scripts/multiblock-collision-playthrough.mjs --require-ui --json
@@ -16,7 +17,7 @@ export default async function multiblockCollisionPlaythrough(play) {
   const read = () => play.state(READ);
   const wait = (predicate) => play.waitFor(predicate, { read: READ, timeoutMs: 10_000 });
   const control = (id) => play.page.locator(`[data-testid="${id}"]`);
-  const click = (id) => control(id).click();
+  const click = (id) => clickGameControl(play, id);
   const advance = (seconds) => play.advance(seconds, { read: READ, stepSeconds: 0.025 });
   const capture = async (name) => assert.equal((await play.screenshot(name)).rendered, true, `${name}: actual game pixels must render`);
   const closeUi = async () => {
@@ -30,7 +31,7 @@ export default async function multiblockCollisionPlaythrough(play) {
     await advance(0.05);
   };
   const inspect = async () => {
-    await closeUi(); await click('menu-inspect'); await wait((s) => s.tool === 'inspect');
+    await closeUi(); await returnToMap(play); await wait((s) => s.tool === 'inspect');
   };
   const speed = async (value) => { await click(`speed-${value}`); return wait((s) => s.colony.speed === value); };
   const project = (s, p) => {

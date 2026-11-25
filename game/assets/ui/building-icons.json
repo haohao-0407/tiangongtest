@@ -1,0 +1,198 @@
+{
+  "columns": 8,
+  "rows": 6,
+  "tiles": {
+    "campfirePlaza": [
+      0,
+      0
+    ],
+    "bed": [
+      1,
+      0
+    ],
+    "table": [
+      2,
+      0
+    ],
+    "stove": [
+      3,
+      0
+    ],
+    "workbench": [
+      4,
+      0
+    ],
+    "researchDesk": [
+      5,
+      0
+    ],
+    "solar": [
+      6,
+      0
+    ],
+    "battery": [
+      7,
+      0
+    ],
+    "cooler": [
+      0,
+      1
+    ],
+    "medicalBed": [
+      1,
+      1
+    ],
+    "wall": [
+      2,
+      1
+    ],
+    "door": [
+      3,
+      1
+    ],
+    "floor": [
+      4,
+      1
+    ],
+    "woodWall": [
+      5,
+      1
+    ],
+    "brickWall": [
+      6,
+      1
+    ],
+    "stoneDoor": [
+      7,
+      1
+    ],
+    "autoDoor": [
+      0,
+      2
+    ],
+    "fence": [
+      1,
+      2
+    ],
+    "chest": [
+      2,
+      2
+    ],
+    "bedroll": [
+      3,
+      2
+    ],
+    "doubleBed": [
+      4,
+      2
+    ],
+    "chair": [
+      5,
+      2
+    ],
+    "stool": [
+      6,
+      2
+    ],
+    "shelf": [
+      7,
+      2
+    ],
+    "planter": [
+      0,
+      3
+    ],
+    "painting": [
+      1,
+      3
+    ],
+    "sculpture": [
+      2,
+      3
+    ],
+    "vase": [
+      3,
+      3
+    ],
+    "campfire": [
+      4,
+      3
+    ],
+    "torch": [
+      5,
+      3
+    ],
+    "floorLamp": [
+      6,
+      3
+    ],
+    "chandelier": [
+      7,
+      3
+    ],
+    "carpenterBench": [
+      0,
+      4
+    ],
+    "campStove": [
+      1,
+      4
+    ],
+    "stoneCutter": [
+      2,
+      4
+    ],
+    "forgery": [
+      3,
+      4
+    ],
+    "fabricator": [
+      4,
+      4
+    ],
+    "tailorBench": [
+      5,
+      4
+    ],
+    "pickleBarrel": [
+      6,
+      4
+    ],
+    "brewBarrel": [
+      7,
+      4
+    ],
+    "cheesePress": [
+      0,
+      5
+    ],
+    "advancedResearchDesk": [
+      1,
+      5
+    ],
+    "artBench": [
+      2,
+      5
+    ],
+    "hydroponics": [
+      3,
+      5
+    ],
+    "sprinkler": [
+      4,
+      5
+    ],
+    "greenhouseWall": [
+      5,
+      5
+    ],
+    "scarecrow": [
+      6,
+      5
+    ],
+    "compostBin": [
+      7,
+      5
+    ]
+  }
+}

@@ -32,8 +32,7 @@ export default async function checkUiV4(play) {
   await menu('warehouse');
   await page.locator('.wh-cell[data-item="wood"]').click();
   await panel.getByText(/木材 · 仓库/).waitFor();
-  await click('tab-trade');
-  assert.equal(await panel.getAttribute('data-panel'), 'trade');
+  assert.equal(await panel.getByText('贸易', { exact: true }).count(), 0);
   await page.locator('#panel-close').click();
 
   await menu('follower');

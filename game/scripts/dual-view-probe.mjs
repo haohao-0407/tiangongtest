@@ -1,4 +1,5 @@
-import { enterWorld, reloadWorld } from './enter-world.mjs';
+import { enterWorld, reloadWorld, openGameMenu, clickGameControl } from './enter-world.mjs';
+import { returnToMap } from './return-to-map.mjs';
 // 玩家角色 + 双视角验收探针。
 // Run from the game root:
 //   pnpm exec forgeax project play scripts/dual-view-probe.mjs --require-ui --json
@@ -36,8 +37,8 @@ export default async function dualViewProbe(play) {
     assert.equal(await slider.inputValue(), String(amount));
   };
   const pauseColony = async () => {
-    await play.page.locator('[data-menu="sandbox"]').click();
-    await play.page.locator('[data-menu="inspect"]').click();
+    await openGameMenu(play, 'sandbox');
+    await returnToMap(play);
     await advance(0.4);
     assert.equal((await read()).colony.speed, 0);
   };
@@ -339,14 +340,14 @@ export default async function dualViewProbe(play) {
 
   // ---- 16. 竖排面板能打开 ----
   for (const [menu, title] of [['warehouse', '仓库'], ['follower', '随从']]) {
-    await play.page.locator(`[data-menu="${menu}"]`).click();
+    await openGameMenu(play, menu);
     await advance(0.5);
     const visible = await play.page.locator('#workspace').isVisible();
     assert.equal(visible, true, `点「${title}」应打开工作区面板`);
     const heading = (await play.page.locator('#panel-title').textContent()) ?? '';
     assert.ok(heading.length > 0, `「${title}」面板应有标题，实际为空`);
     await play.screenshot(`panel-${menu}`);
-    await play.page.locator('[data-menu="inspect"]').click();
+    await returnToMap(play);
     await advance(0.3);
   }
 
@@ -458,7 +459,7 @@ export default async function dualViewProbe(play) {
 
   await advance(0.3);
   await play.screenshot('warehouse-grid');
-  await play.page.locator('[data-menu="inspect"]').click();
+  await returnToMap(play);
   await advance(0.3);
 
   // 切到玩家视角：快捷栏应该显示刚才拿到手上的那件东西。
@@ -588,7 +589,7 @@ export default async function dualViewProbe(play) {
   const followerRows = await play.page.locator('#workspace .row-list .production-row').count();
   assert.ok(followerRows >= 3, `下面应该是随从列表，实际 ${followerRows} 行`);
   await play.screenshot('follower-list');
-  await play.page.locator('[data-menu="inspect"]').click();
+  await returnToMap(play);
   await advance(0.3);
 
   // ---- 随从面板：靠近右键打开，左数值右背包 ----
@@ -675,8 +676,8 @@ export default async function dualViewProbe(play) {
   await play.page.locator('#panel-close').click();
   await tapR();
   await play.page.locator('[data-menu="build"]').click();
-  await play.page.locator('[data-testid="build-chest"]').click();
-  await play.page.locator('#panel-close').click();
+  await clickGameControl(play, 'build-chest');
+  await play.page.locator('#workspace').waitFor({ state: 'hidden' });
   await advance(0.4);
   assert.equal((await read()).tool, 'place-chest');
   const beforeBuild = await read();
@@ -723,7 +724,7 @@ export default async function dualViewProbe(play) {
   await play.page.locator('#panel-close').click();
   await play.page.mouse.click(640, 300);
   await tapR();
-  await play.page.locator('[data-menu="inspect"]').click();
+  await returnToMap(play);
   await advance(0.3);
 
   // 退出游戏按钮本身只验存在。

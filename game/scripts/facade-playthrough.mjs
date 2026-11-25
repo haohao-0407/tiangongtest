@@ -1,4 +1,4 @@
-import { enterWorld, reloadWorld } from './enter-world.mjs';
+import { enterWorld, reloadWorld, openGameMenu } from './enter-world.mjs';
 import { possessResident } from './select-resident.mjs';
 // Official owner-browser acceptance: imported terrain contains no architectural source nodes.
 // All walls, entrances, extensions and removals below are ordinary player mouse input.
@@ -55,7 +55,7 @@ export default async function facadePlaythrough(play) {
     await play.page.locator('#settings').waitFor({ state: 'visible' });
   };
   const sandbox = async () => {
-    if (!(await control('sandbox-build').isVisible())) await control('menu-sandbox').click();
+    if (!(await control('sandbox-build').isVisible())) await openGameMenu(play, 'sandbox');
     await control('sandbox-build').click(); await control('block-6').click();
     await wait(s => s.tool === 'sandbox:build' && s.selected === 6 && s.colony.speed === 0);
     await closeUi();

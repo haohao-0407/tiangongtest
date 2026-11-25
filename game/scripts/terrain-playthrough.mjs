@@ -1,8 +1,9 @@
-import { enterWorld, reloadWorld } from './enter-world.mjs';
-// Official owner-browser acceptance. Every mutation is an ordinary player input.
+import { enterWorld, reloadWorld, clickGameControl } from './enter-world.mjs';
+// Official owner-browser acceptance. Construction supplies are loaded with the test save.
 // pnpm exec forgeax project play scripts/terrain-playthrough.mjs --require-ui --json
 // Keep the default 1280x720,1280x600 viewports: the final gate checks both layouts.
 import assert from 'node:assert/strict';
+import { stockConstructionFixture } from './construction-supplies.mjs';
 
 const READ = 'voxel.world';
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -19,7 +20,7 @@ export default async function terrainPlaythrough(play) {
   const read = () => play.state(READ);
   const wait = (predicate) => play.waitFor(predicate, { read: READ, timeoutMs: 10_000 });
   const control = (id) => play.page.locator(`[data-testid="${id}"]`);
-  const click = (id) => control(id).click();
+  const click = (id) => clickGameControl(play, id);
   const advance = (seconds) => play.advance(seconds, { read: READ, stepSeconds: 0.05 });
   const used = new Set();
   const capture = async (name) => {
@@ -74,15 +75,15 @@ export default async function terrainPlaythrough(play) {
   };
   const terrainSettings = async (target, shape = 'brush', size = 1) => {
     await openPanel('plan', 'tool-level');
-    await click('tool-level');
     await control('terrain-shape').selectOption('brush');
     await wait((s) => s.terrain.shape === 'brush');
     await number('terrain-size', size);
     await number('terrain-target', target);
     await control('terrain-shape').selectOption(shape);
     await control('terrain-shape').press('Tab');
+    await click('tool-level');
     await wait((s) => s.tool === 'level' && s.terrain.target === target && s.terrain.size === size && s.terrain.shape === shape);
-    await closePanel();
+    await play.page.locator('#workspace').waitFor({ state: 'hidden' });
   };
   const hoverAt = async (point) => {
     await play.mouse.move(point);
@@ -190,6 +191,7 @@ export default async function terrainPlaythrough(play) {
     await wait((s) => s.colony?.colonists.length === 3 && s.terrain && s.nonAirCount > 1000);
     await clearMapUi();
     const state = await speed(0);
+    await stockConstructionFixture(play, { plank: 40 });
     assert.deepEqual([state.worldSize[0], state.worldSize[2]], [250, 250]);
     assert.deepEqual(state.dimensions, state.worldSize);
     await play.page.locator('#settings-toggle').click();
@@ -286,10 +288,10 @@ export default async function terrainPlaythrough(play) {
     await control('build-height-auto').uncheck();
     await number('build-height', target);
     await wait((s) => s.buildHeight === target);
+    await capture('terrain-08-multi-cell-building-foundation-controls');
     await click('build-workbench');
     await wait((s) => s.tool === 'build:workbench');
-    await capture('terrain-08-multi-cell-building-foundation-controls');
-    await closePanel();
+    await play.page.locator('#workspace').waitFor({ state: 'hidden' });
     const priorIds = new Set((await read()).colony.buildings.map((b) => b.id));
     const hover = await hoverCell(plot.x, plot.z, plot.height);
     await play.mouse.click(hover.point);

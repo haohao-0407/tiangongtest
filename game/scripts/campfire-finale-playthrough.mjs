@@ -1,4 +1,4 @@
-import { enterWorld, reloadWorld } from './enter-world.mjs';
+import { enterWorld, reloadWorld, clickGameControl } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
 
@@ -53,7 +53,7 @@ export default async function finale(play){
     const card=button('build-campfirePlaza');
     assert.match(await card.textContent(),/消耗 0/);
     assert.match(await card.getAttribute('title'),/燃灯 × 10/);
-    await card.click();
+    await clickGameControl(play, 'build-campfirePlaza');
     const close=page.locator('#panel-close');
     if(await close.isVisible())await close.click();
     await wait(s=>s.tool==='build:campfirePlaza');
