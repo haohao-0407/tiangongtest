@@ -36,6 +36,9 @@ export default async function checkUiV4(play) {
   await page.locator('#panel-close').click();
 
   await menu('follower');
+  await click('tab-residents');
+  assert.equal(await panel.getAttribute('data-panel'), 'residents');
+  await click('tab-follower');
   await panel.getByRole('button', { name: '档案' }).first().click();
   await page.locator('#inspector').waitFor();
   await click('profile-work');
@@ -50,6 +53,9 @@ export default async function checkUiV4(play) {
 
   await menu('logs');
   await panel.getByRole('heading', { name: '待办' }).waitFor();
+  await click('tab-calendar');
+  assert.equal(await panel.getAttribute('data-panel'), 'calendar');
+  await panel.locator('.market-week').waitFor();
   await page.locator('#main-settings').click();
   await page.locator('#options-world').click();
   await page.locator('#settings').waitFor();

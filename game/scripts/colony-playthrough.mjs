@@ -7,7 +7,7 @@ import { stockConstructionFixture } from './construction-supplies.mjs';
 import assert from 'node:assert/strict';
 
 const READ = 'voxel.world';
-const COSTS = { bed: { plank: 24, cloth: 3 }, floor: { wood: 3 } };
+const COSTS = { bed: { plank: 24, cloth: 3 }, floor: { wood: 1 } };
 const FOOTPRINTS = { bed: [1, 2], floor: [1, 1] };
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const pawnBy = (state, id) => state.colony.colonists.find((pawn) => pawn.id === id);
@@ -193,7 +193,7 @@ export default async function colonyPlaythrough(play) {
     await closePanel();
     await play.mouse.move(temporary.plot.point);
     await play.keyboard.press('KeyX');
-    await wait((s) => s.tool === 'cancel');
+    await wait((s) => s.tool === 'clear');
     await play.mouse.click(temporary.plot.point);
     const after = await wait((s) => !buildingBy(s, temporary.id));
     assert.ok(!after.colony.jobs.some((j) => j.targetId === temporary.id));

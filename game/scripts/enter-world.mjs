@@ -9,7 +9,7 @@ export async function reloadWorld(play) {
   await enterWorld(play);
 }
 
-const PARENT_MENU = { plan: 'build', production: 'build', research: 'build', sandbox: 'build', work: 'follower' };
+const PARENT_MENU = { plan: 'build', production: 'build', research: 'build', sandbox: 'build', work: 'follower', residents: 'follower' };
 
 export async function openGameMenu(play, menu) {
   const { page } = play;

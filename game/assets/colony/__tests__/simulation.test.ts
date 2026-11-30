@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BLOCK, VoxelWorld } from '../../voxel/model.ts';
-import { BUILDING_DEFS, ColonySimulation, CROP_KINDS, CROP_SEEDS, DAY_SECONDS, HAMMER, JOB_TYPES, PLAYER_DELIVERY_TARGET, RESOURCE_TYPES, SUPPLY_TYPES, TOOL_KINDS } from '../simulation.ts';
+import { BUILDING_DEFS, coldEffect, coldSaleValue, premiumCount, ColonySimulation, CROP_KINDS, CROP_SEEDS, DAY_SECONDS, HAMMER, JOB_TYPES, PLAYER_DELIVERY_TARGET, RESOURCE_TYPES, SUPPLY_TYPES, TOOL_KINDS } from '../simulation.ts';
 
 function setup(seed='colony-test') {
   const world = VoxelWorld.deserialize(JSON.stringify({ version: 1, generatorVersion: 1, seed, size: [48,24,48], edits: [] }));
@@ -37,6 +37,26 @@ describe('peaceful colony and fixed-step persistence',()=>{
     expect(s.zones.map(z=>z.kind)).toEqual(expect.arrayContaining(['farm','stockpile']));
     expect(s.jobs.some(j=>j.type==='grow')).toBe(true);
     expect(s.colonists.every(c=>Object.values(c.priorities).every(p=>p>=0&&p<=4))).toBe(true);
+  });
+  it('starts with a larger stockpile, two working shelves and enough slots for every starting supply',()=>{
+    const sim=new ColonySimulation(new VoxelWorld());
+    const initial=sim.snapshot();
+    const ground=initial.zones.find(zone=>zone.kind==='stockpile'&&!zone.shelfId)!;
+    expect([ground.w,ground.d]).toEqual([9,9]);
+    const shelves=initial.buildings.filter(b=>b.kind==='shelf');
+    expect(shelves).toHaveLength(2);
+    for (const shelf of shelves) {
+      expect(shelf).toMatchObject({w:2,d:1,complete:true});
+      expect(initial.zones.find(zone=>zone.shelfId===shelf.id)).toMatchObject({x:shelf.x,z:shelf.z,w:2,d:1});
+      expect(initial.warehouseStacks.some(stack=>stack.shelfId===shelf.id)).toBe(true);
+    }
+    expect(initial.warehouseStacks.every(stack=>stack.count<=32)).toBe(true);
+    for (const resource of RESOURCE_TYPES) {
+      expect(initial.warehouseStacks.filter(stack=>stack.resource===resource).reduce((n,stack)=>n+stack.count,0))
+        .toBe(initial.resources[resource]);
+    }
+    sim.load(sim.serialize());
+    expect(sim.snapshot().warehouseStacks).toEqual(initial.warehouseStacks);
   });
   it('supplies ten samples per new item and preserves stock and transfers on later loads', () => {
     const { sim, world } = setup();
@@ -270,6 +290,20 @@ expect(finished.playerBag[TOOL_KINDS.length]).toEqual({ resource: 'steel', count
     expect(sim.snapshot().metrics.built).toBe(before.metrics.built + 1);
   });
 
+  it('refunds only what an old wall actually reserved, once, then charges the current price',()=>{
+    const {sim,world}=setup();sim.command({action:'speed',value:0});
+    const pos=freeCell(sim,world),order=sim.command({action:'build',kind:'woodWall',...pos});
+    const old=raw(sim),wall=old.buildings.find((b:{id:string})=>b.id===order.id);
+    expect(wall.reserved).toEqual({wood:2});
+    wall.reserved={wood:5};
+    sim.load(old);const before=sim.snapshot().resources.wood;
+    sim.load(sim.serialize());expect(sim.snapshot().resources.wood).toBe(before);
+    expect(sim.command({action:'cancel',id:order.id}).ok).toBe(true);
+    expect(sim.snapshot().resources.wood).toBe(before+5);
+    expect(sim.command({action:'cancel',id:order.id}).ok).toBe(false);
+    expect(sim.command({action:'build',kind:'woodWall',...pos}).ok).toBe(true);
+    expect(sim.snapshot().resources.wood).toBe(before+3);
+  });
   it('reserves construction once, cancels once and conserves materials',()=>{
     const{sim,world}=setup();sim.command({action:'speed',value:0});
     const pos=freeCell(sim,world),before=sim.snapshot().resources;
@@ -371,6 +405,53 @@ describe('resident needs and civilian production',()=>{
     const day=raw(sim);day.time=DAY_SECONDS+DAY_SECONDS*10/24;day.lastDay=2;day.colonists[0].personal=null;day.colonists[0].path=[];day.colonists[0].rest=90;sim.load(day);
     run(sim,25);expect(sim.snapshot().colonists[0]!.recreation).toBeGreaterThan(30);
   });
+  it('wanders while waiting or resting and leaves the walk to accept work',()=>{
+    const {sim,world}=setup();
+    const data=raw(sim);
+    data.jobs=[];data.crops=[];data.items=[];
+    data.colonists[1].schedule='rest';
+    sim.load(data);
+    const initial=sim.snapshot().colonists;
+    for(let i=0;i<16;i++)sim.tick(.25);
+    const moving=sim.snapshot().colonists;
+    for(const i of [0,1]){
+      expect(moving[i]!.position).not.toEqual(initial[i]!.position);
+      expect(moving[i]!.task).toMatch(i===0?/等待工作/:/休息/);
+    }
+    const build=sim.command({action:'build',kind:'floor',...freeCell(sim,world)});
+    expect(build.ok).toBe(true);
+    run(sim,40);
+    expect(sim.snapshot().buildings.find(b=>b.id===build.id)?.complete).toBe(true);
+    expect(sim.snapshot().colonists[1]!.jobId).toBeNull();
+  });
+  it('routes walking neighbors around each other and separates old saved overlaps',()=>{
+    const {sim,world}=setup();
+    const data=raw(sim);
+    data.buildings=[];data.zones=[];data.jobs=[];data.crops=[];data.items=[];
+    for(const tree of world.getTrees())world.removeTree(tree.id,{recordHistory:false});
+    data.colonists.forEach((c:any)=>{for(const job of JOB_TYPES)c.priorities[job]=0;});
+    const [first,second,third]=data.colonists;
+    const row=(x:number)=>[x+.5,6,26.5];
+    first.position=row(23);second.position=row(26);third.position=row(23);
+    for(const [resident,cells] of [[first,[24,25,26,27]],[second,[25,24,23,22]]] as const){
+      resident.path=cells.map(row);resident.destination=resident.path.at(-1);
+      resident.personal={kind:'wander',elapsed:0,duration:20,reserved:{}};
+    }
+    sim.load(data);
+    expect(sim.snapshot().colonists[2]!.position).not.toEqual(first.position);
+    const ids=[first.id,second.id];
+    let passed=false;
+    for(let i=0;i<40&&!passed;i++){
+      sim.tick(.25);
+      const residents=sim.snapshot().colonists;
+      for(const [j,a] of residents.entries())for(const b of residents.slice(j+1)){
+        if(Math.abs(a.position[1]-b.position[1])<1.8)expect(Math.hypot(a.position[0]-b.position[0],a.position[2]-b.position[2])).toBeGreaterThanOrEqual(.56-1e-6);
+      }
+      const [a,b]=ids.map(id=>residents.find(c=>c.id===id)!);
+      passed=a!.position[0]>=26.5&&b!.position[0]<=23.5;
+    }
+    expect(passed).toBe(true);
+  });
   it('plants, grows, harvests and hauls without automatically replenishing cooked meals',()=>{
     const{sim}=setup();run(sim,220);const s=sim.snapshot();
     expect(s.metrics.harvested).toBeGreaterThan(0);expect(s.metrics.hauled).toBeGreaterThan(22);expect(s.metrics.cooked).toBe(0);
@@ -408,6 +489,43 @@ describe('resident needs and civilian production',()=>{
       expect(after.items.some(item => item.resource === crop.kind && item.x === crop.x && item.z === crop.z)).toBe(true);
       expect(after.items.some(item => item.resource === crop.kind + 'Seed' && item.x === crop.x && item.z === crop.z)).toBe(crop.kind !== 'blueberry');
     }
+  });
+  it('clears only the tapped farm tile, paying harvest or seed once, including through a reload', () => {
+    const {sim} = setup();
+    const save = sim.serialize() as Pick<ReturnType<ColonySimulation['snapshot']>, 'zones'|'jobs'|'crops'>;
+    const farm = save.zones.find(zone => zone.kind === 'farm')!;
+    const tiles = save.crops.filter(p => p.x >= farm.x && p.x < farm.x+farm.w && p.z >= farm.z && p.z < farm.z+farm.d);
+    const [ripe, young, empty] = tiles;
+    Object.assign(ripe!, {kind:'cabbage',planted:true,growth:1});
+    Object.assign(young!, {kind:'blueberry',planted:true,growth:.25});
+    Object.assign(empty!, {planted:false,growth:0});
+    save.jobs = save.jobs.filter(j => !tiles.some(p => p.id === j.targetId));
+    sim.load(save);
+    const clear = (tile:typeof tiles[number]) => sim.command({action:'clear',x:tile.x,z:tile.z});
+    const totals = () => {
+      const counts: Record<string,number> = {};
+      for (const item of sim.snapshot().items) if (!item.playerOnly) counts[item.resource] = (counts[item.resource]??0) + item.amount;
+      return counts;
+    };
+    const before = totals(), stock = sim.snapshot().resources;
+    expect(clear(ripe!).ok).toBe(true);
+    expect(clear(ripe!).ok).toBe(false);
+    expect(sim.snapshot().crops.some(p=>p.id===young!.id)).toBe(true);
+    expect(clear(young!).ok).toBe(true);
+    const afterHarvest = totals();
+    expect(afterHarvest.cabbage).toBe((before.cabbage??0)+6);
+    expect(afterHarvest.cabbageSeed).toBe((before.cabbageSeed??0)+1);
+    expect(afterHarvest.blueberry).toBe((before.blueberry??0)+1);
+    expect(clear(empty!).ok).toBe(true);
+    expect(totals()).toEqual(afterHarvest);
+    expect(sim.snapshot().resources).toEqual(stock);
+    sim.load(sim.serialize());
+    for (const tile of [ripe!,young!,empty!]) {
+      expect(sim.zoneCellBlocker(tile.x,tile.z)).toBeNull();
+      expect(sim.snapshot().jobs.some(j=>j.targetId===tile.id)).toBe(false);
+    }
+    expect(sim.snapshot().crops).toHaveLength(save.crops.length-3);
+    expect(totals()).toEqual(afterHarvest);
   });
   it('replaces retired rice fields and seeds in a save without losing growth or seed reservations', () => {
     const { sim, world } = setup();
@@ -560,10 +678,10 @@ describe('resident needs and civilian production',()=>{
     const before=sim.snapshot().items.filter(i=>i.resource==='wood').reduce((n,i)=>n+i.amount,0);
     const result=sim.playerFellTree(tree.id);
     expect(result.ok).toBe(true);
-    expect(result.wood).toBe(tree.trunkHeight*6);
+    expect(result.wood).toBe(tree.trunkHeight*3);
     expect(world.getTree(tree.id)).toBeUndefined();
     // 掉落进世界，不是直接进仓库
-    expect(sim.snapshot().items.filter(i=>i.resource==='wood').reduce((n,i)=>n+i.amount,0)).toBe(before+tree.trunkHeight*6);
+    expect(sim.snapshot().items.filter(i=>i.resource==='wood').reduce((n,i)=>n+i.amount,0)).toBe(before+tree.trunkHeight*3);
     // 那条随从任务必须被清掉，否则居民会守着一棵不存在的树
     expect(sim.snapshot().jobs.some(j=>j.type==='chop'&&j.targetId===tree.id)).toBe(false);
     expect(sim.playerFellTree(tree.id).ok).toBe(false);
@@ -642,7 +760,7 @@ describe('resident needs and civilian production',()=>{
     const tree=world.getTrees().find(t=>t.z>=16&&t.z<38&&t.x>=18&&t.x<40)!;
     expect(sim.command({action:'designate',kind:'chop',id:tree.id}).ok).toBe(true);
     // 让随从跑到树旁并砍一会儿，但别砍完整棵
-    run(sim,10);
+    for(let step=0;step<120&&!sim.snapshot().jobs.find(j=>j.type==='chop'&&j.targetId===tree.id)?.progress;step++)sim.tick(.25);
     const midway=sim.snapshot();
     const job=midway.jobs.find(j=>j.type==='chop'&&j.targetId===tree.id)!;
     expect(job).toBeDefined();
@@ -681,8 +799,8 @@ describe('resident needs and civilian production',()=>{
     expect(sim.command({action:'designate',kind:'chop',...tree}).ok).toBe(true);run(sim,90);
     expect(sim.snapshot().resources.wood).toBe(initialWood);expect(sim.snapshot().items.filter(i=>i.resource==='wood').reduce((n,i)=>n+i.amount,0)).toBeGreaterThan(12);
     onlyJob(sim,'mine');const pos=freeCell(sim,world),h=world.surfaceHeight(pos.x,pos.z);
-    expect(sim.command({action:'designate',kind:'mine',...pos}).ok).toBe(true);run(sim,60);
-    expect(world.surfaceHeight(pos.x,pos.z)).toBe(h-1);expect(sim.snapshot().items.some(i=>i.resource==='stone')).toBe(true);
+    expect(sim.command({action:'designate',kind:'mine',...pos}).ok).toBe(false);run(sim,60);
+    expect(world.surfaceHeight(pos.x,pos.z)).toBe(h);expect(sim.snapshot().jobs.some(j=>j.type==='mine')).toBe(false);
   });
 });
 
@@ -702,14 +820,53 @@ describe('research, shelter, electricity and colony events',()=>{
     data.jobs=data.jobs.filter((j:any)=>!['cook','craft'].includes(j.type));data.colonists.forEach((c:any)=>{c.jobId=null;c.path=[];});
     sim.load(data);const room=sim.snapshot().rooms[0]!;expect(room.enclosed).toBe(true);expect(room.cells).toHaveLength(9);expect(room.comfort).toBeGreaterThan(0);
   });
-  it('solar generation charges batteries, powers cold storage and slows spoilage',()=>{
+  it('solar generation charges batteries, powers cold storage without food spoilage',()=>{
     const{sim}=setup(),data=raw(sim);data.time=DAY_SECONDS/2;data.resources.food=500;data.resources.meal=500;
     for(const[kind,x]of[['solar',33],['battery',34],['cooler',35]]as const)data.buildings.push({id:`power-${kind}`,kind,x,y:6,z:30,complete:true,progress:1,reserved:{},powered:false,comfort:0,roomId:null});
     data.research.completed=['electricity','refrigeration'];data.research.progress={electricity:110,refrigeration:130};data.colonists.forEach((c:any)=>JOB_TYPES.forEach(j=>c.priorities[j]=0));data.jobs=[];sim.load(data);
     const normal=setup().sim,unpowered=raw(sim);unpowered.buildings=unpowered.buildings.filter((b:any)=>!['solar','battery','cooler'].includes(b.kind));normal.load(unpowered);
     run(sim,100);run(normal,100);const p=sim.snapshot().power;
     expect(p.capacity).toBe(12000);expect(p.stored).toBeGreaterThan(0);expect(p.coldStorage).toBe(true);
-    expect(sim.snapshot().metrics.spoiled).toBeLessThan(normal.snapshot().metrics.spoiled);
+    expect(sim.snapshot().metrics.spoiled).toBe(0);
+    expect(normal.snapshot().metrics.spoiled).toBe(0);
+    expect(sim.snapshot().warehouseStacks.some(s=>s.freezing?.length)).toBe(true);
+    expect(normal.snapshot().warehouseStacks.some(s=>s.freezing?.length)).toBe(false);
+  });
+  it('qualifies only a full day of cold stock, preserves it on transfer and expires at midnight',()=>{
+    const {sim}=setup();
+    const save=raw(sim);
+    save.time=DAY_SECONDS*1.5;
+    save.lastDay=2;
+    for(const [kind,x] of [['solar',33],['battery',34],['cooler',35]] as const)
+      save.buildings.push({id:'cold-'+kind,kind,x,y:6,z:30,complete:true,progress:1,reserved:{},powered:false,comfort:0,roomId:null});
+    const milk=save.warehouseStacks.find((s:any)=>s.resource==='milk');
+    const bread=save.warehouseStacks.find((s:any)=>s.resource==='cabbage');
+    milk.freezing=[{since:save.time-DAY_SECONDS+.5,count:3}];
+    bread.freezing=[{since:save.time-DAY_SECONDS+.5,count:1}];
+    sim.load(save);
+    sim.tick(.25);
+    expect(sim.snapshot().warehouseStacks.every(s=>!s.premium)).toBe(true);
+    sim.load(sim.serialize());
+    sim.tick(.25);
+    const marked=sim.snapshot().warehouseStacks.filter(s=>s.premium);
+    expect(marked.map(s=>[coldEffect(s.resource),s.premium!.count])).toEqual(expect.arrayContaining([['冰镇',3],['保鲜',1]]));
+    expect(coldEffect('wood')).toBeUndefined();
+    const recipient=chooseFirst(sim);
+    const dest={kind:'follower' as const,id:recipient,slot:8};
+    expect(sim.transferInventory({kind:'warehouse'},dest,'milk',5).ok).toBe(true);
+    const bag=()=>sim.snapshot().colonists.find(c=>c.id===recipient)!.bag[8]!;
+    expect(coldSaleValue(10,bag().count,bag(),2)).toBe(56);
+    const next=raw(sim);
+    next.time=DAY_SECONDS*2-.25;
+    sim.load(next);sim.tick(.25);
+    expect(premiumCount(bag(),3)).toBe(0);
+    expect(coldSaleValue(10,bag().count,bag(),3)).toBe(50);
+  });
+  it('keeps loose food past its old spoilage timer',()=>{
+    const {sim}=setup(), save=raw(sim);
+    save.items.push({...save.items[0],id:'old-food',resource:'meal',amount:6,age:270,playerOnly:true,reservedBy:null});
+    sim.load(save);sim.tick(.25);
+    expect(sim.snapshot().items.find(i=>i.id==='old-food')?.amount).toBe(6);
   });
   it('discards legacy caravans while keeping the colony resources, cargo and other events', () => {
     const { sim } = setup();

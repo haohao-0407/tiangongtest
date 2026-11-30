@@ -1,51 +1,59 @@
 import { CLOUD_CLUSTER } from './cloud-shape.ts';
+import { footprintCells, type Footprint } from './zone-cells.ts';
 import type { World, EntityHandle } from '@forgeax/engine/ecs';
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import { createBoxGeometry } from '@forgeax/engine/geometry';
 import { Materials, MeshFilter, MeshRenderer, ShadowParticipation } from '@forgeax/engine/render';
 import { Name, Transform } from '@forgeax/engine/scene';
 import { RenderQueue, type AssetHandle } from '@forgeax/engine/types';
-import { CharacterView, residentOutfit, type CharacterAssets } from './character-view.ts';
+import { CharacterView } from './character-view.ts';
+import type { ColonyModels } from './colony-models.ts';
 import { FARM_SOIL_HEIGHT, type CropCards } from './crop-cards.ts';
 import type { VoxelWorld } from '../voxel/model.ts';
 import type { WallPanel } from '../voxel/pcg/facade.ts';
 import { WALL_HEIGHT } from '../voxel/pcg/rules.ts';
-import { BUILDING_DEFS, buildingItemKind, isCropSeed, type BuildingKind, type CropKind, type PlayerInventorySlot } from './contracts.ts';
-import { buildingDimensions } from './buildings.ts';
+import { BUILDING_DEFS, STORAGE_QUARTERS, buildingItemKind, isCropSeed, type BuildingKind, type BuildingView, type CropKind, type PlayerInventorySlot, type StoredStack } from './contracts.ts';
+import { buildingDimensions, CARDINALS, isRoomDoor, isRoomStructure, WALL_THICKNESS, wallSpans } from './buildings.ts';
+import { cardLayers, isWarehouseCard, packageSize, warehouseSlotContents } from './warehouse.ts';
 import { PLAZA_LAYERS, plazaPoint, smooth } from './plaza.ts';
-import type { FinaleView } from './contracts.ts';
+import type { FinaleView, MerchantHousing, MerchantId } from './contracts.ts';
 import { PointLight } from '@forgeax/engine/render';
 
 type V3=[number,number,number];
 type Rotation=[number,number,number,number];
 const IDENTITY:Rotation=[0,0,0,1];
-export type BuildingModel = { mesh: AssetHandle<'mesh'>; scale: V3 };
-type Part = { p: V3; s: V3; shadow?: boolean; rotation?: Rotation } &
+type Part = { material?: AssetHandle<'material'>; light?: { intensity:number; range:number }; p: V3; s: V3; shadow?: boolean; rotation?: Rotation } &
   ({ c: string; mesh?: undefined } | { mesh: AssetHandle<'mesh'>; c?: undefined });
 type RenderPawn={id:string;name:string;position:V3;health:number;facing?:number;task?:string;job?:string;bag?:readonly PlayerInventorySlot[];bagSelected?:number;carrying?:Partial<Record<string,number>>};
-type RenderBuilding={id:string;kind:string;x:number;y:number;z:number;w?:number;d?:number;h?:number;rotation?:number;doorOpen?:boolean;complete:boolean;progress:number;powered?:boolean;phase?:string};
+type RenderBuilding={id:string;kind:string;x:number;y:number;z:number;w?:number;d?:number;h?:number;rotation?:number;connections?:number;doorOpen?:boolean;complete:boolean;progress:number;powered?:boolean;phase?:string;previousBoundary?:BuildingView['previousBoundary']};
 export type ColonyRenderState={
+  merchants?: readonly MerchantHousing[];
   colonists:RenderPawn[]; buildings:RenderBuilding[]; finale?:FinaleView;
-  zones:{id:string;kind:string;x:number;z:number;w:number;d:number}[];
+  zones:({id:string;kind:string} & Footprint)[];
   crops:{id?:string;x:number;y:number;z:number;growth:number;kind?:CropKind;planted?:boolean}[];
   items:{id:string;resource:string;amount:number;x:number;y:number;z:number;age?:number;scatter?:boolean}[];
+  warehouseStacks:StoredStack[];
   selectedColonistId?:string|null;
   selectedBuildingId?:string|null;
   buildPreview?:RenderBuilding|null;
   showPlanningGrid?:boolean;
+  hideClouds?:boolean;
   controlledColonistId?:string|null;
 };
 const COLORS:Record<string,string>={
   wood:'#a97943',plank:'#c6995c',stoneBrick:'#8c928b',pigIron:'#684f4b',dirt:'#845a3a',stone:'#9ca9a5',steel:'#899fae',food:'#e4bc63',meal:'#d4834b',medicine:'#ecf4dd',cloth:'#c2b3d9',silver:'#e5d69b',components:'#d0ad45',
   dark:'#2e4247',cream:'#f0ddba',blanket:'#568b9b',white:'#fff3d5',green:'#63935e',gold:'#e5c66f',blue:'#4d7d96',black:'#233135',
   light:'#c5e4cd',soil:'#7e563b',
-  blueprint:'#75cece',zoneFarm:'#90bd65',zoneStock:'#75baca',selected:'#ecd78c',health:'#9fc174',bad:'#c56b55',
-  playerMark:'#ffd76e', seedPack:'#ba955c',
+  blueprint:'#75cece',zonePasture:'#d8ad69',zoneFarm:'#90bd65',zoneStock:'#75baca',selected:'#ecd78c',health:'#9fc174',bad:'#c56b55',
+  playerMark:'#ffd76e', seedPack:'#ba955c', luggageStrap:'#473327', luggageTrim:'#987044',
 };
 const rgba=(hex:string):[number,number,number,number]=>{
   const n=parseInt(hex.slice(1),16);const f=(v:number)=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
   return [f(((n>>16)&255)/255),f(((n>>8)&255)/255),f((n&255)/255),1];
 };
+// Tops of the three shelf boards in the authored mesh, from bottom to top.
+const SHELF_BOARD_HEIGHTS = [.25,.80,1.35] as const;
+const shelfFit = (w:number,d:number) => Math.max(w,d) === 1 ? 1/1.8 : 1;
 
 /** Native meshes only. The simulation remains the authority; this layer never changes it. */
 export class ColonyView {
@@ -53,17 +61,17 @@ export class ColonyView {
   private materials=new Map<string,AssetHandle<'material'>>();
   private groups=new Map<string,{signature:string;entities:EntityHandle[];transforms:number[][]}>();
   private residents = new Map<string, CharacterView>();
+  private merchants = new Map<MerchantId, CharacterView>();
   private plazaLights=new Map<string,EntityHandle[]>();
   constructor(private world:World, private assets:AssetRegistry, private terrain:()=>VoxelWorld,
-    private characters:CharacterAssets, private readonly cropCards:Pick<CropCards,'update'|'hasModel'|'itemMesh'>,
-    private readonly buildingModels:ReadonlyMap<string,BuildingModel>, private readonly windowedWalls:ReadonlyMap<string,WallPanel[]>,
-    private readonly plazaMeshes:ReadonlyMap<string,AssetHandle<'mesh'>>){
+    private readonly models:ColonyModels, private readonly cropCards:CropCards,
+    private readonly windowedWalls:ReadonlyMap<string,WallPanel[]>){
     this.cube=assets.create(createBoxGeometry(1,1,1).unwrap()).unwrap();
   }
   private material(key:string):AssetHandle<'material'>{
     const existing=this.materials.get(key);if(existing)return existing;
     const cloudKeys=['cloudHigh','cloudHigh2'];
-    const translucent=['blueprint','zoneFarm','zoneStock','selected'].includes(key);
+    const translucent=['blueprint','zonePasture','zoneFarm','zoneStock','selected'].includes(key);
     const c=cloudKeys.includes(key)?[0.93,0.95,0.97,1] as [number,number,number,number]:rgba(COLORS[key]??key);
     if (key.startsWith('glow:')) {
       const glow=this.assets.create(Materials.unlit(rgba(key.slice(5)))).unwrap();
@@ -80,8 +88,9 @@ export class ColonyView {
     if(!group){
       group={signature:sig,transforms:parts.map(p=>[...p.p,...p.s,...(p.rotation??rotation)]),entities:parts.map((p,i)=>this.world.spawn(
         {component:Name,data:{value:`${key}/${i}`}},{component:Transform,data:{pos:p.p,scale:p.s,quat:p.rotation??rotation}},
-        {component:MeshFilter,data:{assetHandle:p.mesh??this.cube}},{component:MeshRenderer,data:{materials:p.mesh===undefined?[this.material(p.c)]:[]}},
+        {component:MeshFilter,data:{assetHandle:p.mesh??this.cube}},{component:MeshRenderer,data:{materials:p.mesh===undefined?[this.material(p.c)]:p.material!==undefined ? [p.material] : []}},
         {component:ShadowParticipation,data:{cast:p.shadow!==false,receive:true}},
+        ...(p.light ? [{component:PointLight,data:{color:[1,.57,.24],...p.light}}] : []),
       ).unwrap())};this.groups.set(key,group);
     }else for(let i=0;i<parts.length;i++){
       const p=parts[i]!,q=p.rotation??rotation,next=[...p.p,...p.s,...q];
@@ -140,25 +149,90 @@ export class ColonyView {
     this.put('云影',parts,active,'cloud');
   }
 
-  private buildingGeometry(b: RenderBuilding, scale=1): Part[] {
+  private buildingGeometry(b: RenderBuilding, scale=1, fenceConnections=0): Part[] {
     const w=b.w??1,d=b.d??1,h=b.h??1,x=b.x+w/2,y=b.y,z=b.z+d/2;
     const rotation=b.rotation??0,ghost=b.id==='placement-preview';
     const parts:Part[]=[];
     if (b.kind==='campfirePlaza') {
       const q:Rotation=[0,Math.sin(-rotation*Math.PI/4),0,Math.cos(-rotation*Math.PI/4)];
       for (const [layer,at] of PLAZA_LAYERS) if (ghost || b.complete || b.progress>=at) {
-        parts.push({mesh:this.plazaMeshes.get(layer)!,p:[x,y+.065*scale,z],s:[scale,scale,scale],rotation:rotation ? q : undefined,shadow:!ghost});
+        const mesh = this.models.plaza(layer);
+        if (mesh !== undefined) parts.push({mesh,p:[x,y+.065*scale,z],s:[scale,scale,scale],rotation:rotation ? q : undefined,shadow:!ghost});
       }
-      if (!b.complete && !ghost) {
+      if (!parts.length || !b.complete && !ghost) {
         parts.push({p:[x,y+.031,z],s:[w,.055,d],c:'blueprint',shadow:false});
       }
       return parts;
     }
-    const model=this.buildingModels.get(b.kind==='door'&&b.doorOpen?'doorOpen':b.kind);
-    if(model && (b.complete || ghost)){
+    const model=this.models.building(b.kind==='door'&&b.doorOpen?'doorOpen':b.kind);
+    const plan=ghost || !b.complete;
+    if(b.connections!==undefined && !isRoomDoor(b.kind)){
+      const stone=b.kind==='wall',height=stone?WALL_HEIGHT:h;
+      const thickness=WALL_THICKNESS;
+      const panels=stone && !plan && this.windowedWalls.get(b.id);
+      for(const {axis,offset,length} of wallSpans(b.connections,rotation,thickness)){
+        const alongX=axis==='x',cx=x+(alongX?offset:0),cz=z+(alongX?0:offset);
+        const width=alongX?length:thickness,depth=alongX?thickness:length;
+        if(plan || !model){
+          parts.push({p:[cx,y+height/2,cz],s:[width,height,depth],c:'blueprint',shadow:false});
+        }else if(panels){
+          // Intersect every branch with the original facade solids. Even a new tee
+          // entering a window cell must leave its glass and opening exposed.
+          for(const {min,max} of panels){
+            const x0=Math.max(min[0],cx-width/2),x1=Math.min(max[0],cx+width/2);
+            const z0=Math.max(min[2],cz-depth/2),z1=Math.min(max[2],cz+depth/2);
+            if(x0<x1 && z0<z1) parts.push({mesh:model.mesh,p:[(x0+x1)/2,min[1],(z0+z1)/2],
+              s:[x1-x0,max[1]-min[1],z1-z0]});
+          }
+        }else{
+          const [sx,sy,sz]=model.scale;
+          parts.push({mesh:model.mesh,p:[cx,y,cz],s:[sx*length,stone?height:sy,sz],
+            rotation:alongX?undefined:[0,-Math.SQRT1_2,0,Math.SQRT1_2]});
+        }
+      }
+      if(!plan) return parts;
+    }
+    if(plan && b.connections!==undefined && isRoomDoor(b.kind)){
+      // The two jambs and lintel distinguish a door in a continuous blueprint.
+      const vertical=rotation%2===1;
+      for(const [along,up,width,height] of [[-.43,h/2,.14,h],[.43,h/2,.14,h],[0,h-.09,.72,.18]] as const)
+        parts.push({p:[x+(vertical?0:along),y+up,z+(vertical?along:0)],
+          s:[vertical?.2:width,height,vertical?width:.2],c:'blueprint',shadow:false});
+    }
+    if(plan && b.connections!==undefined){
+      if(!ghost && b.progress>0) parts.push({p:[x,y+h+.02,z],s:[.8*b.progress,.05,.07],c:'light',shadow:false});
+      return parts;
+    }
+    if (b.kind==='fence' && model && (b.complete || ghost)) {
+      const edge = (turn:number, offset:number, width:number, section=model, depth=model.scale[2]) => {
+        const direction = (rotation+turn)%4, angle = -direction*Math.PI/4;
+        const [dx,dz] = CARDINALS[direction]!;
+        parts.push({mesh:section.mesh,material:section.material,p:[x+dx*offset*scale,y,z+dz*offset*scale],
+          s:[width*scale,model.scale[1]*scale,depth*scale],shadow:!ghost,
+          rotation:direction ? [0,Math.sin(angle),0,Math.cos(angle)] : undefined});
+      };
+      // Authored elbow opens toward +X/-Z. Its corner post is the cell centre.
+      for(let turn=0;turn<4;turn++) if(fenceConnections===((1<<turn)|(1<<((turn+3)%4)))) {
+        const corner = this.models.building('fenceCorner');
+        if (corner) {
+          edge(turn,0,.5/1.76,corner,.5/1.76);
+          return parts;
+        }
+        // Draw the connected straight sections until the authored corner is ready.
+        break;
+      }
+      if(!fenceConnections || fenceConnections===5 || fenceConnections===10) {
+        edge(fenceConnections===10 ? 1 : 0,0,model.scale[0]);
+      } else {
+        for(let turn=0;turn<4;turn++) if(fenceConnections & (1<<turn))
+          edge(turn,.25,model.scale[0]/2);
+      }
+      return parts;
+    }
+    if(model && (b.complete || ghost) && !(b.kind==='stoneDoor' && b.doorOpen)){
       const angle=-rotation*Math.PI/4;
       const q:Rotation|undefined=rotation ? [0,Math.sin(angle),0,Math.cos(angle)] : undefined;
-      const body={mesh:model.mesh,rotation:q,shadow:!ghost};
+      const body={mesh:model.mesh,material:model.material,rotation:q,shadow:!ghost};
       if(b.kind==='wall'){
         const panels=this.windowedWalls.get(b.id) ?? [{min:[b.x,y,b.z],max:[b.x+w,y+WALL_HEIGHT,b.z+d]}];
         for(const {min,max} of panels){
@@ -168,7 +242,31 @@ export class ColonyView {
         }
       }else{
         const [sx,sy,sz]=model.scale;
-        parts.push({...body,p:[x,y,z],s:[sx*scale,sy*scale,sz*scale]});
+        const fit=scale*(b.kind==='shelf' ? shelfFit(w,d) : 1);
+        // The authored frame sits at local Z=-.405 (including the open-leaf model).
+        const offset=isRoomDoor(b.kind) && b.connections!==undefined ? .405*sz*fit : 0;
+        parts.push({...body,p:[x-CARDINALS[rotation]![1]*offset,y+(b.kind==='chandelier' ? 2*fit : 0),z+CARDINALS[rotation]![0]*offset],s:[sx*fit,sy*fit,sz*fit]});
+      }
+      if(b.complete && !ghost && scale===1) {
+        // Place the live power indication on the first authored status segment.
+        const status = b.kind==='solar' ? [-.04,.44,.773] : b.kind==='cooler'
+          ? [.00,1.77,.116] : b.kind==='battery' ? [-.42,.72,.546] : undefined;
+        if(status) {
+          const [cx,cz]=CARDINALS[rotation]!, [sx,sy,sz]=model.scale;
+          const dx=status[0]!*sx,dz=status[2]!*sz;
+          parts.push({p:[x+cx*dx-cz*dz,y+status[1]!*sy,z+cz*dx+cx*dz],
+            s:[.075*sx,.10*sy,.02*sz],rotation:q,c:b.powered?'glow:#7cdb76':'bad',shadow:false});
+        }
+        // A small luminous core casts light at the actual flame or pane.
+        const light=b.kind==='torch' ? [0,1.09,.21,12,4]
+          : b.kind==='floorLamp' && b.powered ? [.3375,3.125,0,30,6]
+          : b.kind==='chandelier' && b.powered ? [0,1.48,0,16,4] : undefined;
+        if(light) {
+          const [dx,dy,dz,intensity,range]=light as [number,number,number,number,number];
+          const [cx,cz]=CARDINALS[rotation]!;
+          parts.push({p:[x+cx*dx-cz*dz,y+dy,z+cz*dx+cx*dz],s:[.045,.045,.045],
+            c:'glow:#ffcf78',shadow:false,light:{intensity,range}});
+        }
       }
       return parts;
     }
@@ -185,10 +283,22 @@ export class ColonyView {
       parts.push({p:[x,y+h+.02,z],s:[w*.8*Math.max(.02,Math.min(1,b.progress)),.06,.07],c:'light',shadow:false});
     }
     else switch(b.kind){
+      case 'extractionStation':
+        for(const dx of [-.36,.36]) part(dx,.46,.13,.12,.92,.16,'wood');
+        part(0,.93,.13,.90,.12,.20,'plank');
+        part(.1,.65,.13,.045,.48,.045,'dark');
+        part(.1,.34,.13,.29,.22,.27,'steel');
+        for(const dz of [-.30,-.05]) part(-.13,.14,dz,.55,.20,.06,'plank');
+        break;
+      case 'stoneDoor':
+        if(b.doorOpen) {
+          for(const dx of [-.45,.45]) part(dx,h/2,0,.10,h,.18,'stone');
+          part(0,h-.08,0,.8,.16,.18,'stone');
+          part(-.38,(h-.16)/2,.20,.12,h-.16,.55,'stone');
+        }
+        else part(0,h/2,0,.86,h,.16,'stone');
+        break;
       case 'floor':part(0,.025,0,.98,.05,.98,'wood');break;
-      case 'solar':case 'solarPanel':part(0,.4,0,.18,.8,.18,'steel');part(0,.88,0,1.45,.11,1.25,'dark');part(0,.96,0,1.33,.04,1.13,'blue');part(0,.99,0,.035,.015,1.13,'steel');part(0,.99,0,1.33,.015,.035,'steel');break;
-      case 'battery':part(0,.45,0,.7,.9,.7,'dark');part(0,.5,.36,.45,.55,.035,'green');part(-.18,.95,0,.12,.1,.15,'gold');part(.18,.95,0,.12,.1,.15,'steel');break;
-      case 'cooler':case 'fridge':case 'freezer':part(0,.65,0,.85,1.3,.85,'white');part(0,.75,.44,.71,.95,.04,'blanket');part(.26,.75,.49,.06,.35,.04,'steel');break;
       default:{
         // 没有对应模型的设施继续使用建造目录中的颜色。
         const def=BUILDING_DEFS[b.kind as BuildingKind];
@@ -199,25 +309,87 @@ export class ColonyView {
         break;
       }
     }
-    if(b.complete&&['solar','battery','cooler'].includes(b.kind))part(.26,.7,.47,.08,.08,.025,b.powered?'green':'bad',false);
     return parts;
+  }
+  private drawStoredStack(contents:StoredStack[],shelf:RenderBuilding|undefined,active:Set<string>):void {
+    const stack=contents[0]!;
+    const fit=shelf ? shelfFit(shelf.w??1,shelf.d??1) : 1;
+    const yaw=-(shelf?.rotation??0)*Math.PI/2;
+    const sin=Math.sin(yaw/2), cos=Math.cos(yaw/2);
+    const rotation:Rotation=[0,sin,0,cos];
+    const quarter=stack.slot%STORAGE_QUARTERS, size=packageSize(stack.resource);
+    const bayWidth=(shelf ? .76 : 1)*fit, bayDepth=(shelf ? .68 : 1)*fit;
+    const width=bayWidth*(size===1 ? .5 : 1);
+    const depth=bayDepth*(size===4 ? 1 : .5);
+    let offsetX=quarter%2===0 ? -bayWidth/2+width/2 : bayWidth/4;
+    let offsetZ=quarter<2 ? -bayDepth/2+depth/2 : bayDepth/4;
+    let x=stack.x+.5,z=stack.z+.5,y=this.terrain().terrainHeight(stack.x,stack.z);
+    let key=`仓储地堆/${stack.x},${stack.z}/${stack.slot}`;
+    if (shelf) {
+      const bay=Math.floor(stack.slot/STORAGE_QUARTERS);
+      offsetX+=(bay%2===0 ? -.42 : .42)*fit;
+      x=shelf.x+(shelf.w??1)/2;
+      z=shelf.z+(shelf.d??1)/2;
+      y=shelf.y+SHELF_BOARD_HEIGHTS[Math.floor(bay/2)]!*fit;
+      key=`货架物资/${shelf.id}/${stack.slot}`;
+    }
+    const at=(dx:number,dy:number,dz:number):V3 => [
+      x+(offsetX+dx)*Math.cos(yaw)+(offsetZ+dz)*Math.sin(yaw),
+      y+dy,
+      z-(offsetX+dx)*Math.sin(yaw)+(offsetZ+dz)*Math.cos(yaw),
+    ];
+    const parts:Part[]=[];
+    const box=(dx:number,dy:number,dz:number,w:number,h:number,d:number,c:string) =>
+      parts.push({p:at(dx,dy,dz),s:[w,h,d],c});
+
+    if (isWarehouseCard(stack.resource)) {
+      const cards=[...contents].sort((a,b) => b.count-a.count);
+      const layers=cardLayers(contents.reduce((total,item) => total+item.count,0));
+      const cardSize=width*.91;
+      for (let layer=0;layer<layers;layer++) {
+        const model=this.cropCards.itemModel(cards[layer%cards.length]!.resource);
+        const height=-(model?.bottom??-.5)*cardSize;
+        const offset=layer-(layers-1)/2;
+        const dx=offset*width*.025, dz=offset*depth*.155;
+        if (model) parts.push({p:at(dx,height,dz),s:[cardSize,cardSize,cardSize],mesh:model.mesh});
+        else box(dx,height,dz,cardSize,cardSize,.012*fit,'cream');
+      }
+    } else {
+      const w=width*.90, d=depth*.90;
+      const height=(size===4 ? shelf ? .37 : .55 : size===2 ? .31 : .22)*fit;
+      const color=COLORS[stack.resource] ? stack.resource : 'gold';
+      box(0,height/2,0,w,height,d,color);
+      box(0,height*.73,0,w*1.025,.022*fit,d*1.025,'luggageTrim');
+      for (const side of [-1,1]) {
+        box(side*w*.29,height+.005*fit,0,w*.10,.018*fit,d*1.03,'luggageStrap');
+        box(side*w*.29,height*.50,d*.515,w*.10,height,.02*fit,'luggageStrap');
+      }
+      box(0,height+.035*fit,0,w*.24,.032*fit,d*.15,'luggageStrap');
+    }
+    this.put(key,parts,active,`${stack.resource}:${parts.map(part=>part.mesh??part.c).join('|')}`,rotation);
   }
 
   private plazaEffects(b:RenderBuilding, clock:number, finale:FinaleView|undefined, active:Set<string>){
     const site={x:b.x,y:b.y+.065,z:b.z,w:b.w!,d:b.d!,rotation:(b.rotation??0) as 0|1|2|3};
     const turn=-site.rotation*Math.PI/4, rotation:Rotation=[0,Math.sin(turn),0,Math.cos(turn)];
     const at=(x:number,y:number,z:number)=>plazaPoint(site,x,y,z);
-    const mesh=(layer:string,x=0,y=0,z=0,sy=1):Part=>({
-      mesh:this.plazaMeshes.get(layer)!,p:at(x,y,z),rotation,s:[1,sy,1],shadow:false,
-    });
-    const parts:Part[]=[mesh('flames',0,0,0,1+.12*Math.sin(clock*6)+.055*Math.sin(clock*13))];
+    const parts:Part[]=[];
+    const addMesh=(layer:string,x=0,y=0,z=0,sy=1)=>{
+      const mesh=this.models.plaza(layer);
+      if(mesh!==undefined) parts.push({mesh,p:at(x,y,z),rotation,s:[1,sy,1],shadow:false});
+    };
+    addMesh('flames',0,0,0,1+.12*Math.sin(clock*6)+.055*Math.sin(clock*13));
     const t=finale?.phase==='show' ? finale.elapsed : -1;
+    if (finale?.phase === 'gathering') {
+      // Start the short-lived show effects while the guests are still walking in.
+      for (const layer of ['sky', 'title', 'meteor']) this.models.plaza(layer);
+    }
     if (finale && finale.phase!=='departing' && (finale.phase==='show' || finale.elapsed>=3)) {
-      parts.push(mesh('sky'));
-      if (t>=1.4) parts.push(mesh('title',0,-3.8*(1-smooth((t-1.4)/3.6)),0));
+      addMesh('sky');
+      if (t>=1.4) addMesh('title',0,-3.8*(1-smooth((t-1.4)/3.6)),0);
       if (t>=9.9 && t<11.2) {
         const travel=(t-10.5)/1.3;
-        parts.push(mesh('meteor',-travel*24,-travel*6,0));
+        addMesh('meteor',-travel*24,-travel*6,0);
       }
     }
     this.put('晚会布景/'+b.id,parts,active);
@@ -256,12 +428,33 @@ export class ColonyView {
 
   update(state:ColonyRenderState,time:number){
     const active=new Set<string>();
-    if (!state.finale) this.renderClouds(time, active);
+    if (!state.finale && !state.hideClouds) this.renderClouds(time, active);
     for (const [id,lights] of this.plazaLights) if (!state.buildings.some(b=>b.id===id && b.complete)) {
       for (const e of lights) this.world.despawn(e).unwrap();
       this.plazaLights.delete(id);
     }
     const present = new Set(state.colonists.map(resident => resident.id));
+    for (const [id, actor] of this.merchants) if (!state.merchants?.some(m=>m.npcId===id)) {
+      actor.dispose();
+      this.merchants.delete(id);
+    }
+    for (const {npcId:id, position} of state.merchants ?? []) {
+      const actor = this.actorFor(this.merchants, id, this.models.merchantOutfit(id));
+      actor.updateResident(position, time, Math.PI/4);
+      const [x,y,z]=position, a=actor.facing;
+      const prop=(dx:number,dy:number,dz:number,s:V3,c:string):Part=>({
+        p:[x+dx*Math.cos(a)+dz*Math.sin(a),y+dy,z-dx*Math.sin(a)+dz*Math.cos(a)],
+        s,c,rotation:[0,Math.sin(a/2),0,Math.cos(a/2)],
+      });
+      const pieces:Part[]=[];
+      if (id==='chef') pieces.push(prop(0,1.77,0,[.46,.23,.43],'white'),prop(0,1.94,0,[.61,.22,.51],'white'));
+      if (id==='tailor') pieces.push(prop(.34,.94,.09,[.28,.47,.28],'#a15e92'),
+        prop(.34,1.19,.09,[.36,.06,.36],'cream'),prop(.34,.69,.09,[.36,.06,.36],'cream'));
+      if (id==='cheesemaker') pieces.push(prop(0,1.76,0,[.68,.09,.60],'gold'),prop(0,1.86,0,[.40,.16,.37],'cream'),
+        prop(.36,.82,.1,[.32,.24,.32],'#f1b745'));
+      if (id==='blacksmith') pieces.push(prop(.38,1,.08,[.10,.65,.11],'luggageTrim'),prop(.38,1.34,.08,[.49,.26,.26],'steel'));
+      this.put('商人/'+id,pieces,active);
+    }
     for (const [id, actor] of this.residents) if (!present.has(id)) {
       actor.dispose();
       this.residents.delete(id);
@@ -272,20 +465,35 @@ export class ColonyView {
         this.drawResident(resident, time, !state.finale && resident.id === state.selectedColonistId);
       }
     }
-    for(const b of state.buildPreview?[...state.buildings,state.buildPreview]:state.buildings){
+    const builtFenceCells=new Set(state.buildings
+      .filter(b=>(b.complete || b.previousBoundary) && (b.kind==='fence' || b.kind==='pastureGate'))
+      .map(b=>`${b.x},${b.y},${b.z}`));
+    for(const plan of state.buildPreview?[...state.buildings,state.buildPreview]:state.buildings){
+      const b=plan.previousBoundary ? {...plan,...plan.previousBoundary,complete:true} : plan;
       const w=b.w??1,d=b.d??1,h=b.h??1,x=b.x+w/2,y=b.y,z=b.z+d/2,rotation=b.rotation??0;
-      const parts=this.buildingGeometry(b);
+      let fenceConnections=0;
+      if (b.kind==='fence' && (b.complete || b.id==='placement-preview')) {
+        for (let side=0;side<CARDINALS.length;side++) {
+          const [dx,dz]=CARDINALS[(side+rotation)%4]!;
+          if (builtFenceCells.has(`${b.x+dx},${b.y},${b.z+dz}`)) fenceConnections |= 1 << side;
+        }
+      }
+      const parts=this.buildingGeometry(b,1,fenceConnections);
       if (b.kind==='campfirePlaza' && b.complete && b.id!=='placement-preview') {
         this.plazaEffects(b,time,state.finale?.buildingId===b.id ? state.finale : undefined,active);
       }
       if(state.selectedBuildingId===b.id)parts.push({p:[x,y+.025,z],s:[w+.04,.045,d+.04],c:'selected',shadow:false});
-      this.put(`设施/${b.id}`,parts,active,`${b.kind}:${b.complete}:${b.powered}:${b.phase}:${w}:${d}:${h}:${rotation}:${b.doorOpen}:${state.selectedBuildingId===b.id}`);
+      this.put(`设施/${b.id}`,parts,active);
     }
+    const plannedCells = new Set<string>();
     for(const zone of state.showPlanningGrid ? state.zones : []){
       const parts:Part[]=[];
-      for(let x=zone.x;x<zone.x+zone.w;x++)for(let z=zone.z;z<zone.z+zone.d;z++){
+      for(const [x,z] of footprintCells(zone)){
+        const key=`${x},${z}`;
+        if(plannedCells.has(key))continue;
+        plannedCells.add(key);
         const y=this.terrain().terrainHeight(x,z);
-        parts.push({p:[x+.5,y+.026,z+.5],s:[.94,.045,.94],c:zone.kind==='farm'?'zoneFarm':'zoneStock',shadow:false});
+        parts.push({p:[x+.5,y+.026,z+.5],s:[.94,.045,.94],c:zone.kind==='pasture'?'zonePasture':zone.kind==='farm'?'zoneFarm':'zoneStock',shadow:false});
       }
       this.put(`区域/${zone.id}`,parts,active);
     }
@@ -294,7 +502,7 @@ export class ColonyView {
     for(const p of state.crops){
       const x=p.x+.5,y=p.y,z=p.z+.5;
       const parts:Part[]=[{p:[x,y+FARM_SOIL_HEIGHT/2,z],s:[.84,FARM_SOIL_HEIGHT,.84],c:'soil',shadow:false}];
-      if(!this.cropCards.hasModel(p.kind)&&p.planted!==false){
+      if(p.planted!==false && !this.cropCards.hasModel(p)){
         const g=Math.max(.01,Math.min(1,p.growth));
         for(const [dx,dz]of[[-.22,-.2],[.22,-.2],[-.22,.2],[.22,.2]]){
           parts.push({p:[x+dx,y+.12+g*.3,z+dz],s:[.08,.2+g*.6,.08],c:'green'});
@@ -302,6 +510,12 @@ export class ColonyView {
         }
       }
       this.put(`作物/${p.id??`${p.x},${p.z}`}`,parts,active);
+    }
+    const shelves=new Map(state.buildings.filter(b=>b.kind==='shelf'&&b.complete).map(b=>[b.id,b]));
+    for (const contents of warehouseSlotContents(state.warehouseStacks).values()) {
+      const stack=contents[0]!;
+      const shelf=stack.shelfId ? shelves.get(stack.shelfId) : undefined;
+      if (!stack.shelfId || shelf) this.drawStoredStack(contents,shelf,active);
     }
     for(const item of state.items){
       if(item.amount<=0)continue;const scale=.2+Math.min(.38,Math.cbrt(item.amount)*.07);
@@ -326,9 +540,15 @@ export class ColonyView {
         const dimensions = buildingDimensions(buildingKind);
         const miniature = { id: item.id, kind: buildingKind, x: x - dimensions.w / 2, y: y + .02,
           z: z - dimensions.d / 2, ...dimensions, complete: true, progress: 1 };
-        const parts = this.buildingGeometry(miniature, .56 / Math.max(dimensions.w, dimensions.h, dimensions.d));
+        const fit=.56 / Math.max(dimensions.w, dimensions.h, dimensions.d);
+        const structural=isRoomStructure(buildingKind);
+        const parts = structural ? this.buildingGeometry({...miniature,connections:0}) : this.buildingGeometry(miniature,fit);
         const cos = Math.cos(yaw), sin = Math.sin(yaw);
         for (const part of parts) {
+          if(structural){
+            part.p=[x+(part.p[0]-x)*fit,miniature.y+(part.p[1]-miniature.y)*fit,z+(part.p[2]-z)*fit];
+            part.s=[part.s[0]*fit,part.s[1]*fit,part.s[2]*fit];
+          }
           const dx = part.p[0] - x, dz = part.p[2] - z;
           part.p[0] = x + dx * cos + dz * sin;
           part.p[2] = z - dx * sin + dz * cos;
@@ -344,6 +564,8 @@ export class ColonyView {
     for(const [key,g]of this.groups)if(!active.has(key)){for(const e of g.entities)this.world.despawn(e).unwrap();this.groups.delete(key);}
   }
   dispose(){
+    for (const actor of this.merchants.values()) actor.dispose();
+    this.merchants.clear();
     for (const lights of this.plazaLights.values()) for (const e of lights) this.world.despawn(e).unwrap();
     this.plazaLights.clear();
     for (const actor of this.residents.values()) actor.dispose();
@@ -355,17 +577,23 @@ export class ColonyView {
     this.assets.release(this.cube).unwrap();
   }
 
+  private actorFor<K extends string>(actors:Map<K,CharacterView>, id:K, outfit:number) {
+    const model = this.models.character(outfit);
+    const previous = actors.get(id);
+    if (previous?.model === model) return previous;
+    const actor = new CharacterView(this.world, this.assets, model);
+    actors.set(id, actor);
+    previous?.dispose();
+    return actor;
+  }
+
   drawResident(resident:RenderPawn, time:number, selected:boolean, control?:{ moving:boolean; grounded:boolean }) {
-    let actor = this.residents.get(resident.id);
-    if (!actor) {
-      actor = new CharacterView(this.world, this.assets, this.characters, residentOutfit(resident.id));
-      this.residents.set(resident.id, actor);
-    }
+    const actor = this.actorFor(this.residents, resident.id, this.models.residentOutfit(resident.id));
     if (control) actor.updatePlayer(resident.position, resident.facing ?? 0, control.moving && control.grounded);
     else actor.updateResident(resident.position, time, resident.facing ?? 0);
 
     if (!control && resident.task==='围坐篝火旁') actor.update(resident.position,resident.facing??0,-1);
-    const [x,y,z] = resident.position, {facing, scale} = actor;
+    const [x,y,z] = resident.position, {facing, attachmentScale:scale} = actor;
     const cos = Math.cos(facing), sin = Math.sin(facing);
     const at = (dx:number, dy:number, dz:number):V3 =>
       [x+(dx*cos+dz*sin)*scale, y+dy*scale, z+(-dx*sin+dz*cos)*scale];
@@ -387,7 +615,8 @@ export class ColonyView {
   }
   readCharacters(controlledId:string|null) {
     const residents = [...this.residents].map(([id, actor]) => ({id, ...actor.read()}));
-    return { residents, player: residents.find(resident => resident.id === controlledId) ?? null };
+    const merchants = [...this.merchants].map(([id, actor])=>({id,position:actor.position,...actor.read()}));
+    return { residents, merchants, player: residents.find(resident => resident.id === controlledId) ?? null };
   }
   readPlacementPreview() {
     const transform = this.groups.get('设施/placement-preview')?.transforms[0];

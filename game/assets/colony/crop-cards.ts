@@ -3,7 +3,9 @@ import type { EntityHandle, World } from '@forgeax/engine/ecs';
 import { MeshFilter, MeshRenderer, ShadowParticipation } from '@forgeax/engine/render';
 import { Name, Transform } from '@forgeax/engine/scene';
 import type { AssetHandle } from '@forgeax/engine/types';
-import type { CropKind, CropSeed, CropType, CropView, DishType, SupplyType } from './contracts.ts';
+import type { SceneAssets } from '../shared/scene-assets.ts';
+import type { CropKind, CropView } from './contracts.ts';
+import { ITEM_CARD_MESHES } from './item-cards.ts';
 
 type RenderCrop = Pick<CropView, 'x' | 'y' | 'z' | 'growth'> & Partial<Pick<CropView, 'id' | 'kind' | 'planted'>>;
 export const FARM_SOIL_HEIGHT = 0.05;
@@ -53,40 +55,6 @@ const CROP_MESHES: Record<CropKind, readonly [string, string, string]> = {
   ],
 };
 
-const PRODUCE_MESHES: Record<CropType, string> = {
-  blueberry: '01a1efdb-b959-71b1-8ad3-626e46b86571',
-  cabbage: '01a1efdb-b95a-728a-a024-f379aab2575d',
-  corn: '01a1efdb-b95a-728a-a024-f37ab37d2a39',
-  leek: '01a1efdb-b95a-728a-a024-f37bb4b5d99b',
-  potato: '01a1efdb-b95a-728a-a024-f37c1b678212',
-  sugarcane: '01a1efdb-b95a-728a-a024-f37d509080e4',
-  tomato: '01a1efdb-b95a-728a-a024-f37ef58dcc91',
-  wheat: '01a1efdb-b95a-728a-a024-f37ffe23b2c3',
-};
-
-const SEED_ITEM_MESHES: Record<CropSeed, string> = {
-  cabbageSeed: '01a1f3fb-2a1f-7238-8ac3-04ff43534a5d',
-  tomatoSeed: '01a1f3fb-2a1f-7238-8ac3-0500af905f71',
-  sugarcaneSeed: '01a1f3fb-2a1f-7238-8ac3-050119a3cf20',
-  leekSeed: '01a1f3fb-2a1f-7238-8ac3-0502ef916604',
-  potatoSeed: '01a1f3fb-2a1f-7238-8ac3-05034adfa5ea',
-  wheatSeed: '01a1f3fb-2a1f-7238-8ac3-05043a3917b5',
-  cornSeed: '01a1f3fb-2a1f-7238-8ac3-05053e8b8930',
-};
-
-const FOOD_AND_SUPPLY_MESHES = {
-  blueberryWine: '01a1f41a-056b-7fa4-adad-548a24188318',
-  flour: '01a1f41a-056b-7fa4-adad-548b2ae46ec1',
-  cheese: '01a1f41a-056b-7fa4-adad-548c9277b8b5',
-  chickenMeat: '01a1f41a-056b-7fa4-adad-548d6764b801',
-  beef: '01a1f41a-056b-7fa4-adad-548ecdf554fa',
-  pork: '01a1f41a-056b-7fa4-adad-548f92b44e99',
-  sugar: '01a1f41a-056b-7fa4-adad-54901049b389',
-  lambChopStew: '01a1fa01-d067-7fe2-88de-cfb33287de32',
-  mutton: '01a1fa01-d067-7fe2-88de-cfb42d633b6a',
-  wool: '01a1fa01-d067-7fe2-88de-cfb55560f7a9',
-} satisfies Partial<Record<SupplyType | DishType, string>>;
-
 interface Entry {
   readonly entity: EntityHandle;
   mesh: AssetHandle<'mesh'>;
@@ -96,74 +64,61 @@ interface Entry {
 }
 
 export class CropCards {
-  private readonly meshes = new Map<CropKind, AssetHandle<'mesh'>[]>();
-  private readonly itemMeshes = new Map<string, AssetHandle<'mesh'>>();
+  private readonly models = new Map<string, { mesh:AssetHandle<'mesh'>; bottom:number } | null>();
   private readonly entries = new Map<string, Entry>();
 
-  private constructor(private readonly world: World, private readonly assets: AssetRegistry) {}
+  constructor(private readonly world: World, private readonly assets: AssetRegistry, private readonly loads: SceneAssets) {}
 
-  static async create(world: World, assets: AssetRegistry): Promise<CropCards> {
-    const cards = new CropCards(world, assets);
-    await Promise.all([
-      ...(Object.keys(CROP_MESHES) as CropKind[]).map(kind => cards.load(kind)),
-      ...Object.entries({ ...PRODUCE_MESHES, ...SEED_ITEM_MESHES, ...FOOD_AND_SUPPLY_MESHES }).map(([kind, guid]) => cards.loadItem(kind, guid)),
-    ]);
-    return cards;
+  private cropModel(crop: Pick<RenderCrop,'kind'|'growth'>) {
+    if (!crop.kind) return;
+    const stage = crop.growth < 0.4 ? 0 : crop.growth < 0.75 ? 1 : 2;
+    return this.cutout(CROP_MESHES[crop.kind][stage]);
   }
 
-  private async load(kind: CropKind): Promise<void> {
-    const loaded: AssetHandle<'mesh'>[] = [];
+  private cutout(guid: string) {
+    const cached = this.models.get(guid);
+    if (cached !== undefined) return cached ?? undefined;
+    const mesh = this.loads.get(guid, 'mesh');
+    if (mesh === undefined) return;
     try {
-      for (const guid of CROP_MESHES[kind]) loaded.push(await this.loadCutoutMesh(guid));
-      this.meshes.set(kind, loaded);
-    } catch (error) {
-      for (const mesh of loaded) this.assets.release(mesh).unwrap();
-      console.warn(`作物模型 ${kind} 加载失败，使用方块显示。`, error);
-    }
-  }
-
-  private async loadItem(kind: string, guid: string): Promise<void> {
-    try {
-      this.itemMeshes.set(kind, await this.loadCutoutMesh(guid));
-    } catch (error) {
-      console.warn(`物品贴图 ${kind} 加载失败。`, error);
-    }
-  }
-
-  private async loadCutoutMesh(guid: string): Promise<AssetHandle<'mesh'>> {
-    const mesh = (await this.assets.load(guid, 'mesh')).unwrap();
-    try {
-      for (const { defaultMaterial } of this.assets.read(mesh).unwrap().materialSlots ?? []) {
+      const geometry = this.assets.read(mesh).unwrap();
+      for (const { defaultMaterial } of geometry.materialSlots ?? []) {
         if (typeof defaultMaterial !== 'number') continue;
-        // ForgeAX 0.5.0 的 glTF MASK 在裁剪后需要输出不透明像素，避免亮边。
-        // 裁剪和阴影仍读取贴图 Alpha。
+        // 裁剪后输出不透明像素，保留贴图轮廓和阴影，避免 FXAA 亮边。
         this.assets.update(defaultMaterial, { values: { alphaMode: 1 } }).unwrap();
       }
-      return mesh;
+      const model = { mesh, bottom: geometry.aabb?.[1] ?? -.5 };
+      this.models.set(guid, model);
+      return model;
     } catch (error) {
-      this.assets.release(mesh).unwrap();
-      throw error;
+      this.models.set(guid, null);
+      console.warn(`贴片模型 ${guid} 无法显示，使用方块。`, error);
     }
   }
 
   itemMesh(resource: string): AssetHandle<'mesh'> | undefined {
-    return this.itemMeshes.get(resource);
+    return this.itemModel(resource)?.mesh;
   }
 
-  hasModel(kind?: CropKind): boolean {
-    return kind !== undefined && this.meshes.has(kind);
+  itemModel(resource:string) {
+    if (!Object.hasOwn(ITEM_CARD_MESHES, resource)) return;
+    return this.cutout(ITEM_CARD_MESHES[resource as keyof typeof ITEM_CARD_MESHES]);
+  }
+
+  hasModel(crop: Pick<RenderCrop,'kind'|'growth'>): boolean {
+    return this.cropModel(crop) !== undefined;
   }
 
   update(crops: readonly RenderCrop[]): void {
     const seen = new Set<string>();
     for (const crop of crops) {
       if (crop.planted === false || !crop.kind) continue;
-      const stages = this.meshes.get(crop.kind);
-      if (!stages) continue;
-      const { x, y, z, growth } = crop;
+      const model = this.cropModel(crop);
+      if (!model) continue;
+      const { x, y, z } = crop;
       const id = crop.id ?? `${x},${z}`;
       seen.add(id);
-      const mesh = stages[growth < 0.4 ? 0 : growth < 0.75 ? 1 : 2]!;
+      const { mesh } = model;
       const pos: [number, number, number] = [x + 0.5, y + FARM_SOIL_HEIGHT - ROOT_EMBED_DEPTH, z + 0.5];
       const entry = this.entries.get(id);
       if (entry) {
@@ -196,11 +151,6 @@ export class CropCards {
   dispose(): void {
     for (const entry of this.entries.values()) this.world.despawn(entry.entity).unwrap();
     this.entries.clear();
-    for (const stages of this.meshes.values()) {
-      for (const mesh of stages) this.assets.release(mesh).unwrap();
-    }
-    this.meshes.clear();
-    for (const mesh of this.itemMeshes.values()) this.assets.release(mesh).unwrap();
-    this.itemMeshes.clear();
+    this.models.clear();
   }
 }

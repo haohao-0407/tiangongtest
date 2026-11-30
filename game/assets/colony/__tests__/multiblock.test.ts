@@ -2,6 +2,7 @@ import {describe,expect,it} from 'vitest';
 import {BLOCK,VoxelWorld} from '../../voxel/model.ts';
 import {ColonySimulation,JOB_TYPES,type BuildingKind,type BuildingView,type BuildingRotation} from '../simulation.ts';
 import {buildingDimensions,buildingParts} from '../buildings.ts';
+import {cardLayers} from '../warehouse.ts';
 
 function setup(){
   const world=VoxelWorld.deserialize(JSON.stringify({version:1,generatorVersion:1,seed:'multiblock-test',size:[48,24,48],edits:[]}));
@@ -26,6 +27,128 @@ function finishDemolition(sim: ColonySimulation, id: string) {
   for (let i = 0; i < 480 && sim.snapshot().buildings.some(b => b.id === id); i++) sim.tick(.25);
   expect(sim.snapshot().buildings.some(b => b.id === id)).toBe(false);
 }
+
+describe('automatically designated storage shelves',()=>{
+  it('hauls the three remaining dedicated milk spaces before five ordinary shelf spaces',()=>{
+    const {sim}=setup();
+    const save:any=sim.serialize();
+    save.buildings=[fixture('shelf',16,15)];
+    save.zones=[
+      {id:'dairy',kind:'stockpile',x:20,y:6,z:18,w:1,d:1,crop:'cabbage'},
+      {id:'ordinary',kind:'stockpile',x:15,y:6,z:16,w:1,d:1,crop:'cabbage'},
+    ];
+    save.resources.milk=125;
+    save.warehouseStacks=[32,32,32,29].map((count,slot)=>({x:20,z:18,slot,resource:'milk',count}));
+    save.items=[{id:'eight-milk',resource:'milk',amount:8,x:13,y:6,z:17,age:5,reservedBy:null}];
+    sim.load(save);
+    expect(sim.command({action:'storageClass',id:'dairy',value:'food'}).ok).toBe(true);
+    const shelf=sim.snapshot().zones.find(z=>z.shelfId)!;
+    sim.command({action:'storageClass',id:shelf.id,value:'materials'});
+    sim.load(sim.serialize());
+    expect(sim.snapshot().zones.find(z=>z.id===shelf.id)?.storageClass).toBe('materials');
+    sim.command({action:'storageClass',id:shelf.id,value:'general'});
+    expect(sim.command({action:'priority',colonistId:save.colonists[1].id,job:'haul',value:1}).ok).toBe(true);
+    const checkpoints:number[][]=[];
+    for(let i=0;i<360;i++){
+      sim.tick(.25);
+      const c=sim.snapshot(), total=c.resources.milk;
+      const held=c.colonists.reduce((n,p)=>n+(p.carrying.milk??0),0);
+      const onGround=c.items.find(t=>t.id==='eight-milk')?.amount??0;
+      expect(total+held+onGround).toBe(133);
+      const point=[total,held,onGround];
+      if (checkpoints.at(-1)?.join()!==point.join()) checkpoints.push(point);
+      if(total===133) break;
+    }
+    expect(checkpoints).toEqual([[125,0,8],[125,3,5],[128,0,5],[128,5,0],[133,0,0]]);
+    expect(sim.snapshot().warehouseStacks.find(s=>s.shelfId)?.count).toBe(5);
+    expect(sim.snapshot().warehouseStacks.filter(s=>s.x===20).reduce((n,s)=>n+s.count,0)).toBe(128);
+    const full:any=sim.serialize();
+    full.items=[{...save.items[0],id:'one-more',amount:1,reservedBy:null}];
+    full.buildings=[];full.zones=full.zones.filter((z:any)=>z.id==='dairy');
+    full.warehouseStacks=full.warehouseStacks.filter((s:any)=>!s.shelfId);
+    full.resources.milk=128;
+    sim.load(full);
+    for(let i=0;i<32;i++)sim.tick(.25);
+    expect(sim.snapshot().items.find(i=>i.id==='one-more')?.amount).toBe(1);
+    expect(sim.snapshot().resources.milk).toBe(128);
+  });
+  it('combines different cards under the shared cap and separates them from suitcases',()=>{
+    const {sim}=setup();
+    const save:any=sim.serialize();
+    const resident=save.colonists[0];
+    resident.bag.splice(0,5,...[
+      {resource:'wheat',count:65}, {resource:'corn',count:40}, {resource:'wood',count:33},
+      {resource:'steel',count:33}, {resource:'silver',count:8},
+    ]);
+    sim.load(save);
+    expect(sim.command({action:'designate',kind:'stockpile',x:18,z:18,w:5,d:1}).ok).toBe(true);
+    for (const [slot,stack] of resident.bag.slice(0,5).entries()) {
+      const result=sim.transferInventory({kind:'follower',id:resident.id,slot},{kind:'warehouse'},stack.resource,stack.count);
+      expect(result.ok).toBe(true);
+    }
+    const stacks=sim.snapshot().warehouseStacks;
+    expect(stacks.map(({x,slot,resource,count})=>[x,slot,resource,count])).toEqual([
+      [18,0,'wheat',32],[18,1,'wheat',32],[18,2,'wheat',1],[18,2,'corn',31],[18,3,'corn',9],
+      [19,0,'wood',32],[20,0,'wood',1],[21,0,'steel',32],[21,2,'steel',1],[22,0,'silver',8],
+    ]);
+    expect([1,8,9,16,17,24,25,32].map(cardLayers)).toEqual([1,1,2,2,3,3,4,4]);
+    sim.load(sim.serialize());
+    expect(sim.snapshot().warehouseStacks).toEqual(stacks);
+    const overflowing:any=sim.serialize();
+    overflowing.warehouseStacks.find((stack:{resource:string})=>stack.resource==='corn').count=32;
+    expect(()=>sim.load(overflowing)).toThrow();
+    expect(sim.snapshot().warehouseStacks).toEqual(stacks);
+  });
+
+  it('repacks the previous warehouse layout without changing inventory totals',()=>{
+    const {sim}=setup();
+    const save:any=sim.serialize();
+    save.warehouseLayout=2;
+    for (const resource of Object.keys(save.resources)) save.resources[resource]=0;
+    save.resources.corn=33;
+    save.resources.wheat=8;
+    save.zones=[{id:'legacy-ground',kind:'stockpile',x:18,y:6,z:18,w:2,d:1,crop:'cabbage'}];
+    save.warehouseStacks=[
+      {x:18,z:18,slot:0,resource:'corn',count:32},{x:18,z:18,slot:1,resource:'corn',count:1},
+      {x:18,z:18,slot:2,resource:'wheat',count:8},
+    ];
+    sim.load(save);
+    expect(sim.snapshot().resources).toEqual(save.resources);
+    expect(sim.snapshot().warehouseStacks.filter(stack=>stack.resource==='corn').map(stack=>stack.count)).toEqual([32,1]);
+    expect(sim.snapshot().warehouseStacks.find(stack=>stack.resource==='wheat')?.slot).toBe(1);
+  });
+
+  it('receives deliveries on a newly placed rotated shelf and spills its contents when removed',()=>{
+    const {sim}=setup();
+    const save:any=sim.serialize();
+    save.colonists[0].bag[0]={resource:'building:shelf',count:1};
+    save.items.push({id:'loose-wood',resource:'wood',amount:12,x:20,y:6,z:21,age:2,reservedBy:null});
+    sim.load(save);
+    const resident=sim.snapshot().colonists[0]!.id;
+    sim.possessColonist(resident);
+    sim.selectBagSlot(0);
+    const placed=sim.placeCarriedBuilding(20,18,1,[19.5,6,18.5]);
+    expect(placed.ok).toBe(true);
+    sim.releaseControl();
+    const zone=sim.snapshot().zones.find(zone=>zone.shelfId===placed.id)!;
+    expect(zone).toMatchObject({kind:'stockpile',x:20,z:18,w:1,d:2});
+    expect(sim.command({action:'cancel',id:zone.id}).ok).toBe(false);
+    const worker=sim.snapshot().colonists[1]!.id;
+    sim.command({action:'priority',colonistId:worker,job:'haul',value:1});
+    for (let i=0;i<180;i++) sim.tick(.25);
+    sim.load(sim.serialize());
+    expect(sim.snapshot().warehouseStacks).toEqual([{shelfId:placed.id,slot:0,x:20,z:18,resource:'wood',count:12}]);
+    expect(sim.snapshot().items).toHaveLength(0);
+    sim.command({action:'priority',colonistId:worker,job:'haul',value:0});
+    expect(sim.command({action:'demolish',id:placed.id}).ok).toBe(true);
+    finishDemolition(sim,placed.id!);
+    const removed=sim.snapshot();
+    expect(removed.zones).toHaveLength(0);
+    expect(removed.warehouseStacks).toHaveLength(0);
+    expect(removed.resources.wood).toBe(save.resources.wood);
+    expect(removed.items).toEqual(expect.arrayContaining([expect.objectContaining({resource:'wood',amount:12})]));
+  });
+});
 
 describe('one authoritative object across rotated three-dimensional cells',()=>{
   it.each([0,1,2,3] as const)('places both bed halves at rotation %i and cancels the whole blueprint from either half',(rotation:BuildingRotation)=>{
@@ -200,6 +323,37 @@ describe('door state owns collision, routing and shelter',()=>{
     sim.command({action:'toggleDoor',id:door.id});expect(sim.snapshot().rooms).toHaveLength(1);
     sim.command({action:'demolish',x:door.x,y:door.y+1,z:door.z});expect(sim.snapshot().rooms).toHaveLength(1);
     finishDemolition(sim,door.id);expect(sim.snapshot().rooms).toHaveLength(0);
+  });
+  it('encloses mixed walls, opens a migrated stone door, and restores the room after rebuilding a breach',()=>{
+    const {sim}=setup(), enclosure:BuildingView[]=[];
+    for (let z=20;z<=24;z++) for(let x=20;x<=24;x++) {
+      if (x!==20 && x!==24 && z!==20 && z!==24) continue;
+      const kind=x===22 && z===20 ? 'stoneDoor' : x===20 ? 'woodWall' : x===24 ? 'greenhouseWall' : 'brickWall';
+      enclosure.push(fixture(kind,x,z));
+    }
+    const door=enclosure.find(b=>b.kind==='stoneDoor')!, wall=enclosure.find(b=>b.kind==='woodWall')!;
+    const table=fixture('table',22,22);
+    install(sim,...enclosure,table);
+    const room=()=>sim.snapshot().rooms[0];
+    expect(room()?.cells.length).toBe(9);
+    expect(sim.snapshot().buildings.find(b=>b.id===table.id)?.roomId).toBe(room()?.id);
+    expect(sim.command({action:'toggleDoor',id:door.id}).ok).toBe(true);
+    expect(room()).toBeUndefined();
+    sim.load(sim.serialize());
+    expect(sim.blocksVoxel(door.x,door.y+1,door.z)).toBe(false);
+    expect(sim.command({action:'toggleDoor',id:door.id}).ok).toBe(true);
+    expect(room()?.cells.length).toBe(9);
+    const breach=enclosure.find(b=>b.kind==='woodWall' && b.z===22)!;
+    expect(sim.command({action:'demolish',id:breach.id}).ok).toBe(true);
+    finishDemolition(sim,breach.id);
+    expect(room()).toBeUndefined();
+    const rebuilt=sim.command({action:'build',kind:wall.kind,x:breach.x,z:breach.z});
+    expect(rebuilt.ok).toBe(true);
+    for(let i=0;i<480 && !room();i++) sim.tick(.25);
+    expect(room()?.cells.length).toBe(9);
+    sim.load(sim.serialize());
+    expect(room()?.cells.length).toBe(9);
+    expect(sim.snapshot().buildings.find(b=>b.id===table.id)?.comfort).toBeGreaterThan(35);
   });
   it('releases a sleeping resident when their entire bed is demolished',()=>{
     const{sim}=setup(),bed=fixture('bed',20,20);install(sim,bed);
