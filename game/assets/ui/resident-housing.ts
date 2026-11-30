@@ -72,7 +72,7 @@ export function residentMap(shell:HTMLElement){
         ctx.clearRect(0,0,width,height);
         ctx.fillStyle='#89ed9090';ctx.strokeStyle='#e6ffba';ctx.lineWidth=1;
         for(const room of c.specialistMarket.availableRooms){
-          for(const [x,z] of c.rooms[room.roomId]?.cells??[]){
+          for(const [x,z] of room.cells){
             const left=xPixel(x),top=zPixel(z);
             ctx.fillRect(left,top,scale,scale);ctx.strokeRect(left,top,scale,scale);
           }

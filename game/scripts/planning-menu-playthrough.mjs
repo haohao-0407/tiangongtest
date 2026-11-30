@@ -38,6 +38,7 @@ export default async function planningMenu(play) {
 
   // A compact save makes the actual ground and overlays visible under the same camera.
   const world = new VoxelWorld('planning-menu', { width: 48, height: 24, depth: 48 });
+  for (let y = world.terrainHeight(19, 10); y < 7; y++) world.set(19, y, 10, BLOCK.Grass);
   for (let z = 10; z <= 15; z++) for (let x = 22; x <= 28; x++) {
     const height = 7 + Math.floor((x - 22) / 2);
     for (let y = world.terrainHeight(x, z); y < height; y++) world.set(x, y, z, BLOCK.Grass);
@@ -82,14 +83,15 @@ export default async function planningMenu(play) {
   await wait(s => s.hoverCell?.[0] === 20 && s.hoverCell?.[2] === 10);
   await page.mouse.down();
   await play.mouse.move(ground(28, 15));
-  await wait(s => s.terrain.preview.cut > 0 && s.terrain.preview.fill > 0);
+  const levelPreview = await wait(s => s.terrain.preview.cut > 0 && s.terrain.preview.fill > 0);
+  assert.equal(levelPreview.terrain.preview.anchorHeight, world.terrainHeight(20, 10));
   await capture('height-level-cut-and-fill');
   await page.keyboard.press('Escape');
   await page.mouse.up();
   await returned();
   await control('terrain-shape').selectOption('brush');
 
-  const verifyHeat = async (kind, tool, a, b, low, high) => {
+  const verifyHeat = async (kind, tool, a, b, low, high, base) => {
     await start('tool-' + kind, tool);
     const { camera } = await wait(s => s.camera.overhead);
     const { width, height } = page.viewportSize();
@@ -98,10 +100,12 @@ export default async function planningMenu(play) {
     await page.mouse.move(...pixel(...a));
     await page.mouse.down();
     await page.mouse.move(...pixel(...b));
-    await wait(s => s.zonePreview?.cells.some(([x, z]) => x === high[0] && z === high[1]));
+    const anchor = a.map(Math.floor);
+    const preview = await wait(s => s.zonePreview?.cells.some(([x, z]) => x === high[0] && z === high[1]));
+    assert.equal(preview.zonePreview.anchorHeight, world.terrainHeight(...anchor));
     const overlay = page.locator('.zone-marquee');
     await overlay.waitFor({ state: 'visible' });
-    const points = [low, high].map(([x, z]) => pixel(x + .5, z + .5));
+    const points = [low, anchor, high].map(([x, z]) => pixel(x + .5, z + .5));
     const samples = await overlay.evaluate((canvas, points) => {
       const rect = canvas.getBoundingClientRect();
       const ctx = canvas.getContext('2d');
@@ -110,24 +114,27 @@ export default async function planningMenu(play) {
       ).data]);
     }, points);
     const brightness = ([r, g, b]) => .2126 * r + .7152 * g + .0722 * b;
-    assert.ok(samples.every(([, , , a]) => a > 200), `${kind} heatmap covers both elevations`);
-    assert.ok(brightness(samples[1]) > brightness(samples[0]) + 10, `${kind} higher terrain is lighter`);
+    assert.ok(samples.every(([, , , a]) => a > 200), `${kind} heatmap covers the sampled terrain`);
+    assert.ok(base.every((channel, i) => Math.abs(channel - samples[1][i]) <= 2), `${kind} click uses its original color`);
+    if (kind !== 'chop') assert.ok(brightness(samples[0]) < brightness(samples[1]) - 10, `${kind} lower terrain is darker than the click`);
+    assert.ok(brightness(samples[2]) > brightness(samples[1]) + 10, `${kind} higher terrain is lighter than the click`);
     await capture('height-' + kind);
   };
   const box = [[19.1, 10.1], [28.9, 15.9], [20, 13], [27, 13]];
+  const baseColors = { pasture: [216, 173, 105], farm: [144, 189, 101], stockpile: [117, 186, 202], chop: [229, 178, 105] };
   for (const kind of ['pasture', 'farm']) {
-    await verifyHeat('zone-' + kind, 'zone:' + kind, ...box);
+    await verifyHeat('zone-' + kind, 'zone:' + kind, ...box, baseColors[kind]);
     await page.keyboard.press('Escape');
     await page.mouse.up();
     await returned();
   }
-  await verifyHeat('chop', 'chop', [4.1, 14.1], [4.9, 18.9], [4, 14], [4, 18]);
+  await verifyHeat('chop', 'chop', [4.1, 14.1], [4.9, 18.9], [4, 14], [4, 18], baseColors.chop);
   await page.keyboard.press('Escape');
   await page.mouse.up();
   await returned();
-  await verifyHeat('zone-stockpile', 'zone:stockpile', ...box);
+  await verifyHeat('zone-stockpile', 'zone:stockpile', ...box, baseColors.stockpile);
   await page.mouse.up();
-  await wait(s => !s.zonePreview && s.colony.zones.some(z => z.kind === 'stockpile' && z.w === 10 && z.d === 6));
+  await wait(s => !s.zonePreview && s.colony.zones.some(z => z.kind === 'stockpile' && z.w === 10 && z.d === 6 && z.anchorHeight === 7));
   await capture('height-stockpile-committed');
   const stockpileMode = await wait(s => s.camera.overhead && s.camera.eye[0] === s.camera.target[0]);
   const { width, height: viewportHeight } = page.viewportSize();
@@ -192,7 +199,11 @@ export default async function planningMenu(play) {
   assert.deepEqual(restored.colony.terrainPlans, repeated.colony.terrainPlans);
   assert.deepEqual(restored.colony.zones, placedZones);
   await open();
+  await start('tool-zone-stockpile', 'zone:stockpile');
+  await wait(s => s.camera.overhead);
   await capture('height-plans-after-reload');
+  await page.keyboard.press('Escape');
+  await returned();
   await page.locator('#panel-close').click();
   await wait(s => !s.planningGridVisible);
 }

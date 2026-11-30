@@ -7,10 +7,10 @@ import { RenderQueue, type AssetHandle } from '@forgeax/engine/types';
 import { CHUNK_SIZE, type VoxelWorld } from '../voxel/model.ts';
 import { planningHeightColor } from './planning-height.ts';
 
-type Plan = { id: string; target: number; cells: [number, number][]; state: string; progress: number };
+type Plan = { id: string; target: number; anchorHeight?: number; cells: [number, number][]; state: string; progress: number };
 type Layer = { entity: EntityHandle; mesh: AssetHandle<'mesh'>; signature: string };
-type Cell = { x: number; z: number; index: number; target: number; actual: number };
-type Selection = { target: number; coordinates: Int32Array };
+type Cell = { x: number; z: number; index: number; target: number; anchorHeight: number; actual: number };
+type Selection = { target: number; anchorHeight: number; coordinates: Int32Array };
 type Group = { kind: 'plans' | 'preview'; chunks: Map<number, Cell[]>; revision: number };
 
 /** Chunked overlays, independent of the real terrain and its collision. */
@@ -37,19 +37,18 @@ export class TerrainPlanView {
   update(plans: Plan[]): void {
     const terrain = this.prepareTerrain();
     const active = plans.filter(p => p.state !== 'completed');
-    const changed = active.length !== this.planSelections.length || active.some((plan, i) => !this.matches(this.planSelections[i], plan.cells, plan.target));
+    const changed = active.length !== this.planSelections.length || active.some((plan, i) => !this.matches(this.planSelections[i], plan.cells, plan.target, plan.anchorHeight ?? plan.target));
     if (changed) {
-      this.planSelections = active.map(plan => this.selection(plan.cells, plan.target));
+      this.planSelections = active.map(plan => this.selection(plan.cells, plan.target, plan.anchorHeight ?? plan.target));
       this.setChunks(this.plans, this.groupCells(this.planSelections, terrain));
     }
     this.refresh(this.plans, terrain, changed);
   }
-  preview(cells: readonly [number, number][], target: number, _signature: string): void {
+  preview(cells: readonly [number, number][], target: number, anchorHeight: number): void {
     const terrain = this.prepareTerrain();
-    // Inspect coordinates as well: equal-length selections and reused caller tokens can move.
-    const changed = !this.matches(this.brushSelection, cells, target);
+    const changed = !this.matches(this.brushSelection, cells, target, anchorHeight);
     if (changed) {
-      this.brushSelection = this.selection(cells, target);
+      this.brushSelection = this.selection(cells, target, anchorHeight);
       this.setChunks(this.brush, this.groupCells([this.brushSelection], terrain));
     }
     this.refresh(this.brush, terrain, changed);
@@ -82,28 +81,28 @@ export class TerrainPlanView {
     }
     return terrain;
   }
-  private matches(selection: Selection | undefined, cells: readonly [number, number][], target: number): boolean {
-    if (!selection || selection.target !== target || selection.coordinates.length !== cells.length * 2) return false;
+  private matches(selection: Selection | undefined, cells: readonly [number, number][], target: number, anchorHeight: number): boolean {
+    if (!selection || selection.target !== target || selection.anchorHeight !== anchorHeight || selection.coordinates.length !== cells.length * 2) return false;
     for (let i = 0; i < cells.length; i++) {
       if (selection.coordinates[i * 2] !== cells[i][0] || selection.coordinates[i * 2 + 1] !== cells[i][1]) return false;
     }
     return true;
   }
-  private selection(cells: readonly [number, number][], target: number): Selection {
+  private selection(cells: readonly [number, number][], target: number, anchorHeight: number): Selection {
     const coordinates = new Int32Array(cells.length * 2);
     for (let i = 0; i < cells.length; i++) {
       coordinates[i * 2] = cells[i][0]; coordinates[i * 2 + 1] = cells[i][1];
     }
-    return { target, coordinates };
+    return { target, anchorHeight, coordinates };
   }
   private groupCells(selections: Selection[], terrain: VoxelWorld): Map<number, Cell[]> {
     const cells = new Map<number, Cell>();
-    for (const { target, coordinates } of selections) for (let i = 0; i < coordinates.length; i += 2) {
+    for (const { target, anchorHeight, coordinates } of selections) for (let i = 0; i < coordinates.length; i += 2) {
       const x = coordinates[i], z = coordinates[i + 1];
       if (x < 0 || z < 0 || x >= terrain.width || z >= terrain.depth) continue;
       const index = x + z * terrain.width;
       // Later plans retain the previous overlay's precedence on overlapping cells.
-      cells.set(index, { x, z, index, target, actual: Number.NaN });
+      cells.set(index, { x, z, index, target, anchorHeight, actual: Number.NaN });
     }
     const chunks = new Map<number, Cell[]>(), columns = Math.ceil(terrain.width / CHUNK_SIZE);
     for (const cell of cells.values()) {
@@ -134,7 +133,7 @@ export class TerrainPlanView {
       if (!changed) continue;
       const key = `${group.kind}:${chunk}`;
       // An exact signature avoids hash collisions and unchanged chunk geometry rebuilds.
-      const signature = cells.map(cell => `${cell.index}:${cell.target}:${cell.actual}`).join(';');
+      const signature = cells.map(cell => `${cell.index}:${cell.target}:${cell.actual}:${cell.anchorHeight}`).join(';');
       if (this.layers.get(key)?.signature !== signature) this.draw(key, group.kind, cells, signature);
     }
     group.revision = terrain.revision;
@@ -163,11 +162,11 @@ export class TerrainPlanView {
       indices.set([offset, offset + 1, offset + 2, offset, offset + 2, offset + 3], at);
     };
     for (let i = 0; i < cells.length; i++) {
-      const { x, z, target, actual } = cells[i];
+      const { x, z, target, actual, anchorHeight } = cells[i];
       // Keep the overlay visible over both the current surface and the planned fill.
       const y = Math.max(actual, target) + (kind === 'preview' ? .075 : .04);
       const marker = actual > target ? [1, .28, .035] : actual < target ? [.035, .52, 1] : [.14, .8, .12];
-      writeTile(i, x, y, z, [.065, .065, .935, .935], planningHeightColor(actual).linear);
+      writeTile(i, x, y, z, [.065, .065, .935, .935], planningHeightColor('level',actual-anchorHeight).linear);
       writeTile(i + cells.length, x, y + .004, z, [.65, .1, .9, .35], marker);
     }
     const mesh = createMeshBuilder({ attributes: { position, normal, color, uv }, indices }).build().unwrap();

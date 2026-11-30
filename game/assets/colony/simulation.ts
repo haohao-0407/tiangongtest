@@ -12,7 +12,7 @@ import { MINING_RULES } from '../voxel/surface-ore.ts';
 import { BLOCK, BLOCKS, depositResource, VoxelWorld } from '../voxel/model.ts';
 import type { TreeInstance } from '../voxel/trees.ts';
 import { treeProtectingVoxel } from '../voxel/tree-interaction.ts';
-import {buildingDimensions,buildingParts,buildingBlocksMovement,buildingSealsRoom,isSwingDoor,isRoomStructure,structureConnection} from './buildings.ts';
+import {buildingDimensions,buildingParts,buildingBlocksMovement,buildingSealsRoom,isManualDoor,isSwingDoor,isRoomDoor,isRoomStructure,structureConnection} from './buildings.ts';
 import { DUSK_SECONDS, PAN_SECONDS, FINALE_SECONDS, gatheringSpot, plazaObstacle, smooth } from './plaza.ts';
 import { coldEffect, premiumCount, type ColdMark } from './contracts.ts';
 import { isStorageClass, storageClassFor, STORAGE_CLASSES, type StorageClass } from './contracts.ts';
@@ -34,6 +34,7 @@ import {
 export * from './contracts.ts';
 
 const STEP = 0.25;
+const DOOR_CLOSE_DELAY = .75;
 const CARDINAL_STEPS = [[1,0],[-1,0],[0,1],[0,-1]] as const;
 export const DAY_SECONDS = 360;
 const SPEEDS = [0, 1, 3, 6];
@@ -81,6 +82,7 @@ type Earthwork = {x:number;z:number;target:number;height:number;plans:string[];b
 type Job = JobView & { pickaxeChestId?:string; quality?: QualityMap; phase: 'work'|'pickup'|'deliver'; resource?: Resource; amount: number; destination: Position | null };
 type FinaleGuest = {id:string; home:Position; seat:Position; task:string; facing:number; arrived:boolean};
 type Finale = {buildingId:string; phase:FinalePhase; elapsed:number; startTime:number; nightTime:number; guests:FinaleGuest[]};
+type Building = BuildingView & {doorCloseAt?:number};
 type SavedState = {
   depositRemaining:Record<number,number>;
   specialistMarket: MarketSave;
@@ -89,7 +91,7 @@ type SavedState = {
   finale?:Finale;
   version: 3; type: 'peaceful-colony'; worldSeed: string; time: number; accumulator: number; rng: number;
   nextId: number; speed: number; decision: number; lastDay: number; spoilage: number;
-  resources: Resources; warehouseLayout: typeof WAREHOUSE_LAYOUT; warehouseStacks: StoredStack[]; colonists: Colonist[]; buildings: BuildingView[]; zones: ZoneView[];
+  resources: Resources; warehouseLayout: typeof WAREHOUSE_LAYOUT; warehouseStacks: StoredStack[]; colonists: Colonist[]; buildings: Building[]; zones: ZoneView[];
   crops: CropView[]; items: ItemView[]; jobs: Job[]; events: ColonyEvent[]; terrainPlans:TerrainPlan[];
   research: ColonySnapshot['research']; power: ColonySnapshot['power'];
   metrics: ColonySnapshot['metrics']; selectedColonistId: string|null;
@@ -214,6 +216,8 @@ export class ColonySimulation {
   private buildingAt=new Map<number,BuildingView>();
   private buildingVoxels=new Map<number,BuildingView>();
   private blockedCells=new Set<number>();
+  private automaticDoors:Building[]=[];
+  private manualDoors:Building[]=[];
   private pathParents:Int32Array;
   private pathSeen:Uint32Array;
   private pathCost:Float64Array;
@@ -232,6 +236,7 @@ export class ColonySimulation {
   private camp!:Position;
   private merchantHomes=new Map<MerchantId,MerchantHome>();
   private roomChoices:MerchantHome[]=[];
+  private housingRoomAt=new Map<number,RoomView>();
   private roomAt:Int16Array;
 
   constructor(readonly world: VoxelWorld) {
@@ -573,11 +578,15 @@ export class ColonySimulation {
     if (!Number.isFinite(realSeconds) || realSeconds < 0 || realSeconds > 600) throw new RangeError('模拟步长必须为 0–600 秒。');
     if(playerPosition && this.controlled)this.controlled.position=playerPosition;
     this.syncWorld();
+    // Sandbox edits can change housing eligibility while the colony is paused.
+    if(this.s.speed===0 && this.navigationDirty)this.updateRooms();
     this.s.accumulator += realSeconds * (this.s.finale && this.s.speed ? 1 : this.s.speed);
     while (this.s.accumulator + 1e-9 >= STEP) {
       this.s.accumulator = Math.max(0, this.s.accumulator - STEP);
       this.step(STEP);
     }
+    // The possessed character can still walk while the colony is paused.
+    this.updateAutomaticDoors();
   }
   private step(dt: number): void {
     if (this.s.finale) { this.tickFinale(this.s.finale,dt); return; }
@@ -585,9 +594,10 @@ export class ColonySimulation {
     this.syncWorld();
     if (this.day() !== this.s.lastDay) this.newDay();
     if(this.navigationDirty)this.updateRooms();
-    this.walkMerchants(dt);
     this.updateClimate();
     this.updatePower(dt);
+    this.updateAutomaticDoors();
+    this.walkMerchants(dt);
     for (const crop of this.s.crops) if (crop.planted && crop.growth < 1) {
       const ideal = this.s.temperature >= 8 && this.s.temperature <= 32;
       const light = this.hour() >= 5 && this.hour() < 21 ? 1 : 0.25;
@@ -623,6 +633,8 @@ export class ColonySimulation {
       if (this.s.finale) break;
       this.updateColonist(c, dt);
     }
+    this.closeResidentDoors();
+    if(this.navigationDirty)this.updateRooms();
   }
 
   command(c: ColonyCommand): CommandResult {
@@ -742,7 +754,10 @@ export class ColonySimulation {
   private footprint(b:Pick<BuildingView,'x'|'z'|'w'|'d'>):[number,number][]{const cells:[number,number][]=[];for(let z=b.z;z<b.z+b.d;z++)for(let x=b.x;x<b.x+b.w;x++)cells.push([x,z]);return cells;}
   private rebuildBuildings():void {
     this.buildingAt.clear();this.buildingVoxels.clear();this.blockedCells.clear();
+    this.automaticDoors=[];this.manualDoors=[];
     for(const b of this.s.buildings){
+      if(b.complete&&b.kind==='autoDoor')this.automaticDoors.push(b);
+      if(this.isStandingManualDoor(b))this.manualDoors.push(b);
       for(const part of buildingParts(b))this.buildingVoxels.set(this.voxelKey(part.x,part.y,part.z),b);
       for(const[x,z]of this.footprint(b)){
         this.buildingAt.set(this.cellKey(x,z),b);
@@ -779,7 +794,7 @@ export class ColonySimulation {
     if(!this.completedBuildingFits(kind,x,y,z,rotation,this.s.buildings,this.s.crops))return {ok:false,message:'请选择一块足够大的平整空地'};
     const def=BUILDING_DEFS[kind];
     const building:BuildingView={id:'',kind,x,y,z,...buildingDimensions(kind,rotation),rotation,phase:'completed',complete:true,progress:1,
-      reserved:{},powered:false,comfort:0,roomId:null,...(isSwingDoor(kind)?{doorOpen:false}:{}),...(def.storageSlots?{storage:emptySlots(def.storageSlots)}:{})};
+      reserved:{},powered:false,comfort:0,roomId:null,...(isManualDoor(kind)?{doorOpen:false}:{}),...(def.storageSlots?{storage:emptySlots(def.storageSlots)}:{})};
     if(deposit?.resource==='stone')building.miningOrder=0;
     if(!this.withinBuildReach(position,building))return {ok:false,message:'请靠近空地后放置'};
     if(def.blocking&&this.occupiedByActor(building))return {ok:false,message:'放置位置有人，请换一格'};
@@ -791,6 +806,9 @@ export class ColonySimulation {
     return {ok:true,id:building.id,message:kind==='shelf'?'已放置储物架并自动规划为仓储区':`已放置${def.name}`};
   }
   private validTarget(target:unknown):asserts target is number{if(!Number.isInteger(target)||Number(target)<1||Number(target)>this.world.height-2)throw new Error(`目标标高须为 1–${this.world.height-2} 的整数。`);}
+  private validAnchorHeight(height: number | undefined): number | undefined {
+    return height !== undefined && Number.isInteger(height) && height >= 1 && height <= this.world.height ? height : undefined;
+  }
   private orderLevel(c:ColonyCommand):CommandResult {
     this.validTarget(c.target);const cells:[number,number][]=[];
     if(c.cells!==undefined){
@@ -803,6 +821,8 @@ export class ColonySimulation {
     }
     if(!cells.length)throw new Error('请选择至少一格地形。');
     const plan=this.createLevelPlan(cells,c.target);
+    const anchorHeight=this.validAnchorHeight(c.anchorHeight);
+    if(anchorHeight!==undefined)plan.anchorHeight=anchorHeight;
     this.refreshJobs();return{ok:true,id:plan.id,message:`已规划 ${cells.length} 格整地，目标标高 ${c.target}，等待居民填挖`};
   }
   private createLevelPlan(cells:[number,number][],target:number,buildingId?:string):TerrainPlan {
@@ -837,7 +857,7 @@ export class ColonySimulation {
       if(depositResource(block))throw new Error('资源点占据建筑空间，请选择其他位置。');
       if(![BLOCK.Air,BLOCK.Water,BLOCK.Leaves,BLOCK.Grass,BLOCK.Dirt,BLOCK.Stone,BLOCK.Sand].includes(block as never))throw new Error('物体体积内有方块障碍，请先清理。');
     }
-    const building: BuildingView = {id:this.id('building'),kind:def.id,x,y,z:zz,w,h,d,rotation:rotationValue,...(isSwingDoor(def.id)?{doorOpen:false}:{}),phase:'preparingTerrain',complete:false,progress:0,reserved:{},powered:false,comfort:0,roomId:null};
+    const building: BuildingView = {id:this.id('building'),kind:def.id,x,y,z:zz,w,h,d,rotation:rotationValue,...(isManualDoor(def.id)?{doorOpen:false}:{}),phase:'preparingTerrain',complete:false,progress:0,reserved:{},powered:false,comfort:0,roomId:null};
     if(deposit?.resource==='stone')building.miningOrder=0;
     this.s.buildings.push(building);this.rebuildBuildings();
     const plan=this.createLevelPlan(cells,y,building.id);building.terrainPlanId=plan.id;this.refreshJobs();
@@ -848,22 +868,56 @@ export class ColonySimulation {
     const building=c.id?this.s.buildings.find(b=>b.id===c.id):Number.isInteger(c.y)?this.buildingAtVoxel(c.x!,c.y!,c.z!):undefined;
     if(!building)throw new Error('未找到该位置的完整物体。');return building;
   }
-  private occupiedByActor(b:BuildingView):boolean {
-    return !!this.externalOccupancy?.(b.x,b.y,b.z,b.w,b.h,b.d)||this.s.colonists.some(p=>p.position[0]+.23>b.x&&p.position[0]-.23<b.x+b.w&&p.position[2]+.23>b.z&&p.position[2]-.23<b.z+b.d&&p.position[1]+1.5>b.y&&p.position[1]<b.y+b.h);
+  private occupiedByActor(b:BuildingView,margin=0,actors:readonly Walker[]=this.s.colonists):boolean {
+    const {x,y,z,w,h,d}=b, radius=RESIDENT_RADIUS+margin;
+    return !!this.externalOccupancy?.(x-margin,y,z-margin,w+2*margin,h,d+2*margin) || actors.some(({position:[px,py,pz]})=>
+      px+radius>x&&px-radius<x+w&&pz+radius>z&&pz-radius<z+d&&py+RESIDENT_HEIGHT>y&&py<y+h);
+  }
+  private doorHoldingAnimal(b:BuildingView):boolean {
+    return this.s.zones.some(z=>z.pasture?.animals.some(a=>a.state!=='home'&&a.x===b.x&&a.z===b.z));
+  }
+  private isStandingManualDoor(b:BuildingView):boolean {
+    return (b.complete||!!b.previousBoundary)&&isManualDoor(b.previousBoundary?.kind??b.kind);
+  }
+  private setDoorOpen(b:BuildingView,open:boolean):void {
+    if(b.doorOpen===open)return;
+    b.doorOpen=open;
+    // Doors are one cell wide and deep. Leave the occupancy and part indices intact.
+    const key=this.cellKey(b.x,b.z);
+    if(open)this.blockedCells.delete(key);else this.blockedCells.add(key);
+    if(isSwingDoor(b.kind))this.navigationDirty=true;
+  }
+  private updateAutomaticDoors():void {
+    if(!this.automaticDoors.length)return;
+    const people=this.people();
+    for(const b of this.automaticDoors){
+      const occupied=this.occupiedByActor(b,b.powered ? .5 : 0,people)||this.doorHoldingAnimal(b);
+      this.setDoorOpen(b,occupied);
+    }
+  }
+  private closeResidentDoors():void {
+    for(const b of this.manualDoors){
+      if(b.doorCloseAt===undefined||b.doorCloseAt>this.s.time||this.occupiedByActor(b,0,this.people())||this.doorHoldingAnimal(b))continue;
+      this.setDoorOpen(b,false);
+      delete b.doorCloseAt;
+    }
   }
   private invalidateBuildingNavigation():void {
     this.rebuildBuildings();this.navigationDirty=true;this.updateRooms();
     for(const c of this.s.colonists){
-      if(c.path.some(p=>!this.walkable(Math.floor(p[0]),Math.floor(p[2])))){this.releasePerson(c);c.retryAt=this.s.time;}
+      if(c.path.some(p=>!this.canRouteThrough(Math.floor(p[0]),Math.floor(p[2])))){this.releasePerson(c);c.retryAt=this.s.time;}
       else if(!c.jobId&&!c.personal)c.retryAt=this.s.time;
     }
   }
   private toggleDoor(c:ColonyCommand):CommandResult {
-    const b=this.commandBuilding(c);
-    if(!isSwingDoor(b.kind)||!b.complete)throw new Error('只能操作已建成的门。');
-    if(b.doorOpen&&this.occupiedByActor(b))throw new Error('门口有人，请等离开后再关门。');
-    b.doorOpen=!b.doorOpen;this.invalidateBuildingNavigation();this.refreshJobs();
-    return{ok:true,id:b.id,message:b.doorOpen?'门已打开，可以通行':'门已关闭，阻挡通行并围合房间'};
+    const b:Building=this.commandBuilding(c);
+    if(b.kind==='autoDoor'&&b.complete)throw new Error('自动门通电后会感应开关。');
+    if(!this.isStandingManualDoor(b))throw new Error('只能操作已建成的门。');
+    if(b.doorOpen&&(this.occupiedByActor(b,0,this.people())||this.doorHoldingAnimal(b)))throw new Error('门口有人或牲畜，请等离开后再关门。');
+    this.setDoorOpen(b,!b.doorOpen);
+    delete b.doorCloseAt;
+    if(this.navigationDirty)this.updateRooms();
+    return{ok:true,id:b.id,message:b.doorOpen?'门已打开，可以通行':isSwingDoor(b.kind)?'门已关闭，阻挡通行并围合房间':'牧场门已关闭'};
   }
   private orderDemolition(command: ColonyCommand): CommandResult {
     const b = this.commandBuilding(command);
@@ -1221,8 +1275,11 @@ export class ColonySimulation {
         const reason=this.zoneCellBlocker(cx,cz,c.kind==='pasture');
         if (reason) throw new Error(reason);
       }
-      if(c.kind==='pasture') return this.orderPasture({x,z,w,d,cells:c.cells});
-      const zone=this.addZone(c.kind,x,z,w,d,crop,c.cells); this.refreshJobs();
+      const anchorHeight=this.validAnchorHeight(c.anchorHeight);
+      if(c.kind==='pasture') return this.orderPasture({x,z,w,d,cells:c.cells},anchorHeight);
+      const zone=this.addZone(c.kind,x,z,w,d,crop,c.cells);
+      if(anchorHeight!==undefined)zone.anchorHeight=anchorHeight;
+      this.refreshJobs();
       return {ok:true,message:c.kind==='farm'?'种植区已规划，居民会播种和收获':'仓储区已规划，居民会搬运落地物资',id:zone.id};
     }
     if(c.kind==='mine')throw new Error(this.depositHint(x,z)+' · 请通过采集站安排采集');
@@ -1313,7 +1370,7 @@ export class ColonySimulation {
     const start=this.cellKey(sx,sz);
     if(!gates.length||containsCell(area,sx,sz))return undefined;
     const distances=new Map([[start,0]]),queue:ZoneCell[]=[[sx,sz]];
-    const viable=gates.filter(g=>this.walkable(...g.outside)&&(this.walkable(...g.inside)||seams?.has(g.inside.join(',')))
+    const viable=gates.filter(g=>this.canRouteThrough(...g.outside)&&(this.walkable(...g.inside)||seams?.has(g.inside.join(',')))
       &&Math.abs(this.groundY(...g.cell)-this.groundY(...g.outside))<=1
       &&Math.abs(this.groundY(...g.cell)-this.groundY(...g.inside))<=1);
     if(!viable.length)return undefined;
@@ -1326,7 +1383,7 @@ export class ColonySimulation {
       if(distance>=shortest)continue;
       for(const [dx,dz] of [[0,1],[1,0],[0,-1],[-1,0]]){
         const xx=x+dx!,zz=z+dz!,key=this.cellKey(xx,zz);
-        if(!this.walkable(xx,zz)||Math.abs(this.groundY(xx,zz)-this.groundY(x,z))>1||containsCell(area,xx,zz)||distances.has(key))continue;
+        if(!this.canRouteThrough(xx,zz)||Math.abs(this.groundY(xx,zz)-this.groundY(x,z))>1||containsCell(area,xx,zz)||distances.has(key))continue;
         distances.set(key,distance+1);queue.push([xx,zz]);
       }
     }
@@ -1375,13 +1432,14 @@ export class ColonySimulation {
     return {cells:area.cells,merged:pens.length,capacity,border:layout.border,gate:valid?gate?.cell:undefined,gates:[...gates.values()].map(g=>g.cell)};
   }
 
-  private orderPasture(selection:Footprint):CommandResult {
+  private orderPasture(selection:Footprint,anchorHeight?:number):CommandResult {
     const {area,pens,layout,seams,gates,gate}=this.pasturePlan(footprintCells(selection));
     if(!layout.footprintConnected||(!pens.length&&!layout.connected)||!layout.interior.length) throw new Error('牧场需要连通的内部和完整一圈围栏，请扩大或调整框选。');
     if(pens.length===1&&area.cells.every(([x,z])=>containsCell(pens[0]!,x,z)))return {ok:true,id:pens[0]!.id,message:'选区已在现有牧场内'};
     if(!gate) throw new Error('找不到通向营地的牧场入口。');
     const animals=pens.flatMap(p=>p.pasture!.animals);
     const zone=pens.length?{...pens[0]!,...area}:this.addZone('pasture',area.x,area.z,area.w,area.d,DEFAULT_CROP,area.cells);
+    if(anchorHeight!==undefined)zone.anchorHeight=anchorHeight;
     if(pens.length)this.s.zones=this.s.zones.flatMap(p=>p===pens[0]?[zone]:pens.includes(p)?[]:[p]);
     const seamIds:string[]=[];
     for(const b of seams.values()){
@@ -1400,23 +1458,29 @@ export class ColonySimulation {
           if(old.kind===kind){old.rotation=rotation;continue;}
           old.previousBoundary={kind:old.kind as 'fence'|'pastureGate',rotation:old.rotation};
           Object.assign(old,{kind,rotation,phase:'readyToBuild',complete:false,progress:0});
+          if(kind==='pastureGate')old.doorOpen=false;
           continue;
         }
       }
       this.s.buildings.push({id:this.id('building'),kind,x,z,y:this.world.terrainHeight(x,z),w:1,d:1,h:1,
-        rotation,phase:'readyToBuild',complete:false,progress:0,reserved:{},powered:false,comfort:0,roomId:null});
+        rotation,phase:'readyToBuild',complete:false,progress:0,reserved:{},powered:false,comfort:0,roomId:null,
+        ...(kind==='pastureGate'?{doorOpen:false}:{})});
     }
     this.invalidateBuildingNavigation();this.refreshJobs();
     return {ok:true,id:zone.id,message:pens.length?'牧场已合并，居民将补齐外围后拆除接缝':'已规划牧场，居民将建造外围栏和牧场门'};
   }
 
+  private restoreBoundary(b:Building):void {
+    Object.assign(b,b.previousBoundary,{complete:true,phase:'completed',progress:1});
+    delete b.previousBoundary;delete b.blockedReason;
+    if(b.kind==='fence'){delete b.doorOpen;delete b.doorCloseAt;}
+  }
+
   private withdrawBoundaryPlan(b:BuildingView){
     for(const j of [...this.s.jobs])if(j.targetId===b.id)this.removeJob(j,true);
     this.give(b.reserved);b.reserved={};
-    if(b.previousBoundary){
-      Object.assign(b,b.previousBoundary,{complete:true,phase:'completed',progress:1});
-      delete b.previousBoundary;delete b.blockedReason;
-    }else this.s.buildings.splice(this.s.buildings.indexOf(b),1);
+    if(b.previousBoundary)this.restoreBoundary(b);
+    else this.s.buildings.splice(this.s.buildings.indexOf(b),1);
   }
 
   private changeGate(c:ColonyCommand):CommandResult {
@@ -1432,7 +1496,7 @@ export class ColonySimulation {
     pen.pendingGate=gate.cell;
     const target=this.buildingAt.get(this.cellKey(...gate.cell))!;
     target.previousBoundary={kind:'fence',rotation:target.rotation};
-    target.kind='pastureGate';target.rotation=gate.outside[0]!==target.x?1:0;target.complete=false;target.progress=0;target.phase='readyToBuild';
+    target.kind='pastureGate';target.doorOpen=false;target.rotation=gate.outside[0]!==target.x?1:0;target.complete=false;target.progress=0;target.phase='readyToBuild';
     this.invalidateBuildingNavigation();this.refreshJobs();
     return {ok:true,message:'已安排改门，新门建成后居民将补上旧门。'};
   }
@@ -1599,9 +1663,7 @@ export class ColonySimulation {
       this.give(building.reserved); building.reserved={};
       for(const job of [...this.s.jobs])if(job.targetId===building.id)this.removeJob(job,true);
       if(building.previousBoundary){
-        Object.assign(building,building.previousBoundary,{complete:true,progress:1,phase:'completed'});
-        delete building.previousBoundary;
-        delete building.blockedReason;
+        this.restoreBoundary(building);
         this.invalidateBuildingNavigation();this.refreshJobs();
         return {ok:true,message:'改建已取消，原设施已保留'};
       }
@@ -1669,6 +1731,13 @@ export class ColonySimulation {
   private walkable(x:number,z:number):boolean {
     return this.groundY(x,z)>=1&&!this.blockedCells.has(this.cellKey(x,z));
   }
+  private operableDoor(x:number,z:number):Building|undefined {
+    const b=this.buildingAt.get(this.cellKey(x,z));
+    if(b&&this.groundY(x,z)>=1&&(this.isStandingManualDoor(b)||b.complete&&b.kind==='autoDoor'&&b.powered))return b;
+  }
+  private canRouteThrough(x:number,z:number,operableDoors=true):boolean {
+    return this.walkable(x,z)||operableDoors&&!!this.operableDoor(x,z);
+  }
   private closestOpen(x:number,z:number,avoidBlueprint=false,accept?: (position: Position) => boolean):Position|null {
     for(let radius=0;radius<12;radius++)for(let dz=-radius;dz<=radius;dz++)for(let dx=-radius;dx<=radius;dx++) {
       if(Math.max(Math.abs(dx),Math.abs(dz))!==radius)continue;
@@ -1679,12 +1748,12 @@ export class ColonySimulation {
     }return null;
   }
   /** Reusable A* buffers keep local work affordable on a 250×250 map. */
-  private path(from:Position,to:Position,adjacent=false,avoid?:ReadonlySet<number>,maxSteps=Infinity,operableDoors=false):Position[]|null {
+  private path(from:Position,to:Position,adjacent=false,avoid?:ReadonlySet<number>,maxSteps=Infinity,operableDoors=true):Position[]|null {
     const sx=Math.floor(from[0]),sz=Math.floor(from[2]),tx=Math.floor(to[0]),tz=Math.floor(to[2]);
     const start=sx+sz*this.world.width;
     if(sx<0||sz<0||sx>=this.world.width||sz>=this.world.depth)return null;
     const goals=new Set<number>();
-    for(const [dx,dz]of adjacent?[[1,0],[-1,0],[0,1],[0,-1]]:[[0,0]])if(this.walkable(tx+dx,tz+dz)){
+    for(const [dx,dz]of adjacent?CARDINAL_STEPS:[[0,0]] as const)if(this.canRouteThrough(tx+dx,tz+dz,operableDoors)){
       const cell=this.cellKey(tx+dx,tz+dz);if(!avoid?.has(cell))goals.add(cell);
     }
     if(goals.has(start))return[];
@@ -1701,7 +1770,7 @@ export class ColonySimulation {
       const x=cur%this.world.width,z=Math.floor(cur/this.world.width),h=this.groundY(x,z);
       for(const[dx,dz]of [[1,0],[-1,0],[0,1],[0,-1]]){
         const nx=x+dx!,nz=z+dz!;
-        if(!this.walkable(nx,nz) && !(operableDoors && this.groundY(nx,nz)>=1 && isSwingDoor(this.buildingAt.get(this.cellKey(nx,nz))?.kind??'')))continue;
+        if(!this.canRouteThrough(nx,nz,operableDoors))continue;
         if(Math.abs(this.groundY(nx,nz)-h)>1.01)continue;
         const next=nx+nz*this.world.width,g=row.cost+1;
         if(g>maxSteps||avoid?.has(next)||seen[next]===stamp&&cost[next]!<=g)continue;
@@ -1870,11 +1939,17 @@ export class ColonySimulation {
     return false;
   }
 
-  private walkResidentPath(body:Walker,route:Position[],remaining:number,procession=false):boolean {
+  private walkResidentPath(body:Walker,route:Position[],remaining:number,procession=false,operableDoors=true):boolean {
     const resident='jobId' in body?body as Colonist:undefined;
     while(remaining>1e-8&&route.length){
       const next=route[0]!,x=Math.floor(next[0]),z=Math.floor(next[2]);
-      if(!procession&&(!this.walkable(x,z)||Math.abs(next[1]-this.groundY(x,z))>.1)){
+      const door=operableDoors?this.operableDoor(x,z):undefined;
+      const validHeight=Math.abs(next[1]-this.groundY(x,z))<=.1;
+      if(door&&validHeight){
+        if(door.kind!=='autoDoor'&&(!door.doorOpen||door.doorCloseAt!==undefined))door.doorCloseAt=this.s.time+DOOR_CLOSE_DELAY;
+        this.setDoorOpen(door,true);
+      }
+      if(!procession&&(!this.walkable(x,z)||!validHeight)){
         if(resident){this.releasePerson(resident);resident.retryAt=this.s.time+1;}
         else route.length=0;
         return false;
@@ -2575,16 +2650,19 @@ export class ColonySimulation {
       && this.footprint(building).every(([x,z]) => this.world.terrainHeight(x,z) === building.y && !this.terrainBlocker(x,z,building.y));
   }
 
-  private advanceConstruction(building: BuildingView, job: Job, work: number, worker?: Colonist): void {
+  private advanceConstruction(building: Building, job: Job, work: number, worker?: Colonist): void {
     building.phase = 'constructing';
     building.blockedReason = undefined;
     job.progress = Math.min(job.work, job.progress + work);
-    if (job.progress === job.work && BUILDING_DEFS[building.kind].blocking && this.occupiedByActor(building)) {
+    const doorway=isManualDoor(building.kind)||building.kind==='autoDoor'||building.previousBoundary?.kind==='pastureGate';
+    if (job.progress === job.work && BUILDING_DEFS[building.kind].blocking && this.occupiedByActor(building,0,doorway?this.people():undefined)) {
       building.blockedReason = '等待角色离开建筑占地';
       job.progress = Math.max(0, job.work - .25);
       for (const person of this.s.colonists) {
-        if (person.position[0]+.23 <= building.x || person.position[0]-.23 >= building.x+building.w
-          || person.position[2]+.23 <= building.z || person.position[2]-.23 >= building.z+building.d) continue;
+        const [x,y,z]=person.position;
+        if (x+RESIDENT_RADIUS<=building.x||x-RESIDENT_RADIUS>=building.x+building.w
+          || z+RESIDENT_RADIUS<=building.z||z-RESIDENT_RADIUS>=building.z+building.d
+          || y+RESIDENT_HEIGHT<=building.y||y>=building.y+building.h)continue;
         if (person !== worker) this.releasePerson(person);
         const stands=this.buildingStands(building).filter(p=>!this.s.colonists.some(other=>other!==person&&horizontalDistance(p,other.position)<.65));
         const path=stands.sort((a,b)=>horizontalDistance(a,person.position)-horizontalDistance(b,person.position)).map(p=>{const route=this.path(person.position,p);return route?.length===0?[p]:route;}).find(route=>route!==null);
@@ -2598,7 +2676,7 @@ export class ColonySimulation {
     if (job.progress < job.work) return;
     // A paused herd order can be waiting on a newly drawn fence cell. Let the
     // animal step off it before the collision volume becomes solid.
-    if(building.kind==='fence'){
+    if(building.kind==='fence'||building.kind==='pastureGate'){
       for(const zone of this.s.zones)for(const a of zone.pasture?.animals??[]){
         if(a.state==='home'||a.x!==building.x||a.z!==building.z)continue;
         const steps:ZoneCell[]=[[a.x+1,a.z],[a.x-1,a.z],[a.x,a.z+1],[a.x,a.z-1]];
@@ -2614,6 +2692,7 @@ export class ColonySimulation {
     if (leaves.length) this.world.edit(leaves.map(({x,y,z}) => ({x,y,z,block:BLOCK.Air})));
     building.complete = true;
     delete building.previousBoundary;
+    if(building.kind==='fence'){delete building.doorOpen;delete building.doorCloseAt;}
     building.phase = 'completed';
     building.reserved = {};
     this.s.metrics.built++;
@@ -3004,9 +3083,8 @@ export class ColonySimulation {
     this.refreshMerchantHomes();
   }
 
-  // For a current tenant, test the structure with operable doors shut. A removed
-  // wall, bed or table still invalidates the lease even while the door is open.
-  private retainedGuideRoom(bed:BuildingView):RoomView|null {
+  // Housing uses the room's structure even when an open door merges its live space with the exterior.
+  private enclosedHousingRoom(bed:BuildingView):RoomView|null {
     const cells:[number,number][]=[[bed.x,bed.z]];
     const seen=new Set([this.cellKey(bed.x,bed.z)]);
     for(let i=0;i<cells.length;i++){
@@ -3045,26 +3123,47 @@ export class ColonySimulation {
   private walkMerchants(dt:number){
     for(const id of this.arrivedMerchants()){
       const walk=this.s.specialistMarket.walks[id]!,home=this.merchantHomes.get(id);
+      const canOpenDoors=!!home||this.roomAt[this.positionCell(walk.position)]!>=0;
       if(!walk.path.length){
         if(this.s.time<walk.retryAt || home && this.positionCell(walk.position)===this.positionCell(home.position) && horizontalDistance(walk.position,home.position)<.45)continue;
         walk.retryAt=this.s.time+3;
         const stride=Math.floor(this.s.time/3)+this.arrivedMerchants().indexOf(id)*5;
         const target=home?.position??this.closestOpen(this.camp[0]+(stride*7%13)-6,
           this.camp[2]+(stride*3%13)-6,true,p=>this.roomAt[this.cellKey(Math.floor(p[0]),Math.floor(p[2]))]!<0);
-        if(target)walk.path=this.path(walk.position,target,false,undefined,Infinity,!!home || this.roomAt[this.cellKey(Math.floor(walk.position[0]),Math.floor(walk.position[2]))]!>=0)??[];
+        if(target)walk.path=this.path(walk.position,target,false,undefined,Infinity,canOpenDoors)??[];
       }
-      const next=walk.path[0];
-      if(!next)continue;
-      const x=Math.floor(next[0]),z=Math.floor(next[2]);
-      if(!this.walkable(x,z)){
-        const door=this.buildingAt.get(this.cellKey(x,z));
-        if(!door?.complete || !isSwingDoor(door.kind) || !home && this.roomAt[this.cellKey(Math.floor(walk.position[0]),Math.floor(walk.position[2]))]!<0){walk.path=[];continue;}
-        this.toggleDoor({action:'toggleDoor',id:door.id});
-      }
-      // Advance through this waypoint only. Door ownership is checked above
-      // before entering each new cell.
-      this.walkResidentPath(walk,walk.path,dt*1.35);
+      this.walkResidentPath(walk,walk.path,dt*1.35,false,canOpenDoors);
     }
+  }
+
+  private roomDoorAccess(room:RoomView):Set<number> {
+    const roomCells=new Set(room.cells.map(([x,z])=>this.cellKey(x,z)));
+    const reachable=new Set<number>();
+    const queue:[number,number][]=[];
+    for(const [x,z] of room.cells){
+      if(!this.walkable(x,z))continue;
+      const inside=this.groundY(x,z);
+      const hasEntrance=CARDINAL_STEPS.some(([dx,dz])=>{
+        const door=this.operableDoor(x+dx,z+dz);
+        if(!door?.complete || !isRoomDoor(door.kind) || this.groundY(x+dx,z+dz)!==door.y)return false;
+        const {rotation}=structureConnection(door,(cx,cz)=>this.buildingAt.get(this.cellKey(cx,cz)));
+        // The closed leaf follows the wall axis, so entry crosses it at a right angle.
+        if(rotation%2!==Math.abs(dx))return false;
+        const outsideX=x+2*dx,outsideZ=z+2*dz;
+        return this.walkable(outsideX,outsideZ) && !roomCells.has(this.cellKey(outsideX,outsideZ))
+          && Math.abs(inside-door.y)<=1 && Math.abs(this.groundY(outsideX,outsideZ)-door.y)<=1;
+      });
+      if(hasEntrance){reachable.add(this.cellKey(x,z));queue.push([x,z]);}
+    }
+    for(let i=0;i<queue.length;i++){
+      const [x,z]=queue[i]!,height=this.groundY(x,z);
+      for(const [dx,dz] of CARDINAL_STEPS){
+        const nx=x+dx,nz=z+dz,key=this.cellKey(nx,nz);
+        if(!roomCells.has(key) || reachable.has(key) || !this.walkable(nx,nz) || Math.abs(this.groundY(nx,nz)-height)>1)continue;
+        reachable.add(key);queue.push([nx,nz]);
+      }
+    }
+    return reachable;
   }
 
   private refreshMerchantHomes():void {
@@ -3072,21 +3171,26 @@ export class ColonySimulation {
     this.camp=this.closestOpen(midX,midZ,true,([x,,z])=>this.roomAt[this.cellKey(Math.floor(x),Math.floor(z))]!<0)
       ?? this.closestOpen(midX,midZ) ?? this.s.colonists[0]?.position ?? [midX+.5,6,midZ+.5];
     this.merchantHomes.clear();this.roomChoices=[];
+    this.housingRoomAt.clear();
     const choices:MerchantHome[]=[];
-    const retained=new Set([this.s.guideBedId,...specialistIds.map(id=>this.s.specialistMarket.progress[id].bedId)]);
+    const accessByRoom=new Map<RoomView,Set<number>>();
     const openDoor=this.s.buildings.some(b=>b.complete && isSwingDoor(b.kind) && b.doorOpen);
     for(const bed of this.s.buildings){
       if(!bed.complete || !GUIDE_HOUSING_RULES.beds.has(bed.kind))continue;
-      const room=retained.has(bed.id) && openDoor ? this.retainedGuideRoom(bed) : this.rooms[bed.roomId??-1];
-      if(!room || room.cells.length<GUIDE_HOUSING_RULES.minimumCells || !room.cells.some(([x,z])=>{
+      const key=this.cellKey(bed.x,bed.z),knownRoom=this.housingRoomAt.get(key);
+      const room=knownRoom ?? (openDoor ? this.enclosedHousingRoom(bed) : this.rooms[bed.roomId??-1]);
+      if(!room)continue;
+      if(!knownRoom)for(const [x,z] of room.cells)this.housingRoomAt.set(this.cellKey(x,z),room);
+      if(room.cells.length<GUIDE_HOUSING_RULES.minimumCells || !room.cells.some(([x,z])=>{
         const table=this.buildingAt.get(this.cellKey(x,z));
         return table?.complete && table.kind===GUIDE_HOUSING_RULES.table;
       }))continue;
+      let access=accessByRoom.get(room);
+      if(!access){access=this.roomDoorAccess(room);accessByRoom.set(room,access);}
       for(const [x,z] of room.cells){
         const dx=Math.max(bed.x-x,0,x-(bed.x+bed.w-1)),dz=Math.max(bed.z-z,0,z-(bed.z+bed.d-1));
-        if(dx+dz!==1 || !this.walkable(x,z) || Math.abs(this.groundY(x,z)-bed.y)>1)continue;
+        if(dx+dz!==1 || !access.has(this.cellKey(x,z)) || Math.abs(this.groundY(x,z)-bed.y)>1)continue;
         const position:Position=[x+.5,this.groundY(x,z),z+.5];
-        if(this.path(this.camp,position,false,undefined,Infinity,true)===null)continue;
         choices.push({bed,position,room});break;
       }
     }
@@ -3101,16 +3205,16 @@ export class ColonySimulation {
       else this.s.specialistMarket.progress[id].bedId=null;
       if(!this.s.specialistMarket.walks[id])this.startMerchantWalk(id);
     }
-    this.roomChoices=choices.filter(h=>h.room.id>=0 && !occupied.has(this.cellKey(h.bed.x,h.bed.z)));
+    this.roomChoices=choices.filter(h=>!occupied.has(this.cellKey(h.bed.x,h.bed.z)));
     this.planCalendar();
   }
 
   private availableHomes(){
-    const rooms=new Set<number>();
+    const rooms=new Set<RoomView>();
     return this.roomChoices.filter(h=>{
-      if(rooms.has(h.room.id) || this.s.colonists.some(c=>c.personal?.kind==='sleep' &&
+      if(rooms.has(h.room) || this.s.colonists.some(c=>c.personal?.kind==='sleep' &&
         c.personal.buildingId && h.room.cells.some(([x,z])=>this.buildingAt.get(this.cellKey(x,z))?.id===c.personal?.buildingId)))return false;
-      rooms.add(h.room.id);return true;
+      rooms.add(h.room);return true;
     });
   }
 
@@ -3124,23 +3228,24 @@ export class ColonySimulation {
         if(h.room.cells.some(([cx,cz])=>x===cx && z===cz))
           throw new Error(owner===id?'这里已经是该住户的住所，请选择另一间房':`这间房已有${merchantName(owner)}入住，请另选空房`);
       }
-      const room=this.rooms[this.roomAt[this.cellKey(x,z)]!];
+      const key=this.cellKey(x,z),room=this.housingRoomAt.get(key)??this.rooms[this.roomAt[key]!];
       if(!room)throw new Error('这里不在封闭房间内，请点击室内地格');
       if(room.cells.length<GUIDE_HOUSING_RULES.minimumCells)throw new Error('房间不足六格，请选择更大的房间');
-      const candidate=this.roomChoices.find(h=>h.room.id===room.id);
-      if(!candidate)throw new Error('房间需要完工的床、餐桌和可达通路');
-      bedId=this.availableHomes().find(h=>h.room.id===room.id)?.bed.id;
+      const candidate=this.roomChoices.find(h=>h.room===room);
+      if(!candidate)throw new Error('房间需要完工的床和餐桌，门内外须畅通');
+      bedId=this.availableHomes().find(h=>h.room===room)?.bed.id;
       if(!bedId)throw new Error('房间内有居民正在使用床位，请另选空房');
     }
     const home=this.availableHomes().find(h=>h.bed.id===bedId);
-    if(!home || !this.path(this.merchantPosition(id),home.position,false,undefined,Infinity,true))throw new Error('请选择可达的合格空房');
+    if(!home)throw new Error('请选择合格空房，并保持门内外畅通');
     if(id==='guide')this.s.guideBedId=home.bed.id;
     else this.s.specialistMarket.progress[id].bedId=home.bed.id;
     (this.s.housingFlags??={})[id]=[x??home.bed.x,z??home.bed.z];
     const walk=this.s.specialistMarket.walks[id]!;
     walk.path=[];walk.retryAt=this.s.time;
     this.refreshMerchantHomes();
-    return {ok:true,message:`${merchantName(id)}已入住 · 房间 ${home.room.id}`};
+    const address=home.room.id>=0 ? `房间 ${home.room.id}` : `住所 (${x??home.bed.x}, ${z??home.bed.z})`;
+    return {ok:true,message:`${merchantName(id)}已入住 · ${address}`};
   }
 
   private planCalendar(){
@@ -3177,7 +3282,7 @@ export class ColonySimulation {
     return {flags,events:market.events,merchants:specialistIds.map(id=>{
       const {sold,arrivalDay}=market.progress[id];
       return {id,sold,arrivalDay,status:arrivalDay===null?'locked':'arrived',housing:arrivalDay===null?null:this.merchantHousing(id,clutter)};
-    }),availableRooms:this.availableHomes().map(h=>({roomId:h.room.id,bedId:h.bed.id,position:h.position,
+    }),availableRooms:this.availableHomes().map(h=>({roomId:h.room.id>=0?h.room.id:null,cells:h.room.cells,bedId:h.bed.id,position:h.position,
       comfort:h.room.comfort,cleanliness:this.roomCleanliness(h.room,clutter)}))};
   }
 
@@ -3189,7 +3294,9 @@ export class ColonySimulation {
     const batteries=this.s.buildings.filter(b=>b.complete&&b.kind==='battery').length;
     const coolers=this.s.buildings.filter(b=>b.complete&&b.kind==='cooler');
     const sun=Math.max(0,Math.sin((this.hour()-6)/12*Math.PI));
-    const generation=solar*120*sun*(this.s.weather==='细雨'?.45:this.s.weather==='多云'?.7:1),demand=coolers.length*45;
+    const generation=solar*120*sun*(this.s.weather==='细雨'?.45:this.s.weather==='多云'?.7:1);
+    const coolingDemand=coolers.length*BUILDING_DEFS.cooler.power, doorDemand=BUILDING_DEFS.autoDoor.power;
+    const demand=coolingDemand+this.automaticDoors.length*doorDemand;
     const capacity=batteries*12000;
     let stored=Math.min(this.s.power.stored,capacity),supplied=Math.min(demand,generation);
     if(generation>demand)stored=Math.min(capacity,stored+(generation-demand)*dt*.85);
@@ -3198,8 +3305,15 @@ export class ColonySimulation {
       const draw=Math.min(stored,(demand-generation)*dt);stored-=draw;
       supplied+=dt>0?draw/dt:stored>0?demand-generation:0;
     }
-    for(const b of this.s.buildings)b.powered=b.complete&&(BUILDING_DEFS[b.kind].power<=0||supplied>=demand-.001);
-    this.s.power={generation,demand,stored,capacity,supplied,coldStorage:coolers.length>0&&supplied>=demand-.001};
+    const coolingSupplied=supplied>=coolingDemand-.001;
+    for(const b of this.s.buildings)if(b.kind!=='autoDoor'||!b.complete)b.powered=b.complete&&(BUILDING_DEFS[b.kind].power<=0||coolingSupplied);
+    // Keep the existing cold chain supplied first, then use the remaining power for doors.
+    for(const [i,b] of this.automaticDoors.entries()){
+      const powered=supplied>=coolingDemand+(i+1)*doorDemand-.001;
+      if(b.powered!==powered)this.navigationDirty=true;
+      b.powered=powered;
+    }
+    this.s.power={generation,demand,stored,capacity,supplied,coldStorage:coolers.length>0&&coolingSupplied};
   }
   private updateClimate():void {
     const seasonal={春季:20,夏季:29,秋季:16,冬季:3}[this.season()]??20;
@@ -3235,12 +3349,16 @@ export class ColonySimulation {
     }) : this.s.colonists;
     const preview=proposal && isRoomStructure(proposal.kind) && !this.buildingAt.has(this.cellKey(proposal.x,proposal.z)) ? proposal : null;
     const at=(x:number,z:number)=>preview && x===preview.x && z===preview.z ? preview : this.buildingAt.get(this.cellKey(x,z));
-    const buildings=this.s.buildings.map(b=>isRoomStructure(b.kind) ? {...b,...structureConnection(b,at)} : b);
+    const buildings=this.s.buildings.map(b=>{
+      if(b.doorCloseAt===undefined)return isRoomStructure(b.kind)?{...b,...structureConnection(b,at)}:b;
+      const {doorCloseAt,...view}=b;
+      return isRoomStructure(b.kind)?{...view,...structureConnection(b,at)}:view;
+    });
     return {colonists,buildings,zones:this.zones(),crops:this.s.crops,items:this.s.items,
       warehouseStacks:this.s.warehouseStacks,selectedColonistId:this.s.selectedColonistId};
   }
   snapshot():ColonySnapshot {
-    const clutter=this.rooms.length || this.merchantHomes.size ? this.clutterCells() : new Set<number>();
+    const clutter=this.rooms.length || this.merchantHomes.size || this.roomChoices.length ? this.clutterCells() : new Set<number>();
     const chests = this.s.buildings.flatMap(({id,x,z,storage}) => storage ? [{id,x,z,slots:storage}] : []);
     const rendered=this.renderState();
     const snapshot=copy({version:1 as const,speed:this.s.speed,time:this.s.time,day:this.day(),hour:this.hour(),season:this.season(),weather:this.s.weather,temperature:this.s.temperature,
@@ -3261,6 +3379,7 @@ export class ColonySimulation {
   }
   serialize():unknown{
     const state=copy(this.s);
+    for(const b of state.buildings)if(b.kind==='autoDoor')delete b.doorOpen;
     const resident=state.colonists.find(person=>person.id===this.controlled?.id);
     if(resident){
       const [x,y,z]=resident.position;
@@ -3281,7 +3400,15 @@ export class ColonySimulation {
     for(const id of obstructingTrees)this.world.removeTree(id,{recordHistory:false});
     this.deliveryMessage = undefined;
     this.controlled=null;
-    this.s=validated;this.terrainCellViews.clear();this.terrainIndexDirty=true;this.rebuildBuildings();this.refreshGround();this.refreshTerrainPlans();this.navigationDirty=true;this.updateRooms();
+    this.s=validated;this.terrainCellViews.clear();this.terrainIndexDirty=true;this.rebuildBuildings();this.refreshGround();this.refreshTerrainPlans();
+    // Old pasture gates were physically open. Give any occupants room to clear the doorway.
+    for(const b of this.manualDoors){
+      if((b.previousBoundary?.kind??b.kind)==='pastureGate'&&!b.doorOpen&&(this.occupiedByActor(b,0,this.people())||this.doorHoldingAnimal(b))){
+        this.setDoorOpen(b,true);b.doorCloseAt=this.s.time+DOOR_CLOSE_DELAY;
+      }
+    }
+    if(this.automaticDoors.length){this.updatePower(0);this.updateAutomaticDoors();}
+    this.navigationDirty=true;this.updateRooms();
     this.moveObstructedGroundStorage();
     if (legacyWarehouse) this.storeInitialSupplies();
     for(const [i,c] of this.s.colonists.entries()){
@@ -3373,7 +3500,7 @@ export class ColonySimulation {
     const legacyBuildings=new Set<string>();
     if(Array.isArray(s.buildings))for(const b of s.buildings)if(b&&typeof b==='object'){
       if(b.rotation===undefined&&b.h===undefined){legacyBuildings.add(b.id);b.rotation=0;b.h=BUILDING_DEFS[b.kind]?.height??1;if(b.kind==='door')b.doorOpen??=false;}
-      if(b.kind==='stoneDoor' && b.doorOpen===undefined) b.doorOpen=false;
+      if((b.kind==='stoneDoor'||b.kind==='pastureGate'||b.previousBoundary?.kind==='pastureGate')&&b.doorOpen===undefined)b.doorOpen=false;
       b.w??=1;b.d??=1;b.phase??=b.complete?'completed':'readyToBuild';
     }
     if(Array.isArray(s.colonists))for(const c of s.colonists)if(c&&typeof c==='object'){if(legacy){c.bag??=emptySlots(1);if(Array.isArray(c.bag)&&c.bag.length===1)c.bag.push(...emptySlots(PLAYER_SLOTS-1));c.bagSelected??=0;c.stamina??=100;c.facing??=0;}if(c.skills)c.skills.terraform??=c.skills.construct??2;if(c.priorities)c.priorities.terraform??=c.priorities.construct??3;}
@@ -3440,7 +3567,10 @@ export class ColonySimulation {
       for(let i=1;i<c.path.length;i++)if(horizontalDistance(c.path[i-1]!,c.path[i]!)>1.01||Math.abs(c.path[i-1]![1]-c.path[i]![1])>1.01)fail();
     }
     for(const b of s.buildings){
-      if(!location(b)||!integer(b.y,1,this.world.height-1)||!(b.kind in BUILDING_DEFS)||typeof b.complete!=='boolean'||!finite(b.progress,0,1)||!resources(b.reserved,true)||typeof b.powered!=='boolean'||!finite(b.comfort,0,100)||b.roomId!==null&&!integer(b.roomId,0,area)||!integer(b.w,1,this.world.width)||!integer(b.d,1,this.world.depth)||!integer(b.h,1,this.world.height)||!integer(b.rotation,0,3)||b.x+b.w>this.world.width||b.z+b.d>this.world.depth||b.y+b.h>this.world.height||!['preparingTerrain','readyToBuild','constructing','completed'].includes(b.phase)||b.terrainPlanId!==undefined&&!planIds.has(b.terrainPlanId)||b.blockedReason!==undefined&&!text(b.blockedReason)||isSwingDoor(b.kind)&&typeof b.doorOpen!=='boolean'||!isSwingDoor(b.kind)&&b.doorOpen!==undefined)fail();
+      if(!location(b)||!integer(b.y,1,this.world.height-1)||!(b.kind in BUILDING_DEFS)||typeof b.complete!=='boolean'||!finite(b.progress,0,1)||!resources(b.reserved,true)||typeof b.powered!=='boolean'||!finite(b.comfort,0,100)||b.roomId!==null&&!integer(b.roomId,0,area)||!integer(b.w,1,this.world.width)||!integer(b.d,1,this.world.depth)||!integer(b.h,1,this.world.height)||!integer(b.rotation,0,3)||b.x+b.w>this.world.width||b.z+b.d>this.world.depth||b.y+b.h>this.world.height||!['preparingTerrain','readyToBuild','constructing','completed'].includes(b.phase)||b.terrainPlanId!==undefined&&!planIds.has(b.terrainPlanId)||b.blockedReason!==undefined&&!text(b.blockedReason))fail();
+      const manualDoor=isManualDoor(b.kind)||b.previousBoundary?.kind==='pastureGate';
+      if(manualDoor?typeof b.doorOpen!=='boolean':b.doorOpen!==undefined)fail();
+      if(b.doorCloseAt!==undefined&&(!this.isStandingManualDoor(b)||!b.doorOpen||!finite(b.doorCloseAt)))fail();
       if(b.complete&&(b.phase!=='completed'||b.progress!==1||Object.keys(b.reserved).length)||!b.complete&&b.phase==='completed')fail();
       if(b.miningOrder!==undefined&&(b.kind!=='extractionStation'||!integer(b.miningOrder,0,1000000)))fail();
       if(b.previousBoundary!==undefined && (b.complete || !b.previousBoundary || !integer(b.previousBoundary.rotation,0,3) ||
@@ -3474,6 +3604,7 @@ export class ColonySimulation {
     const occupied=new Set<string>();
     for (const b of s.buildings) if (b.storageClass !== undefined && (b.kind !== 'shelf' || !isStorageClass(b.storageClass))) fail();
     for (const z of s.zones) if (z.storageClass !== undefined && (z.kind !== 'stockpile' || !isStorageClass(z.storageClass))) fail();
+    for (const z of s.zones) if (z.anchorHeight !== undefined && !integer(z.anchorHeight,1,this.world.height)) fail();
     for(const b of s.buildings){
       const dimensions=buildingDimensions(b.kind,b.rotation);
       const oldShelf=b.kind==='shelf'&&b.w===1&&b.d===1&&b.h===1;
@@ -3543,6 +3674,7 @@ export class ColonySimulation {
     });
     const targets=new Map<number,number>();
     for(const p of s.terrainPlans){
+      if(p.anchorHeight!==undefined&&!integer(p.anchorHeight,1,this.world.height))fail();
       if(!integer(p.target,1,this.world.height-2)||!list(p.cells,area)||!p.cells.length||!finite(p.initialWork)||!finite(p.remainingCut)||!finite(p.remainingFill)||!finite(p.progress,0,1)||!['queued','working','blocked','completed'].includes(p.state)||p.blockedReason!==undefined&&!text(p.blockedReason)||p.buildingId!==undefined&&!buildingIds.has(p.buildingId))fail();
       const seen=new Set<number>();for(const cell of p.cells){if(!Array.isArray(cell)||cell.length!==2||!integer(cell[0],0,this.world.width-1)||!integer(cell[1],0,this.world.depth-1))fail();const key=this.cellKey(cell[0],cell[1]);if(seen.has(key))fail();seen.add(key);if(p.state!=='completed'){if(targets.has(key)&&targets.get(key)!==p.target)fail();targets.set(key,p.target);}}
       if(p.buildingId){const b=s.buildings.find(b=>b.id===p.buildingId)!;if(b.terrainPlanId!==p.id||b.y!==p.target||p.cells.length!==b.w*b.d||p.cells.some(([x,z])=>x<b.x||z<b.z||x>=b.x+b.w||z>=b.z+b.d))fail();}

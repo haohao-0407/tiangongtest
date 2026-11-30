@@ -16,7 +16,7 @@ import {
   coldEffect, premiumCount, coldSaleValue, RESOURCE_PRICES, CROP_DEFS, CROP_KINDS, CROP_SEEDS, CROP_TYPES, DEFAULT_CROP, DISH_TYPES, RESEARCH_DEFS, RESOURCE_NAMES, RESOURCE_TYPES, SCHEDULES, buildingItemKind, cropPlantingItem, cropForPlantingItem, inventorySpace, isCropSeed, isResource, isSupplyType, itemName, workPercent,
   type ColonyCommand, type ColonySnapshot, type CropSeed, type CropType, type DishType, type ColonistView, type InventoryItem, type InventoryLocation, type PlayerInventorySlot, type Resource, type SupplyType, type MapToolMenu,
 } from '../colony/contracts.ts';
-import { buildingDimensions, buildingSealsRoom, connectionLabel, isSwingDoor } from '../colony/buildings.ts';
+import { buildingDimensions, buildingSealsRoom, connectionLabel, isManualDoor } from '../colony/buildings.ts';
 import { packageSize, warehouseSlotContents } from '../colony/warehouse.ts';
 import { PLAZA_RECIPE } from '../colony/plaza.ts';
 import { treeWoodYield, type TreeInstance } from '../voxel/trees.ts';
@@ -33,7 +33,7 @@ type State = { seed: string; selected: number; mode: string; tool?: string; crop
   worldSize?: [number, number, number]; buildHeight?: number | null; buildRotation?: number; selectedBuildingId?: string | null;
   previewConnection?:{connections:number;rotation:number};
   trees?: TreeInstance[]; selectedTreeId?: string | null;
-  terrain?: { target: number; size: number; shape: 'brush' | 'rectangle'; sample: boolean; minHeight: number; maxHeight: number; preview?: { cells: number; cut: number; fill: number } };
+  terrain?: { target: number; size: number; shape: 'brush' | 'rectangle'; sample: boolean; minHeight: number; maxHeight: number; preview?: { cells: number; cut: number; fill: number; anchorHeight?: number } };
   /** 相机状态。mode 决定哪些 HUD 该出现：指挥官视角要菜单，玩家视角不要。 */
   camera?: HousingCamera & { followId?: string | null };
   /** 当前由玩家控制的村民。 */
@@ -290,7 +290,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     sampleHeight.classList.toggle('active', t?.sample === true);
     const preview = t?.preview;
     terrainPreview.textContent = preview && preview.cells > 0
-      ? `选区 ${preview.cells} 格 · 挖 ${int(preview.cut)} 格层 · 填 ${int(preview.fill)} 格层`
+      ? `选区 ${preview.cells} 格 · 挖 ${int(preview.cut)} 格层 · 填 ${int(preview.fill)} 格层${preview.anchorHeight===undefined?'':` · 起点标高 ${preview.anchorHeight}`}`
       : `目标标高 ${t?.target ?? 6} · ${t?.shape === 'rectangle' ? '拖动框选任意范围' : `${t?.size ?? 3} × ${t?.size ?? 3} 格笔刷`} · 普通土方只消耗工时`;
     const floating = get('terrain-toolbar');
     const inPlan = panel === 'plan' && !get('workspace').hidden;
@@ -569,7 +569,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     }
   }
   function renderPlan(c: ColonySnapshot, root: HTMLElement) {
-    root.append(note('规划格按标高着色，红叉表示禁止规划。拖框时地格中心入框即选中。松开左键提交后可继续规划，按右键或 Esc 返回此面板。'));
+    root.append(note('按下处的标高为原色，低处更深，高处更浅。红叉表示禁止规划。松开左键提交后可继续规划，按右键或 Esc 返回此面板。'));
     root.append(terrainControls); syncTerrainControls();
     const grid = make('div', 'planning-tools');
     const entries = [
@@ -1600,7 +1600,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       details.append(note(`房间清洁度 ${room.cleanliness} / 100 · 地面散落物和地堆占用的格数会降低清洁度。`));
     } else if (buildingSealsRoom(b)) {
       details.append(note('房间边界 · 完工的墙和关闭的门可围成室内空间。'));
-    } else if (b.complete && !isSwingDoor(b.kind)) {
+    } else if (b.complete && !isManualDoor(b.kind)) {
       details.append(note('室外 · 检查四周的墙和门是否闭合。单个房间最多识别 120 个内侧地格。'));
     }
     if (b.kind === 'bed' || b.kind === 'medicalBed') details.append(note('床头与床尾共用一座设施，整体建造、使用和拆除。'));
@@ -1612,12 +1612,20 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       open.addEventListener('click',()=>showChest(b.id));
       actions.append(open);
     }
-    if (isSwingDoor(b.kind)) {
-      const doorState = make('p', 'door-state', b.complete ? (b.doorOpen ? '门已打开 · 可以通行 · 房间向外开放' : '门已关闭 · 阻挡通行 · 可围合房间') : '施工完成后可以开关门');
+    const standingKind=b.previousBoundary?.kind??b.kind;
+    if (isManualDoor(standingKind) || b.kind==='pastureGate') {
+      const ready=isManualDoor(standingKind)&&(b.complete||!!b.previousBoundary), gate=standingKind==='pastureGate';
+      const open=gate?'牧场门已打开 · 可以通行':'门已打开 · 可以通行 · 房间向外开放';
+      const closed=gate?'牧场门已关闭 · 阻挡通行':'门已关闭 · 阻挡通行 · 可围合房间';
+      const doorState = make('p', 'door-state', ready ? (b.doorOpen ? open : closed) : '施工完成后可以开关门');
       doorState.dataset.testid = 'building-door-state'; details.append(doorState);
       const toggle = button(b.doorOpen ? '关闭门' : '打开门', 'building-toggle-door', { action: 'toggleDoor', id: b.id }, 'primary');
-      toggle.disabled = !b.complete; actions.append(toggle);
-      details.append(note('上下两格同步开关。门口有人时不能关门。'));
+      toggle.disabled = !ready; actions.append(toggle);
+      details.append(note('门口有人或牲畜时不能关门。'));
+    } else if(b.kind==='autoDoor') {
+      const text=b.complete ? b.doorOpen ? '自动门已打开 · 可以通行' : b.powered ? '自动门已关闭 · 靠近时感应开门' : '自动门已关闭 · 等待供电' : '施工完成后可通电使用';
+      const doorState=make('p','door-state',text);
+      doorState.dataset.testid='building-door-state';details.append(doorState);
     }
     if (demolition) actions.append(button('取消拆除任务', 'building-cancel-demolition', { action: 'cancel', id: demolition.id }));
     else actions.append(button(b.complete ? '发布拆除任务' : '取消整座蓝图', 'building-demolish', { action: b.complete ? 'demolish' : 'cancel', id: b.id }, 'danger'));
@@ -1921,7 +1929,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       return;
     }
     if (msg?.type === 'voxel:zone-preview') {
-      zoneMarquee.preview(msg.sequence,msg.faces,msg.pastureHint);
+      zoneMarquee.preview(msg.sequence,msg.faces,msg.anchorHeight,msg.pastureHint);
       if (zoneMarquee.hint) get('status').textContent=zoneMarquee.hint;
       return;
     }

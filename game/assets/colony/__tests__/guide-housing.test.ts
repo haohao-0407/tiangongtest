@@ -4,6 +4,7 @@ import { buildingDimensions } from '../buildings.ts';
 import type { BuildingKind, BuildingView } from '../contracts.ts';
 import { housingTerms, quoteGuideTrade } from '../guide-housing.ts';
 import { ColonySimulation } from '../simulation.ts';
+import { SPECIALISTS } from '../specialist-catalog.ts';
 
 function fixture() {
   const world=VoxelWorld.deserialize(JSON.stringify({version:1,generatorVersion:2,seed:'guide-house',size:[32,24,32],edits:[]}));
@@ -15,12 +16,12 @@ function fixture() {
   const save=sim.serialize() as Record<string,any>;
   Object.assign(save,{buildings:[],items:[],jobs:[],warehouseStacks:[],zones:[],crops:[],terrainPlans:[]});
   save.colonists.forEach((c:any,i:number)=>{c.position=[22.5+i,5,22.5];});
-  return {sim,save};
+  return {sim,save,world};
 }
 function building(kind:BuildingKind,x:number,z:number):BuildingView {
   return {id:kind+'-'+x+'-'+z,kind,x,y:5,z,rotation:0,...buildingDimensions(kind),
     complete:true,phase:'completed',progress:1,powered:false,comfort:0,roomId:null,reserved:{},
-    ...(kind==='door'?{doorOpen:false}:{})};
+    ...(kind==='door'||kind==='stoneDoor'?{doorOpen:false}:{})};
 }
 function house(x:number,z:number,w=3,d=2) {
   const rows=[];
@@ -48,6 +49,82 @@ describe('向导住房',()=>{
     expect(sim.guideHousing.status).toBe('camp');
     expect(sim.command({action:'assign-merchant-room',id:'bed-9-9'}).ok).toBe(true);
     expect(sim.guideHousing).toMatchObject({npcId:'guide',status:'housed',roomId:0,bedId:'bed-9-9',comfort:49,cleanliness:100,quality:74.5});
+  });
+  it('无道路且营地被远处地形隔开时，向导和已到镇的专才仍可通过正常关闭的门判定入住',()=>{
+    const {sim,save,world}=fixture();
+    const ridge=Array.from({length:32},(_,z)=>[5,6].map(y=>({x:14,y,z,block:BLOCK.Dirt}))).flat();
+    world.edit(ridge);
+    expect(world.count(BLOCK.Road)).toBe(0);
+    save.buildings=[...house(8,8),...house(8,16)];
+    save.specialistMarket.progress.tailor={sold:SPECIALISTS.tailor.unlockQuantity,arrivalDay:1,bedId:null};
+    sim.load(save);
+    expect(sim.guideHousing.position[0]).toBeGreaterThan(15);
+    expect(sim.snapshot().specialistMarket.availableRooms.map(r=>r.bedId)).toEqual(['bed-9-9','bed-9-17']);
+    expect(sim.command({action:'assign-merchant-room',id:'bed-9-9'}).ok).toBe(true);
+    expect(sim.command({action:'assign-merchant-room',merchantId:'tailor',x:10,z:18}).ok).toBe(true);
+    sim.load(sim.serialize());
+    expect(sim.snapshot().specialistMarket.flags).toEqual({guide:[9.5,5,9.5],tailor:[10.5,5,18.5]});
+    expect(sim.snapshot().buildings.filter(b=>b.kind==='door').map(b=>b.doorOpen)).toEqual([false,false]);
+  });
+  it('门内外有挡物或地形填堵时拒绝，暂停时清除障碍便重新开放住房',()=>{
+    const {sim,save,world}=fixture();
+    const good=house(8,8);
+    save.speed=0;
+    for(const z of [10,12]){
+      save.buildings=[...good,building('fence',10,z)];
+      sim.load(save);
+      expect(sim.snapshot().specialistMarket.availableRooms).toEqual([]);
+      expect(sim.command({action:'assign-merchant-room',x:10,z:9})).toMatchObject({ok:false,message:expect.stringContaining('门内外')});
+    }
+    save.buildings=good;
+    sim.load(save);
+    const obstructions=[5,6].map(y=>({x:10,y,z:12,block:BLOCK.Dirt}));
+    world.edit(obstructions);
+    sim.tick(0);
+    expect(sim.snapshot().specialistMarket.availableRooms).toEqual([]);
+    expect(sim.command({action:'assign-merchant-room',id:'bed-9-9'}).ok).toBe(false);
+    world.edit(obstructions.map(cell=>({...cell,block:BLOCK.Air})));
+    sim.tick(0);
+    expect(sim.snapshot().specialistMarket.availableRooms.map(r=>r.bedId)).toEqual(['bed-9-9']);
+    expect(sim.command({action:'assign-merchant-room',x:10,z:9}).ok).toBe(true);
+    sim.load(sim.serialize());
+    expect(sim.guideHousing.bedId).toBe('bed-9-9');
+  });
+  it('一扇门堵住时可经另一扇门进出',()=>{
+    const {sim,save}=fixture();
+    save.buildings=[...house(8,8).map(b=>b.id==='wall-10-8'?building('stoneDoor',10,8):b),building('fence',10,12)];
+    sim.load(save);
+    expect(sim.command({action:'assign-merchant-room',x:10,z:9}).ok).toBe(true);
+  });
+  it('两间房的木门都已打开时，按地图地格和商店床位均可首次入住',()=>{
+    const {sim,save}=fixture();
+    save.buildings=[...house(8,8),...house(8,16)];
+    save.specialistMarket.progress.tailor={sold:SPECIALISTS.tailor.unlockQuantity,arrivalDay:1,bedId:null};
+    sim.load(save);
+    for(const id of ['door-10-11','door-10-19'])expect(sim.command({action:'toggleDoor',id}).ok).toBe(true);
+    const {rooms,specialistMarket}=sim.snapshot();
+    expect(rooms).toEqual([]);
+    expect(specialistMarket.availableRooms.map(r=>[r.roomId,r.cells.length])).toEqual([[null,6],[null,6]]);
+    expect(sim.command({action:'assign-merchant-room',x:10,z:9}).ok).toBe(true);
+    expect(sim.command({action:'assign-merchant-room',merchantId:'tailor',id:'bed-9-17'}).ok).toBe(true);
+    sim.load(sim.serialize());
+    expect(sim.snapshot().specialistMarket.flags).toEqual({guide:[10.5,5,9.5],tailor:[9.5,5,17.5]});
+    expect(sim.guideHousing).toMatchObject({status:'housed',roomId:null,bedId:'bed-9-9'});
+  });
+  it('自动门通电时正常关闭也可入住，断电或门外有阻挡时拒绝',()=>{
+    const {sim,save}=fixture();
+    const rooms=house(8,8).map(b=>b.kind==='door'?building('autoDoor',b.x,b.z):b);
+    const solar=building('solar',14,8);
+    for(const buildings of [rooms,[...rooms,solar,building('fence',10,12)]]){
+      save.buildings=buildings;sim.load(save);
+      expect(sim.snapshot().specialistMarket.availableRooms).toEqual([]);
+      expect(sim.command({action:'assign-merchant-room',id:'bed-9-9'}).ok).toBe(false);
+    }
+    save.buildings=[...rooms,solar];sim.load(save);
+    expect(sim.snapshot().buildings.find(b=>b.kind==='autoDoor')).toMatchObject({powered:true,doorOpen:false});
+    expect(sim.command({action:'assign-merchant-room',id:'bed-9-9'}).ok).toBe(true);
+    sim.load(sim.serialize());
+    expect(sim.guideHousing.bedId).toBe('bed-9-9');
   });
   it('跨开门、读档和房间编号变化保留原床，移走桌子后改住另一间，拆墙后回营',()=>{
     const {sim,save}=fixture();

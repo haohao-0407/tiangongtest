@@ -21,4 +21,12 @@ describe('近身商人命中',()=>{
     expect(pickMerchant([guide],[4,0,0],eye,forward,20)).toBeNull();
     expect(pickMerchant([guide],player,[1,1,-5],forward,20)).toBeNull();
   });
+  it('上帝视角可选远处的商人，仍遵守射线遮挡和最近命中',()=>{
+    const guide=person('guide',[0,0,9]), tailor=person('tailor',[0,0,7]);
+    expect(pickMerchant([guide,tailor],null,eye,forward,20)).toBe('tailor');
+    expect(pickMerchant([tailor,guide],null,eye,forward,20)).toBe('tailor');
+    expect(pickMerchant([guide,tailor],null,eye,forward,11)).toBeNull();
+    expect(pickMerchant([guide,tailor],null,[1,1,-5],forward,20)).toBeNull();
+    expect(pickMerchant([guide,tailor],player,eye,forward,20)).toBeNull();
+  });
 });

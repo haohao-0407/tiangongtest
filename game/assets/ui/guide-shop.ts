@@ -49,19 +49,20 @@ export function createGuideShop(doc:Document, portraitUrl:string, icon:(item:Res
         figure.append(badge);
       }
       const terms=el('div','guide-home');
-      terms.append(el('strong','',h.status==='camp'?'正在镇上寻找住所':`已入住 · 房间 ${h.roomId}`));
+      terms.append(el('strong','',h.status==='camp'?'正在镇上寻找住所':h.roomId===null?'已入住':`已入住 · 房间 ${h.roomId}`));
       if (h.status==='housed') terms.append(el('span','',`环境品质 ${Math.round(h.quality)} · 买价 −${Number(((1-h.buyFactor)*100).toFixed(1))}% / 回收 +${Number(((h.recycleFactor-1)*100).toFixed(1))}%`));
       figure.append(terms);
       if (h.status!=='housed') {
         const rooms=el('div','merchant-rooms');
-        rooms.append(el('p','','请为我安排一间有床、有桌子的合格空房。入住后就可以开店了。'));
+        rooms.append(el('p','','请为我安排一间有床和餐桌、门内外畅通的空房。入住后就可以开店了。'));
         if (!choosingRoom) rooms.append(button('安排住所','choose-room',()=>{choosingRoom=true;refresh();}));
         else {
           rooms.append(el('h3','','选择空房'));
-          if (!c.specialistMarket.availableRooms.length) rooms.append(el('p','','目前没有合格空房。请准备至少六格、带门、床和桌子的封闭房间。'));
+          if (!c.specialistMarket.availableRooms.length) rooms.append(el('p','','目前没有合格空房。请准备至少六格、有围墙、床和餐桌的房间，并保持门内外畅通。'));
           for (const room of c.specialistMarket.availableRooms) {
             const [x,,z]=room.position;
-            const choice=button(`指定房间 ${room.roomId} · 床位 (${Math.floor(x)}, ${Math.floor(z)}) · 舒适 ${room.comfort} / 清洁 ${room.cleanliness}`,
+            const address=room.roomId===null?'指定住房':`指定房间 ${room.roomId}`;
+            const choice=button(`${address} · 床位 (${Math.floor(x)}, ${Math.floor(z)}) · 舒适 ${room.comfort} / 清洁 ${room.cleanliness}`,
               'assign-'+room.bedId,()=>{if(pending)return;pending=true;refresh();submit({action:'assign-merchant-room',merchantId,id:room.bedId});});
             rooms.append(choice);
           }

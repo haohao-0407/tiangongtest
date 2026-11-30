@@ -26,6 +26,10 @@ export async function guideFixture(housed=false) {
     add('bed',15,18);add('table',18,19);
   }
   sim.load(s);
+  if(housed) {
+    const result=sim.command({action:'assign-merchant-room',id:'bed-15-18'});
+    assert.ok(result.ok,result.message);
+  }
   assert.equal(sim.guideHousing.status,housed?'housed':'camp');
   return {world,sim,file:{version:2,voxel:world.serialize(),colony:sim.serialize()}};
 }

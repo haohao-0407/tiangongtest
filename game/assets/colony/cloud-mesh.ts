@@ -1,37 +1,43 @@
 import { createMeshBuilder } from '@forgeax/engine/geometry';
+import { rng } from '@forgeax/engine/math';
 import { VOXEL_FACES } from '../voxel/mesh.ts';
 
-// Each digit is the height of a voxel column. The scattered peaks and exposed
-// edges keep individual blocks visible across the top of the cloud.
-const PROFILE = [
-  '....1..1.....',
-  '...232121....',
-  '..234323221..',
-  '.12353434321.',
-  '1234554342321',
-  '.234343545321',
-  '..1234323432.',
-  '....1221231..',
-  '......1..1...',
-];
-const WIDTH = PROFILE[0]!.length;
-const DEPTH = PROFILE.length;
+const WIDTH = 13;
+const DEPTH = 9;
 
-const heightAt = (x: number, z: number) => Number(PROFILE[z]?.[x]) || 0;
-const bottomAt = (x: number, z: number, height: number) =>
-  height >= 2 && (3 * x + 5 * z) % 7 === 0 ? 0 : 1;
+export function buildCloudMesh(worldSeed: string, cloudIndex: number) {
+  const random = rng.create(`${worldSeed}:cloud:${cloudIndex}`);
+  // Three overlapping lobes span the cloud. A smaller lobe gives one flank an irregular outline.
+  const lobes = [-3.3, 0, 3.3].map(x => ({
+    x: x + random.range(-.45, .45), z: random.range(-1.2, 1.2),
+    width: random.range(2.8, 3.5), depth: random.range(2.35, 3.55), peak: random.range(2.6, 5),
+  }));
+  const flank = random.pick(lobes)!;
+  lobes.push({
+    x: flank.x + random.range(-1, 1), z: flank.z + random.range(1.5, 2.3) * random.pick([-1, 1])!,
+    width: random.range(1.7, 2.4), depth: random.range(1.8, 2.4), peak: random.range(1.3, 3.2),
+  });
 
-export function buildCloudMesh() {
+  const columns = Array.from({ length: DEPTH }, (_, z) => Array.from({ length: WIDTH }, (_, x) => {
+    const height = Math.max(...lobes.map(lobe => {
+      const dx = (x - (WIDTH - 1) / 2 - lobe.x) / lobe.width;
+      const dz = (z - (DEPTH - 1) / 2 - lobe.z) / lobe.depth;
+      return lobe.peak * Math.sqrt(Math.max(0, 1 - dx * dx - dz * dz));
+    }));
+    const top = height > 0 ? Math.min(5, Math.max(1, Math.round(height + random.range(-1.1, 1.1)))) : 0;
+    return { top, bottom: top >= 2 && random.next() < .15 ? 0 : 1 };
+  }));
+
   const position: number[] = [], normal: number[] = [], color: number[] = [], indices: number[] = [];
   for (let z = 0; z < DEPTH; z++) {
     for (let x = 0; x < WIDTH; x++) {
-      const height = heightAt(x, z);
-      for (let y = bottomAt(x, z, height); y <= height; y++) {
+      const { top, bottom } = columns[z]![x]!;
+      for (let y = bottom; y <= top; y++) {
         const tint = .88 + .015 * ((11 * x + 5 * y + 7 * z) % 9);
         for (const { n: [nx, ny, nz], corners } of VOXEL_FACES) {
-          const neighborHeight = heightAt(x + nx, z + nz);
+          const neighbor = columns[z + nz]?.[x + nx];
           const neighborY = y + ny;
-          if (neighborY <= neighborHeight && neighborY >= bottomAt(x + nx, z + nz, neighborHeight)) continue;
+          if (neighbor && neighborY >= neighbor.bottom && neighborY <= neighbor.top) continue;
 
           const first = position.length / 3;
           for (const [dx, dy, dz] of corners) {

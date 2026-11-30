@@ -39,6 +39,8 @@ it('builds an enclosure, changes its entrance, leads an animal, milks and hauls 
   const until=(predicate:()=>boolean,limit=1600)=>{for(let i=0;i<limit&&!predicate();i++)sim.tick(.25);expect(predicate(),JSON.stringify({b:sim.snapshot().buildings.map(b=>[b.kind,b.x,b.z,b.phase,b.blockedReason]),jobs:sim.snapshot().jobs.map(j=>[j.label,j.state]),c:sim.snapshot().colonists.map(c=>[c.task,c.position]),t:sim.simulationTime})).toBe(true);};
   until(()=>!!pen().ready);sim.load(sim.serialize());
   const old=pen().gate;
+  const oldGate=sim.buildingAtVoxel(old[0],6,old[1])!;
+  expect(sim.command({action:'toggleDoor',id:oldGate.id}).ok).toBe(true);
   const next=pastureLayout({x:15,z:8,w:5,d:4}).gates.find(g=>g.cell.join()!==old.join())!.cell;
   expect(sim.command({action:'pastureGate',x:next[0],z:next[1]}).ok).toBe(true);
   expect(pen().gate).toEqual(old);
@@ -51,13 +53,15 @@ it('builds an enclosure, changes its entrance, leads an animal, milks and hauls 
     expect(standing).toHaveLength(14);
     expect(standing.every(b=>b.complete && !b.previousBoundary)).toBe(true);
     expect(standing.filter(b=>b.kind==='pastureGate')).toHaveLength(expectedGates);
-    expect(standing.find(b=>b.x===old[0] && b.z===old[1])?.kind).toBe('pastureGate');
+    expect(standing.find(b=>b.x===old[0] && b.z===old[1])).toMatchObject({kind:'pastureGate',doorOpen:true});
   };
   cancelRenovation(1);
   until(()=>pen().gate.join()===next.join());
   cancelRenovation(2);
   until(()=>!!pen().ready&&pen().gate.join()===next.join());
-  expect(sim.snapshot().buildings.filter(b=>b.kind==='pastureGate'&&b.complete)).toHaveLength(1);
+  const gate=sim.buildingAtVoxel(next[0],6,next[1])!;
+  expect(sim.snapshot().buildings.filter(b=>b.kind==='pastureGate'&&b.complete)).toEqual([expect.objectContaining({id:gate.id,doorOpen:false})]);
+  expect(sim.blocksVoxel(old[0],6,old[1])).toBe(true);
   expect(sim.command({action:'herdAnimal',id:result.id,x:12,z:10}).ok).toBe(true);
   expect(sim.command({action:'herdAnimal',id:result.id,kind:'cow'}).ok).toBe(false);
   wildlife.mockReturnValue([wild,{...wild,x:9}]);
@@ -81,7 +85,18 @@ it('builds an enclosure, changes its entrance, leads an animal, milks and hauls 
   const stalled=branch.snapshot();
   expect(arrived,JSON.stringify({animals:stalled.zones.find(z=>z.id===result.id)?.pasture,wood:stalled.resources.wood,
     jobs:stalled.jobs.map(j=>[j.label,j.state]),worker:stalled.colonists[0]?.task})).toBe(true);
+  until(()=>pen().animals.some(a=>a.state==='leading'&&a.x===gate.x&&a.z===gate.z));
+  expect(sim.blocksVoxel(gate.x,gate.y,gate.z)).toBe(false);
+  const doorstep:any=sim.serialize();
+  // Leave the animal as the only occupant and load a legacy gate without the state field.
+  doorstep.colonists[0].position=[14.5,6,12.5];
+  const legacyGate=doorstep.buildings.find((b:any)=>b.id===gate.id);
+  delete legacyGate.doorOpen;delete legacyGate.doorCloseAt;
+  branch.load(doorstep);
+  expect(branch.blocksVoxel(gate.x,gate.y,gate.z)).toBe(false);
+  expect(branch.command({action:'toggleDoor',id:gate.id})).toMatchObject({ok:false,message:expect.stringContaining('牲畜')});
   until(()=>pen().animals[0]?.state==='home');sim.load(sim.serialize());
+  until(()=>sim.blocksVoxel(gate.x,gate.y,gate.z));
   expect(sim.snapshot().jobs.some(j=>j.type==='husbandry')).toBe(false);
   const machine=sim.command({action:'build',kind:'milker',x:18,z:10});
   expect(machine.ok,machine.message).toBe(true);

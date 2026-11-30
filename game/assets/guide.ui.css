@@ -308,6 +308,8 @@
 .workspace[data-panel="guide"]{--window-width:810px;--window-height:570px;top:50%;background:#f4efdf;color:#354437;border:2px solid #736449;box-shadow:0 12px 40px #14281e77}
 .workspace[data-panel="guide"] #panel-kicker{display:none}
 .workspace[data-panel="guide"] #panel-title{color:#354437;font-size:20px}
+/* 交易操作都在对话栏内，保留底部菜单并让地图提示暂时避让。 */
+.shell[data-view-mode="god"]:has(#workspace[data-panel="guide"]:not([hidden])) :is(.bottom-area,.hotbar,.housing-map){display:none}
 .guide-layout{display:grid;grid-template-columns:minmax(130px,27%) minmax(0,1fr);gap:16px}
 .guide-figure{display:flex;flex-direction:column;align-self:start;border-radius:6px;overflow:hidden;background:#282b27}
 .guide-portrait{display:block;width:100%;height:clamp(170px,36vh,308px);object-fit:contain;background:#070807}

@@ -6,7 +6,8 @@ type Point = [number, number, number];
 export type ScreenPoint = [number, number];
 export type ZoneGesture = { start: ScreenPoint; end: ScreenPoint; dragged: boolean };
 export type ZoneSelection = {
-  cells: ZoneCell[]; invalid: ZoneCell[]; faces: { corners: ScreenPoint[]; height: number; blocked: boolean; pasture?:'gate'|'fence' }[];
+  cells: ZoneCell[]; invalid: ZoneCell[]; anchorHeight?: number;
+  faces: { corners: ScreenPoint[]; height: number; blocked: boolean; pasture?:'gate'|'fence' }[];
 };
 
 export function mapProjection(eye: Point, target: Point, aspect: number, tanHalfFov: number) {
@@ -42,15 +43,19 @@ export function zoneFace(world:VoxelWorld,x:number,z:number,target:Point,halfHei
 }
 
 export function selectZone(world:VoxelWorld, target:Point, halfHeight:number, aspect:number,
-  gesture:ZoneGesture, blocker:(x:number,z:number)=>string|null, treesOnly=false):ZoneSelection {
+  gesture:ZoneGesture, blocker:(x:number,z:number)=>string|null, treesOnly=false, anchorHeight?:number):ZoneSelection {
   const width=2*halfHeight*aspect, depth=2*halfHeight;
   const ground=([u,v]:ScreenPoint):ScreenPoint=>[target[0]+(u-.5)*width,target[2]+(v-.5)*depth];
-  const result:ZoneSelection={cells:[],invalid:[],faces:[]};
+  const [ax,az]=ground(gesture.start);
+  const startHeight=world.terrainHeight(Math.floor(ax),Math.floor(az));
+  const result:ZoneSelection={cells:[],invalid:[],faces:[],anchorHeight:anchorHeight??(startHeight>0?startHeight:undefined)};
   const add=(x:number,z:number)=>{
     const blocked=!treesOnly && !!blocker(x,z);
     result.cells.push([x,z]);
     if(blocked) result.invalid.push([x,z]);
-    result.faces.push(zoneFace(world,x,z,target,halfHeight,aspect,blocked));
+    const face=zoneFace(world,x,z,target,halfHeight,aspect,blocked);
+    if(result.anchorHeight===undefined && face.height>0)result.anchorHeight=face.height;
+    result.faces.push(face);
   };
   const [bx,bz]=ground(gesture.end);
   if(!gesture.dragged){
@@ -62,7 +67,6 @@ export function selectZone(world:VoxelWorld, target:Point, halfHeight:number, as
     }else add(x,z);
     return result;
   }
-  const [ax,az]=ground(gesture.start);
   const x0=Math.max(0,Math.ceil(Math.min(ax,bx)-.5)), x1=Math.min(world.width-1,Math.floor(Math.max(ax,bx)-.5));
   const z0=Math.max(0,Math.ceil(Math.min(az,bz)-.5)), z1=Math.min(world.depth-1,Math.floor(Math.max(az,bz)-.5));
   for(let z=z0;z<=z1;z++) for(let x=x0;x<=x1;x++){

@@ -15,9 +15,10 @@ import type { WallPanel } from '../voxel/pcg/facade.ts';
 import { WALL_HEIGHT } from '../voxel/pcg/rules.ts';
 import { BUILDING_DEFS, STORAGE_QUARTERS, buildingItemKind, isCropSeed, type BuildingKind, type BuildingView, type CropKind, type PlayerInventorySlot, type StoredStack } from './contracts.ts';
 import { buildingDimensions, CARDINALS, isRoomDoor, isRoomStructure, WALL_THICKNESS, wallSpans } from './buildings.ts';
+import { StructureMeshes } from './structure-mesh.ts';
 import { cardLayers, isWarehouseCard, packageSize, warehouseSlotContents } from './warehouse.ts';
 import { PLAZA_LAYERS, plazaPoint, smooth } from './plaza.ts';
-import type { FinaleView, MerchantHousing, MerchantId } from './contracts.ts';
+import type { FinaleView, MerchantHousing, MerchantId, ZoneView } from './contracts.ts';
 import { PointLight } from '@forgeax/engine/render';
 
 type V3=[number,number,number];
@@ -30,7 +31,7 @@ type RenderBuilding={id:string;kind:string;x:number;y:number;z:number;w?:number;
 export type ColonyRenderState={
   merchants?: readonly MerchantHousing[];
   colonists:RenderPawn[]; buildings:RenderBuilding[]; finale?:FinaleView;
-  zones:({id:string;kind:string} & Footprint)[];
+  zones:(Pick<ZoneView,'id'|'kind'|'y'|'anchorHeight'> & Footprint)[];
   crops:{id?:string;x:number;y:number;z:number;growth:number;kind?:CropKind;planted?:boolean}[];
   items:{id:string;resource:string;amount:number;x:number;y:number;z:number;age?:number;scatter?:boolean}[];
   warehouseStacks:StoredStack[];
@@ -58,12 +59,24 @@ const shelfFit = (w:number,d:number) => Math.max(w,d) === 1 ? 1/1.8 : 1;
 
 const CLOUD_BASE_HEIGHT = 42;
 const CLOUD_BLOCK_HEIGHT = 1.5;
-const CLOUD_HALF_TURN:Rotation=[0,1,0,0];
+const CLOUD_LAYOUT = [
+  // 地图中心偏移 x、z，云朵宽度、深度。
+  [0,0,22,17],
+  [46,34,19,14],
+  [-40,-32,20,15],
+  [24,-50,17,13],
+  [-52,40,19,14],
+  [64,-8,15,12],
+  [-8,54,17,13],
+  [78,50,14,10],
+  [-74,-10,15,12],
+] as const;
 
 /** Native meshes only. The simulation remains the authority; this layer never changes it. */
 export class ColonyView {
   private cube:AssetHandle<'mesh'>;
-  private readonly cloudMesh:AssetHandle<'mesh'>;
+  private readonly structureMeshes:StructureMeshes;
+  private clouds?: { seed:string; meshes:AssetHandle<'mesh'>[] };
   private materials=new Map<string,AssetHandle<'material'>>();
   private groups=new Map<string,{signature:string;entities:EntityHandle[];transforms:number[][]}>();
   private residents = new Map<string, CharacterView>();
@@ -73,7 +86,7 @@ export class ColonyView {
     private readonly models:ColonyModels, private readonly cropCards:CropCards,
     private readonly windowedWalls:ReadonlyMap<string,WallPanel[]>){
     this.cube=assets.create(createBoxGeometry(1,1,1).unwrap()).unwrap();
-    this.cloudMesh=assets.create(buildCloudMesh()).unwrap();
+    this.structureMeshes=new StructureMeshes(assets);
   }
   private material(key:string):AssetHandle<'material'>{
     const existing=this.materials.get(key);if(existing)return existing;
@@ -107,29 +120,24 @@ export class ColonyView {
   private renderClouds(time:number,active:Set<string>){
     const DRIFT_X=1.1, DRIFT_Z=0.4;
     const CX=128, CZ=128;
-    const shapes=[
-      // x, z, 宽, 深
-      [0,0,22,17],
-      [46,34,19,14],
-      [-40,-32,20,15],
-      [24,-50,17,13],
-      [-52,40,19,14],
-      [64,-8,15,12],
-      [-8,54,17,13],
-      [78,50,14,10],
-      [-74,-10,15,12],
-    ] as const;
+    const seed=this.terrain().seed;
+    const previous=this.clouds;
+    const clouds=previous?.seed===seed ? previous : {
+      seed,
+      meshes:CLOUD_LAYOUT.map((_,index)=>this.assets.create(buildCloudMesh(seed,index)).unwrap()),
+    };
     const wrap=(v:number)=>((v%256)+256)%256;
     const material=this.material('cloudHigh');
-    const parts=shapes.map(([x,z,width,depth],index):Part=>({
+    const parts=CLOUD_LAYOUT.map(([x,z,width,depth],index):Part=>({
       p:[wrap(CX+x+time*DRIFT_X),CLOUD_BASE_HEIGHT,wrap(CZ+z+time*DRIFT_Z)],
       s:[width,CLOUD_BLOCK_HEIGHT,depth],
-      mesh:this.cloudMesh,
+      mesh:clouds.meshes[index]!,
       material,
-      rotation:index%2===0 ? IDENTITY : CLOUD_HALF_TURN,
       receiveShadow:false,
     }));
-    this.put('云影',parts,active,'cloud');
+    this.put('云影',parts,active,seed);
+    this.clouds=clouds;
+    if(previous!==clouds) for(const mesh of previous?.meshes??[]) this.assets.release(mesh).unwrap();
   }
 
   private buildingGeometry(b: RenderBuilding, scale=1, fenceConnections=0): Part[] {
@@ -149,6 +157,10 @@ export class ColonyView {
     }
     const model=this.models.building(b.kind==='door'&&b.doorOpen?'doorOpen':b.kind);
     const plan=ghost || !b.complete;
+    const wallPart=(mesh:AssetHandle<'mesh'>,min:V3,max:V3):Part=>({
+      mesh:this.structureMeshes.wall(mesh,{min:[min[0]-x,min[1]-y,min[2]-z],max:[max[0]-x,max[1]-y,max[2]-z]}),
+      p:[x,y,z],s:[scale,scale,scale],shadow:!ghost,
+    });
     if(b.connections!==undefined && !isRoomDoor(b.kind)){
       const stone=b.kind==='wall',height=stone?WALL_HEIGHT:h;
       const thickness=WALL_THICKNESS;
@@ -158,19 +170,19 @@ export class ColonyView {
         const width=alongX?length:thickness,depth=alongX?thickness:length;
         if(plan || !model){
           parts.push({p:[cx,y+height/2,cz],s:[width,height,depth],c:'blueprint',shadow:false});
+        }else if(b.kind==='greenhouseWall'){
+          parts.push({mesh:this.structureMeshes.greenhouse(model.mesh,model.scale,length),p:[cx,y,cz],s:[1,1,1],
+            rotation:alongX?undefined:[0,-Math.SQRT1_2,0,Math.SQRT1_2]});
         }else if(panels){
           // Intersect every branch with the original facade solids. Even a new tee
           // entering a window cell must leave its glass and opening exposed.
           for(const {min,max} of panels){
             const x0=Math.max(min[0],cx-width/2),x1=Math.min(max[0],cx+width/2);
             const z0=Math.max(min[2],cz-depth/2),z1=Math.min(max[2],cz+depth/2);
-            if(x0<x1 && z0<z1) parts.push({mesh:model.mesh,p:[(x0+x1)/2,min[1],(z0+z1)/2],
-              s:[x1-x0,max[1]-min[1],z1-z0]});
+            if(x0<x1 && z0<z1) parts.push(wallPart(model.mesh,[x0,min[1],z0],[x1,max[1],z1]));
           }
         }else{
-          const [sx,sy,sz]=model.scale;
-          parts.push({mesh:model.mesh,p:[cx,y,cz],s:[sx*length,stone?height:sy,sz],
-            rotation:alongX?undefined:[0,-Math.SQRT1_2,0,Math.SQRT1_2]});
+          parts.push(wallPart(model.mesh,[cx-width/2,y,cz-depth/2],[cx+width/2,y+height,cz+depth/2]));
         }
       }
       if(!plan) return parts;
@@ -187,10 +199,10 @@ export class ColonyView {
       return parts;
     }
     if (b.kind==='fence' && model && (b.complete || ghost)) {
-      const edge = (turn:number, offset:number, width:number, section=model, depth=model.scale[2]) => {
+      const edge = (turn:number, offset:number, width:number, corner=false, section=model, depth=model.scale[2]) => {
         const direction = (rotation+turn)%4, angle = -direction*Math.PI/4;
         const [dx,dz] = CARDINALS[direction]!;
-        parts.push({mesh:section.mesh,material:section.material,p:[x+dx*offset*scale,y,z+dz*offset*scale],
+        parts.push({mesh:this.structureMeshes.fence(section.mesh,corner),material:section.material,p:[x+dx*offset*scale,y,z+dz*offset*scale],
           s:[width*scale,model.scale[1]*scale,depth*scale],shadow:!ghost,
           rotation:direction ? [0,Math.sin(angle),0,Math.cos(angle)] : undefined});
       };
@@ -198,7 +210,7 @@ export class ColonyView {
       for(let turn=0;turn<4;turn++) if(fenceConnections===((1<<turn)|(1<<((turn+3)%4)))) {
         const corner = this.models.building('fenceCorner');
         if (corner) {
-          edge(turn,0,.5/1.76,corner,.5/1.76);
+          edge(turn,0,.5/1.76,true,corner,.5/1.76);
           return parts;
         }
         // Draw the connected straight sections until the authored corner is ready.
@@ -212,17 +224,14 @@ export class ColonyView {
       }
       return parts;
     }
-    if(model && (b.complete || ghost) && !(b.kind==='stoneDoor' && b.doorOpen)){
+    const openWithoutModel=b.doorOpen && (b.kind==='stoneDoor'||b.kind==='autoDoor'||b.kind==='pastureGate');
+    if(model && (b.complete || ghost) && !openWithoutModel){
       const angle=-rotation*Math.PI/4;
       const q:Rotation|undefined=rotation ? [0,Math.sin(angle),0,Math.cos(angle)] : undefined;
       const body={mesh:model.mesh,material:model.material,rotation:q,shadow:!ghost};
       if(b.kind==='wall'){
         const panels=this.windowedWalls.get(b.id) ?? [{min:[b.x,y,b.z],max:[b.x+w,y+WALL_HEIGHT,b.z+d]}];
-        for(const {min,max} of panels){
-          const width=(max[0]!-min[0]!)*scale,depth=(max[2]!-min[2]!)*scale;
-          parts.push({...body,p:[x+((min[0]!+max[0]!)/2-x)*scale,y+(min[1]!-y)*scale,z+((min[2]!+max[2]!)/2-z)*scale],
-            s:[rotation%2?depth:width,(max[1]!-min[1]!)*scale,rotation%2?width:depth]});
-        }
+        for(const {min,max} of panels) parts.push(wallPart(model.mesh,min,max));
       }else{
         const [sx,sy,sz]=model.scale;
         const fit=scale*(b.kind==='shelf' ? shelfFit(w,d) : 1);
@@ -273,14 +282,34 @@ export class ColonyView {
         part(.1,.34,.13,.29,.22,.27,'steel');
         for(const dz of [-.30,-.05]) part(-.13,.14,dz,.55,.20,.06,'plank');
         break;
-      case 'stoneDoor':
-        if(b.doorOpen) {
-          for(const dx of [-.45,.45]) part(dx,h/2,0,.10,h,.18,'stone');
-          part(0,h-.08,0,.8,.16,.18,'stone');
-          part(-.38,(h-.16)/2,.20,.12,h-.16,.55,'stone');
-        }
-        else part(0,h/2,0,.86,h,.16,'stone');
+      case 'door':
+      case 'stoneDoor': {
+        const finish=b.kind==='stoneDoor'?'stone':'wood';
+        for(const dx of [-.45,.45])part(dx,h/2,0,.10,h,.18,finish);
+        part(0,h-.08,0,.8,.16,.18,finish);
+        if(b.doorOpen)part(-.38,(h-.16)/2,.32,.12,h-.16,.68,finish);
+        else part(0,(h-.16)/2,0,.8,h-.16,.12,finish);
         break;
+      }
+      case 'autoDoor':
+        for(const dx of [-.44,.44])part(dx,h/2,0,.12,h,.21,'steel');
+        part(0,h-.09,0,.8,.18,.21,'steel');
+        const leafHeight=h-.18;
+        if(b.doorOpen)for(const dx of [-.36,.36])part(dx,leafHeight/2,0,.11,leafHeight,.12,'#486a83');
+        else part(0,leafHeight/2,0,.77,leafHeight,.12,'#486a83');
+        part(.35,h-.087,.115,.055,.04,.02,b.powered?'glow:#7cdb76':'bad',false);
+        break;
+      case 'pastureGate': {
+        // Match the authored gate's width and height. Keep both posts fixed while the leaf swings.
+        for(const dx of [-.43,.43])part(dx,.32,0,.12,.64,.14,'#986037');
+        for(const rail of [.21,.45]){
+          if(b.doorOpen)part(-.37,rail,.35,.08,.09,.73,'#b67543');
+          else part(0,rail,0,.78,.09,.08,'#b67543');
+        }
+        if(b.doorOpen)part(-.37,.33,.69,.09,.39,.07,'#986037');
+        else part(.33,.33,0,.07,.39,.09,'#986037');
+        break;
+      }
       case 'floor':part(0,.025,0,.98,.05,.98,'wood');break;
       default:{
         // 没有对应模型的设施继续使用建造目录中的颜色。
@@ -498,7 +527,8 @@ export class ColonyView {
         const y=terrain.terrainHeight(x,z);
         if(y<0)continue;
         const lift=zone.kind==='farm'?FARM_SOIL_HEIGHT:0;
-        parts.push({p:[x+.5,y+lift+.026,z+.5],s:[.94,.045,.94],c:'height:'+planningHeightColor(y).hex,shadow:false});
+        const color=planningHeightColor(zone.kind,y-(zone.anchorHeight??zone.y));
+        parts.push({p:[x+.5,y+lift+.026,z+.5],s:[.94,.045,.94],c:'height:'+color.hex,shadow:false});
       }
       this.put(`区域/${zone.id}`,parts,active);
     }
@@ -579,8 +609,9 @@ export class ColonyView {
     this.groups.clear();
     for (const material of this.materials.values()) this.assets.release(material).unwrap();
     this.materials.clear();
+    this.structureMeshes.dispose();
     this.assets.release(this.cube).unwrap();
-    this.assets.release(this.cloudMesh).unwrap();
+    for(const mesh of this.clouds?.meshes??[]) this.assets.release(mesh).unwrap();
   }
 
   private actorFor<K extends string>(actors:Map<K,CharacterView>, id:K, outfit:number) {

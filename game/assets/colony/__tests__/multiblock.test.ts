@@ -258,15 +258,17 @@ describe('campfire finale',()=>{
 });
 
 describe('door state owns collision, routing and shelter',()=>{
-  it('keeps an unreachable order and resumes at the site when a route opens',()=>{
+  it('keeps an unreachable order and resumes when an automatic door gains power',()=>{
     const {sim}=setup();
-    const gate=Array.from({length:48},(_,z)=>fixture(z===20?'door':'wall',24,z));
+    const gate=Array.from({length:48},(_,z)=>fixture(z===20?'autoDoor':'wall',24,z));
     const bed=fixture('bed',27,20);install(sim,...gate,bed);
     const order=sim.command({action:'demolish',id:bed.id});
     enableBuilder(sim);sim.tick(20);
     const job=()=>sim.snapshot().jobs.find(j=>j.id===order.id);
     expect(job()).toMatchObject({state:'blocked',progress:0,assignedTo:null});
-    sim.command({action:'toggleDoor',id:gate[20]!.id});
+    expect(sim.blocksVoxel(24,6,20)).toBe(true);
+    expect(sim.command({action:'toggleDoor',id:gate[20]!.id}).ok).toBe(false);
+    install(sim,fixture('solar',20,20));
     for(let i=0;i<40&&!job()?.assignedTo;i++)sim.tick(.25);
     expect(job()).toMatchObject({state:'working',progress:0});
     for(let i=0;i<160&&job()?.progress===0;i++)sim.tick(.25);
@@ -300,21 +302,77 @@ describe('door state owns collision, routing and shelter',()=>{
     const save:any=sim.serialize();save.colonists[0].position=[20.5,6,20.5];sim.load(save);
     expect(sim.command({action:'toggleDoor',id:door.id}).ok).toBe(false);expect(sim.snapshot().buildings[0]!.doorOpen).toBe(true);
   });
-  it('cancels a stale route through a newly closed door before the next movement step',()=>{
-    const{sim}=setup(),door=fixture('door',20,20);door.doorOpen=true;install(sim,door);
-    const save:any=sim.serialize(),c=save.colonists[0];c.position=[19.5,6,20.5];c.destination=[21.5,6,20.5];c.path=[[20.5,6,20.5],[21.5,6,20.5]];c.personal={kind:'wander',elapsed:0,duration:10,reserved:{}};sim.load(save);
-    expect(sim.command({action:'toggleDoor',id:door.id}).ok).toBe(true);
-    expect((sim.serialize() as any).colonists[0]).toMatchObject({path:[],personal:null});sim.tick(.25);expect(sim.snapshot().colonists[0]!.position[0]).toBeLessThan(20);
+  it.each(['door','stoneDoor','pastureGate'] as const)('reopens a %s on an active route and clears it in both directions',kind=>{
+    const{sim}=setup(),door=fixture(kind,20,20,1);door.doorOpen=true;install(sim,door);
+    for(const [start,end] of [[19.5,21.5],[21.5,19.5]] as const){
+      const save:any=sim.serialize(),c=save.colonists[0];
+      Object.assign(c,{position:[start,6,20.5],destination:[end,6,20.5],path:[[20.5,6,20.5],[end,6,20.5]],personal:{kind:'wander',elapsed:0,duration:10,reserved:{}}});
+      sim.load(save);
+      if(sim.snapshot().buildings[0]!.doorOpen)expect(sim.command({action:'toggleDoor',id:door.id}).ok).toBe(true);
+      expect(sim.blocksVoxel(20,6,20)).toBe(true);
+      sim.tick(.25);
+      expect(sim.blocksVoxel(20,6,20)).toBe(false);
+      sim.tick(.5);
+      expect(Math.floor(sim.snapshot().colonists[0]!.position[0])).toBe(20);
+      expect(sim.command({action:'toggleDoor',id:door.id}).ok).toBe(false);
+      sim.load(sim.serialize());
+      sim.tick(2);
+      expect(sim.snapshot().colonists[0]!.position[0]).toBeCloseTo(end);
+      expect(sim.blocksVoxel(20,6,20)).toBe(true);
+    }
   });
-  it('opening a closed bottleneck makes blocked real construction reachable',()=>{
+  it('a real construction route opens and clears a closed bottleneck',()=>{
     const{sim}=setup();const wall=Array.from({length:48},(_,z)=>fixture(z===20?'door':'wall',24,z));install(sim,...wall);
-    for(const c of sim.snapshot().colonists)sim.command({action:'priority',colonistId:c.id,job:'construct',value:1});
+    const worker=enableBuilder(sim);
     const order=sim.command({action:'build',kind:'floor',x:27,z:20});expect(order.ok).toBe(true);
-    for(let i=0;i<160;i++)sim.tick(.25);expect(sim.snapshot().buildings.find(b=>b.id===order.id)!.complete).toBe(false);
-    expect(sim.snapshot().jobs.find(j=>j.targetId===order.id)!.state).toBe('blocked');
-    expect(sim.command({action:'toggleDoor',id:wall[20]!.id}).ok).toBe(true);
-    for(let i=0;i<300&&!sim.snapshot().buildings.find(b=>b.id===order.id)!.complete;i++)sim.tick(.25);
+    let crossed=false;
+    for(let i=0;i<300&&!sim.snapshot().buildings.find(b=>b.id===order.id)!.complete;i++){
+      sim.tick(.25);
+      const p=sim.snapshot().colonists.find(c=>c.id===worker)!.position;
+      if(Math.floor(p[0])===24&&Math.floor(p[2])===20){
+        expect(sim.blocksVoxel(24,6,20)).toBe(false);
+        crossed=true;
+      }
+    }
+    expect(crossed).toBe(true);
     expect(sim.snapshot().buildings.find(b=>b.id===order.id)!.complete).toBe(true);
+    expect(sim.blocksVoxel(24,6,20)).toBe(true);
+  });
+  it('waits for a real wall to be demolished before crossing for construction',()=>{
+    const{sim}=setup();const wall=Array.from({length:48},(_,z)=>fixture('wall',24,z));install(sim,...wall);
+    enableBuilder(sim);
+    const order=sim.command({action:'build',kind:'floor',x:27,z:20});expect(order.ok).toBe(true);
+    sim.tick(20);
+    expect(sim.snapshot().jobs.find(j=>j.targetId===order.id)).toMatchObject({state:'blocked',assignedTo:null});
+    expect(sim.command({action:'demolish',id:wall[20]!.id}).ok).toBe(true);
+    for(let i=0;i<400&&!sim.snapshot().buildings.find(b=>b.id===order.id)!.complete;i++)sim.tick(.25);
+    expect(sim.snapshot().buildings.some(b=>b.id===wall[20]!.id)).toBe(false);
+    expect(sim.snapshot().buildings.find(b=>b.id===order.id)!.complete).toBe(true);
+  });
+  it('plans a pasture entrance beyond an existing closed gate',()=>{
+    const{sim}=setup();
+    install(sim,...Array.from({length:48},(_,z)=>fixture(z===20?'pastureGate':'fence',24,z,1)));
+    const plan=sim.command({action:'designate',kind:'pasture',x:26,z:18,w:5,d:4});
+    expect(plan.ok,plan.message).toBe(true);
+    expect(sim.blocksVoxel(24,6,20)).toBe(true);
+    expect(sim.snapshot().zones.find(z=>z.id===plan.id)?.pasture?.gate).toBeDefined();
+  });
+  it('senses the possessed body while paused and holds an automatic door during a power cut',()=>{
+    const{sim}=setup();const door=fixture('autoDoor',20,20,1),solar=fixture('solar',24,24);
+    install(sim,door,solar);
+    sim.command({action:'speed',value:0});
+    let playerX=18.9;
+    sim.setExternalOccupancySampler((x,_y,_z,w)=>playerX+.28>x&&playerX-.28<x+w);
+    sim.tick(0);expect(sim.blocksVoxel(20,6,20)).toBe(true);
+    playerX=19.5;
+    sim.tick(0);expect(sim.blocksVoxel(20,6,20)).toBe(false);
+    playerX=20.5;
+    const save:any=sim.serialize();
+    expect(save.buildings.find((b:BuildingView)=>b.id===door.id).doorOpen).toBeUndefined();
+    save.buildings=save.buildings.filter((b:BuildingView)=>b.id!==solar.id);sim.load(save);
+    expect(sim.snapshot().buildings[0]).toMatchObject({powered:false,doorOpen:true});
+    playerX=21.5;
+    sim.tick(0);expect(sim.blocksVoxel(20,6,20)).toBe(true);
   });
   it('updates enclosure immediately on open, close and complete demolition',()=>{
     const{sim}=setup(),walls:BuildingView[]=[];for(let z=20;z<=24;z++)for(let x=20;x<=24;x++)if(x===20||x===24||z===20||z===24)walls.push(fixture(x===22&&z===24?'door':'wall',x,z));install(sim,...walls);

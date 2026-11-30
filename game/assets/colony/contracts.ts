@@ -156,7 +156,7 @@ export interface BuildingDefinition { id: BuildingKind; name: string; descriptio
 export const BUILDING_DEFS: Record<BuildingKind,BuildingDefinition> = {
   sugarPress,
   extractionStation:{id:'extractionStation',name:'采集站',description:'建在石料点或铁矿点上。右键采集站可设定石料采集数量。居民携石镐采集，由搬运员送仓。',cost:balance.buildingCosts.extractionStation,work:12,power:0,blocking:true,color:[.62,.48,.32],category:'production'},
-  pastureGate:{id:'pastureGate',name:'牧场门',description:'供居民领动物进出。',cost:balance.buildingCosts.pastureGate,work:4,power:0,blocking:false,color:[.6,.39,.2],category:'structure'},
+  pastureGate:{id:'pastureGate',name:'牧场门',description:'居民可以开门通行并领动物进场，也可以手动开关。',cost:balance.buildingCosts.pastureGate,work:4,power:0,blocking:true,color:[.6,.39,.2],category:'structure'},
   milker:{id:'milker',name:'挤奶器',description:'在牧场内为成年母牛挤奶。',cost:balance.buildingCosts.milker,work:12,power:0,blocking:true,color:[.7,.75,.7],category:'agriculture'},
   henNest:{id:'henNest',name:'鸡窝',description:'居民在巢内收取母鸡产下的蛋。',cost:balance.buildingCosts.henNest,work:6,power:0,blocking:true,color:[.73,.59,.27],category:'agriculture'},
   shearingStand:{id:'shearingStand',name:'剪毛台',description:'建在牧场内。每只成年羊每天可剪出 2 份羊毛。',cost:balance.buildingCosts.shearingStand,work:8,power:0,blocking:true,color:[.68,.47,.29],category:'agriculture'},
@@ -262,6 +262,7 @@ export interface ColonyCommand {action:string;value?:unknown;kind?:string;x?:num
 export interface CommandResult {ok:boolean;message:string;id?:string}
 export type MerchantId = 'guide' | import('./specialist-catalog.ts').SpecialistId;
 export interface ColonyCommand { merchantId?: MerchantId }
+export interface ColonyCommand { anchorHeight?: number }
 export type MerchantHousing = Omit<import('./guide-housing.ts').GuideHousing,'npcId'> & {npcId:MerchantId};
 export interface SpecialistMerchantView {
   id: import('./specialist-catalog.ts').SpecialistId;
@@ -272,15 +273,15 @@ export interface SpecialistMerchantView {
 }
 export interface SpecialistMarketView {
   flags?: Partial<Record<MerchantId, Position>>;
-  availableRooms:{roomId:number;bedId:string;position:Position;comfort:number;cleanliness:number}[];
+  availableRooms:{roomId:number|null;cells:RoomView['cells'];bedId:string;position:Position;comfort:number;cleanliness:number}[];
   merchants:SpecialistMerchantView[];
   events:import('./market-calendar.ts').MarketEvent[];
 }
 export type MapToolMenu = 'build' | 'plan' | 'residents';
 export interface ColonistView {id:string;name:string;traits:string[];skills:Record<JobType,number>;priorities:Record<JobType,number>;schedule:Schedule;position:Position;health:number;hunger:number;rest:number;recreation:number;mood:number;disease:number;task:string;jobId:string|null;color:Position;carrying:Partial<Resources>;bag:PlayerInventorySlot[];bagSelected:number;stamina:number;facing:number;comfort:number}
 export interface BuildingView {id:string;kind:BuildingKind;x:number;y:number;z:number;w:number;h:number;d:number;rotation:BuildingRotation;doorOpen?:boolean;phase:'preparingTerrain'|'readyToBuild'|'constructing'|'completed';terrainPlanId?:string;blockedReason?:string;complete:boolean;progress:number;reserved:Partial<Resources>;powered:boolean;comfort:number;roomId:number|null;storage?:PlayerInventorySlot[]}
-export interface TerrainPlanView {id:string;target:number;cells:[number,number][];remainingCut:number;remainingFill:number;progress:number;state:'queued'|'working'|'blocked'|'completed';blockedReason?:string;buildingId?:string}
-export interface ZoneView {id:string;kind:'farm'|'stockpile'|'pasture';pasture?:Pasture;x:number;y:number;z:number;w:number;d:number;crop:CropKind;shelfId?:string;cells?:[number,number][]}
+export interface TerrainPlanView {id:string;target:number;anchorHeight?:number;cells:[number,number][];remainingCut:number;remainingFill:number;progress:number;state:'queued'|'working'|'blocked'|'completed';blockedReason?:string;buildingId?:string}
+export interface ZoneView {id:string;kind:'farm'|'stockpile'|'pasture';pasture?:Pasture;x:number;y:number;z:number;w:number;d:number;crop:CropKind;shelfId?:string;anchorHeight?:number;cells?:[number,number][]}
 export type WarehouseSlot = {x:number;z:number;slot:number;shelfId?:string};
 export type StoredStack = WarehouseSlot & ColdMark & {resource:Resource;count:number; freezing?:FreezeLot[]};
 export interface CropView {id:string;kind:CropKind;x:number;y:number;z:number;growth:number;planted:boolean}

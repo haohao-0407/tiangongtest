@@ -11,6 +11,7 @@ export function mountZoneMarquee(shell:HTMLElement, send:(action:string,data:Rec
   const ctx=canvas.getContext('2d')!;
   let tool='', pointer:number|null=null, sequence=0, gesture:ZoneGesture|null=null;
   let faces:ZoneSelection['faces']=[];
+  let anchorHeight:number|undefined;
   let selectionHint='';
   const draw=()=>{
     canvas.hidden=!gesture;
@@ -19,12 +20,13 @@ export function mountZoneMarquee(shell:HTMLElement, send:(action:string,data:Rec
     if(canvas.width!==Math.round(w*dpr)) canvas.width=Math.round(w*dpr);
     if(canvas.height!==Math.round(h*dpr)) canvas.height=Math.round(h*dpr);
     ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,w,h);
-    const color=tool==='chop'?'#e5b269':tool==='zone:pasture'?'#d8ad69':tool==='zone:farm'?'#90bd65':'#75baca';
+    const palette=tool==='chop'?'chop':tool==='zone:pasture'?'pasture':tool==='zone:farm'?'farm':'stockpile';
+    const color=planningHeightColor(palette,0).hex;
     for(const face of faces){
       ctx.beginPath();
       face.corners.forEach(([x,y],i)=>i?ctx.lineTo(x*w,y*h):ctx.moveTo(x*w,y*h));
       ctx.closePath();
-      ctx.fillStyle=face.blocked?'#e4564dbb':planningHeightColor(face.height).hex+'e6'; ctx.fill();
+      ctx.fillStyle=face.blocked?'#e4564dbb':planningHeightColor(palette,face.height-(anchorHeight??face.height)).hex+'eb'; ctx.fill();
       ctx.strokeStyle=face.blocked?'#ffafa8':face.pasture==='gate'?'#5fe88b':face.pasture==='fence'?'#d8ad69':'#18232980';
       ctx.lineWidth=face.pasture==='gate'||face.blocked?2:1; ctx.stroke();
       if(face.blocked){
@@ -42,7 +44,7 @@ export function mountZoneMarquee(shell:HTMLElement, send:(action:string,data:Rec
       ctx.strokeStyle=color; ctx.lineWidth=1; ctx.strokeRect(x,y,width,height);
     }
   };
-  const clear=()=>{pointer=null;gesture=null;faces=[];selectionHint='';draw();};
+  const clear=()=>{pointer=null;gesture=null;faces=[];anchorHeight=undefined;selectionHint='';draw();};
   const point=(event:PointerEvent):ScreenPoint=>{
     const rect=shell.getBoundingClientRect();
     const clip=(n:number)=>Math.max(0,Math.min(1,n));
@@ -81,12 +83,14 @@ export function mountZoneMarquee(shell:HTMLElement, send:(action:string,data:Rec
   return {
     setTool(value:string){if(value!==tool){clear();tool=value;}},
     get hint(){return selectionHint;},
-    preview(id:number,next:ZoneSelection['faces'],pastureHint?:string){
+    preview(id:number,next:ZoneSelection['faces'],height?:number,pastureHint?:string){
       if(!gesture || id!==sequence) return;
       faces=next;
+      anchorHeight=height;
       const invalid=next.filter(face=>face.blocked).length;
       selectionHint=tool==='chop' ? `已选 ${next.length} 棵树 · 松开左键安排伐木` :
         invalid ? `已选 ${next.length} 格 · ${invalid} 格禁止规划` : pastureHint??`已选 ${next.length} 格 · 松开左键提交`;
+      if(height!==undefined)selectionHint+=` · 起点标高 ${height}`;
       draw();
     },
     dispose(){listeners.abort();canvas.remove();},
