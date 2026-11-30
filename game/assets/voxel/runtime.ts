@@ -37,10 +37,10 @@ import { TerrainPlanView } from '../colony/terrain-view.ts';
 import {
   BUILDING_DEFS, HAMMER, AXE, PICKAXE, buildingItemKind, cropForPlantingItem, PLAYER_CHOP_SECONDS, PLAYER_CHOP_SECONDS_AXE,
   PLAYER_CHOP_STAMINA, PLAYER_CHOP_STAMINA_AXE, PLAYER_STAMINA_REGEN, RESIDENT_RADIUS, RESIDENT_HEIGHT, CHOP_WORK, workPercent,
-  CROP_DEFS, DEFAULT_CROP, RESEARCH_DEFS, isCropKind, type CropKind, type BuildingKind, type ColonyCommand, type ChestView, type MapToolMenu,
+  CROP_DEFS, DEFAULT_CROP, RESEARCH_DEFS, isCropKind, type CropKind, type BuildingKind, type ColonyCommand, type ColonySnapshot, type ChestView, type MapToolMenu,
 } from '../colony/contracts.ts';
 import { CropCards } from '../colony/crop-cards.ts';
-import { buildingDimensions, isSwingDoor, type BuildingPart } from '../colony/buildings.ts';
+import { buildingDimensions, type BuildingPart } from '../colony/buildings.ts';
 import { DUSK_SECONDS, PAN_SECONDS, FINALE_SECONDS, smooth } from '../colony/plaza.ts';
 import { raycastBuilding, raycastCrop, buildingProtectingVoxel } from '../colony/interaction.ts';
 
@@ -98,6 +98,9 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       let mapToolMenu: MapToolMenu | null = null, mapToolReturn = 0;
       let planningPanelOpen = false, planningGridVisible = false;
       let buildRotation = 0, selectedBuildingId: string | null = null;
+      let contextPoint: [number, number] | null = null;
+      let rightDrag: { x:number; y:number; moved:boolean } | null = null;
+      let mapContextClick = false;
       let previewConnection:ReturnType<typeof colony.placementConnection>;
       let hoverBuildingId: string | null = null, hoverBuildingPart: BuildingPart | null = null;
       let selectedTreeId: string | null = null, hoverTreeId: string | null = null;
@@ -384,7 +387,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         undo: tool.startsWith('sandbox:') && voxels.canUndo, redo: tool.startsWith('sandbox:') && voxels.canRedo, hoverCell: hoverCell ? [...hoverCell] : null,
         depositHint: tool==='build:extractionStation' && hoverCell ? colony.depositHint(hoverCell[0],hoverCell[2]) : undefined,
         status: demolitionHint ?? status, lastEdit, buildRotation, selectedBuildingId, hoverBuildingId, hoverBuildingPart: hoverBuildingPart ? {...hoverBuildingPart} : null,
-        selectedTreeId, hoverTreeId, hoverTreePart, trees: voxels.getTrees(), treeModel: treeView.read(),
+        selectedTreeId, contextPoint, hoverTreeId, hoverTreePart, trees: voxels.getTrees(), treeModel: treeView.read(),
         wildPlants: plantView.read(),
         wildAnimals: animalView.read(),
         characters: colonyView.readCharacters(followId),
@@ -450,7 +453,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       const execute = (command: ColonyCommand) => {
         const result = colony.command(command); status = result.message; colonyState = colony.snapshot(); refreshState = true;
         if (selectedBuildingId && !colonyState.buildings.some(b=>b.id===selectedBuildingId)) selectedBuildingId = null;
-        if (command.action === 'select') { selectedBuildingId = null; selectedTreeId = null; }
+        if (command.action === 'select') { selectedBuildingId = null; selectedTreeId = null; contextPoint = null; }
         hoverKey = '';
         return result;
       };
@@ -462,7 +465,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       const toggleView = (leftDown: boolean) => {
         if (viewMode==='god') {
           const resident=tool==='inspect' ? colony.possessColonist(colonyState.selectedColonistId) : null;
-          if(!resident){status='左键选中村民，再按 R 附身';}
+          if(!resident){status='右键村民，再按 R 附身';}
           else {
             godReturn={target:[...target],yaw,pitch,distance};
             viewMode='character';followId=resident.id;
@@ -483,7 +486,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           colony.releaseControl();
           viewMode='god';followId=null;
           target=[...godReturn.target];yaw=godReturn.yaw;pitch=godReturn.pitch;distance=godReturn.distance;
-          status='已返回俯视 · 左键选中村民，按 R 附身';
+          status='已返回俯视 · 右键村民打开操作';
           demolitionHint=null;destructionProgress=null;hoverKey='';
           colonyState=colony.snapshot();
         }
@@ -501,16 +504,13 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         refreshState = true;
       };
       const cancelMapTool = () => {
-        status = mapToolMenu === 'residents' ? '已取消安排入住' : mapToolMenu === 'build' ? '已取消摆放' : '已取消规划操作';
+        status = mapToolMenu === 'residents' ? '已取消安排入住' : mapToolMenu === 'build' ? '已取消摆放' : '已退出当前规划工具';
         finishMapTool();
-      };
-      const executePlan = (command: ColonyCommand) => {
-        if (execute(command).ok && mapToolMenu === 'plan') finishMapTool();
       };
       const finishStroke = () => {
         if (!stroke) return;
         const pending = stroke; cancelStroke();
-        if (pending.cells.size) executePlan({ action: 'level', target: pending.target, cells: [...pending.cells.values()] });
+        if (pending.cells.size) execute({ action: 'level', target: pending.target, cells: [...pending.cells.values()] });
       };
       const putBrush = (cells: Map<number, [number, number]>, x: number, z: number, size: number) => {
         const half = Math.floor(size / 2);
@@ -537,7 +537,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         if (parsed?.version === 2) nextColony.load(parsed.colony);
         voxels = nextWorld; colony = nextColony; colonyState = colony.snapshot();
         connectPlayerOccupancy(); selectedBuildingId = null; hoverBuildingId = null; hoverBuildingPart = null; buildRotation = 0;
-        selectedTreeId = null; hoverTreeId = null; hoverTreePart = null;
+        selectedTreeId = null; contextPoint = null; hoverTreeId = null; hoverTreePart = null;
         colony.setCrowdObstacleSampler(blocked);
         colony.setWalkSurfaceSampler((x,z,fallback)=>pcgView.walkHeight(x,z,fallback));
         terrainView.clear(); pcgView.clear();
@@ -573,14 +573,14 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
             mapToolMenu = housingToolResident(tool) ? 'residents' : c.menu === 'plan' ? 'plan'
               : c.menu === 'build' && (tool.startsWith('build:') || tool === 'place-chest') ? 'build' : null;
             if(tool.startsWith('sandbox:')) {mode = tool.endsWith('remove')?'remove':'build';execute({action:'speed',value:0});status='沙盒编辑 · 已暂停居民模拟，材料无限';}
-            else status = tool==='inspect'?'左键选择村民，按 R 附身':tool==='place-chest'?'点击空地放置木箱':tool.startsWith('build:')?'安放建筑蓝图 · R 旋转 · 先整平地基，再施工':tool==='clear'?'点击蓝图取消，点击建筑安排拆除，点击农田收回这一格':tool==='chop'?'俯视框选树木，或点击树冠安排单棵砍伐':tool==='interact'?'点击门的任一部分开关门':tool==='level'?'等高整地 · 拖动规划，松开下达蓝图 · Shift 点击取样':tool.startsWith('zone:')?'左键拖框规划，松开提交 · 单击一格 · Esc 或右键取消':'点击地面下达工作订单';
+            else status = tool==='inspect'?'右键村民、设施或树木打开操作':tool==='place-chest'?'点击空地放置木箱':tool.startsWith('build:')?'安放建筑蓝图 · R 旋转 · 先整平地基，再施工':tool==='clear'?'点击蓝图取消，点击建筑安排拆除，点击农田收回这一格':tool==='chop'?'俯视框选树木，或点击树冠安排单棵砍伐':tool==='interact'?'点击门的任一部分开关门':tool==='level'?'等高整地 · 拖动规划，松开下达蓝图 · Shift 点击取样':tool.startsWith('zone:')?'左键拖框规划，松开提交 · 单击一格 · Esc 或右键取消':'点击地面下达工作订单';
           }
           if (c.action === 'cancel-map-tool' && mapToolMenu) cancelMapTool();
           if (c.action === 'tool' && housingToolResident(tool)) status = colonyState.specialistMarket.availableRooms.length
             ? '绿色地格可入住 · 左键插旗，右键或 Esc 取消' : '当前没有合格空房，需准备封闭、可达且有床和餐桌的住房';
           if (c.action === 'planning-panel') planningPanelOpen = c.open === true;
           if (c.action === 'rotateBuild') rotateBuild();
-          if (c.action === 'clearSelection') { execute({action:'select'}); selectedBuildingId=null; }
+          if (c.action === 'clearSelection') execute({action:'select'});
           if (c.action === 'terrain-settings') {
             if (c.target !== undefined && (!Number.isInteger(c.target) || c.target < 1 || c.target > voxels.height - 2)) throw new Error(`目标高度为 1–${voxels.height - 2}`);
             if (c.size !== undefined && (!Number.isInteger(c.size) || c.size < 1 || c.size > 25)) throw new Error('笔刷宽度为 1–25 格；大范围可用框选');
@@ -661,7 +661,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
             cancelStroke(); buildHeight = null;
             voxels = new VoxelWorld(c.seed.trim().slice(0, 80)); colony = new ColonySimulation(voxels); colonyState = colony.snapshot();
             connectPlayerOccupancy(); selectedBuildingId = null; hoverBuildingId = null; hoverBuildingPart = null; buildRotation = 0;
-            selectedTreeId = null; hoverTreeId = null; hoverTreePart = null;
+            selectedTreeId = null; contextPoint = null; hoverTreeId = null; hoverTreePart = null;
             colony.setCrowdObstacleSampler(blocked);
             colony.setWalkSurfaceSampler((x,z,fallback)=>pcgView.walkHeight(x,z,fallback));
             terrainView.clear(); pcgView.clear();
@@ -812,6 +812,17 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           } else if (input && !opening) {
             const k = input.keyboard;
             const cancelToolWithMouse = mapToolMenu && !uiHover && input.mouse.justPressed(2);
+            mapContextClick = false;
+            const pointer = input.mouse.position;
+            if(input.mouse.justPressed(2)){
+              rightDrag = !uiHover && !cancelToolWithMouse && viewMode==='god' && pointer
+                ? { x:pointer.x, y:pointer.y, moved:false } : null;
+            }
+            if(rightDrag && pointer && Math.hypot(pointer.x-rightDrag.x,pointer.y-rightDrag.y)>5) rightDrag.moved=true;
+            if(input.mouse.justReleased(2)){
+              mapContextClick=!!rightDrag&&!rightDrag.moved&&!uiHover;
+              rightDrag=null;
+            }
             const dx = Number(k.downCode('KeyD') || k.downCode('ArrowRight')) - Number(k.downCode('KeyA') || k.downCode('ArrowLeft'));
             const dz = Number(k.downCode('KeyS') || k.downCode('ArrowDown')) - Number(k.downCode('KeyW') || k.downCode('ArrowUp'));
 
@@ -907,7 +918,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
                 }
                 // 右键按住拖动 = 平移镜头，和 Unity 那边手感一致。
                 // 拉得越远，同样的像素位移扫过的地面越多，所以系数带上 distance。
-                if (input.mouse.button(2) && !cancelToolWithMouse) {
+                if (input.mouse.button(2) && rightDrag?.moved) {
                   const k2 = distance * panSensitivity;
                   const rx = Math.cos(panYaw), rz = -Math.sin(panYaw);
                   const fx = -Math.sin(panYaw), fz = -Math.cos(panYaw);
@@ -994,19 +1005,19 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
               if(pen){
                 const border=new Set(pen.border.map(p=>p.join(','))),gates=new Set(pen.gates.map(p=>p.join(',')));
                 zonePreview.faces=pen.cells.map(([x,z])=>{
-                  const face=zoneFace(x,z,target,distance*TAN_HALF_FOV,aspect,false),key=[x,z].join(',');
+                  const face=zoneFace(voxels,x,z,target,distance*TAN_HALF_FOV,aspect,false),key=[x,z].join(',');
                   face.pasture=gates.has(key)?'gate':border.has(key)?'fence':undefined;
                   return face;
                 });
               }
               const mergeHint=pen?.merged?`合并 ${pen.merged} 片已有牧场 · 共 ${pen.cells.length} 格 · `:'';
-              port?.postMessage({type:'voxel:zone-preview',sequence,faces:zonePreview.faces,pastureHint:pen?mergeHint+(pen.gate?`净容量 ${pen.capacity} · 绿格为入口`:'无可用入口，请调整选区'):undefined});
+              port?.postMessage({type:'voxel:zone-preview',sequence,faces:zonePreview.faces,pastureHint:pen?mergeHint+(pen.gate?`净容量 ${pen.capacity} · 绿框为入口`:'无可用入口，请调整选区'):undefined});
             }
             if (submit) {
               const {cells,invalid}=zonePreview;
               clearZoneDrag();
               if (invalid.length) {status=`含 ${invalid.length} 格禁止规划，本次未提交。请重新框选空地。`;refreshState=true;}
-              else executePlan({action:'designate',kind:tool==='chop'?'chop':tool.slice(5),cells,crop});
+              else execute({action:'designate',kind:tool==='chop'?'chop':tool.slice(5),cells,crop});
             }
           }
           const releasedStroke = !!stroke && !!input && (!input.mouse.button(0) || input.mouse.justReleased(0));
@@ -1054,6 +1065,29 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
             const buildingHit = origin && direction ? raycastBuilding(colonyState.buildings, origin, direction, pickLimit) : null;
             const treeHit = origin && direction ? raycastTree(voxels.getTrees(), origin, direction, buildingHit?.distance ?? pickLimit) : null;
             const objectHit = treeHit ? null : buildingHit;
+            if(tool==='inspect' && viewMode==='god' && mapContextClick && m){
+              let pawn:ColonySnapshot['colonists'][number]|undefined;
+              let nearest=Math.min(hit?.distance??1200,objectHit?.distance??Infinity,treeHit?.distance??Infinity);
+              if(origin && direction)for(const resident of colonyState.colonists){
+                const dx=resident.position[0]-origin[0], dy=resident.position[1]+.8-origin[1], dz=resident.position[2]-origin[2];
+                const distance=dx*direction[0]+dy*direction[1]+dz*direction[2];
+                if(distance>0&&distance<nearest&&Math.hypot(dx-direction[0]*distance,dy-direction[1]*distance,dz-direction[2]*distance)<.8){
+                  nearest=distance; pawn=resident;
+                }
+              }
+              if(!pawn&&!objectHit&&!treeHit&&hit){
+                const [x,,z]=hit.cell;
+                pawn=colonyState.colonists.find(p=>Math.hypot(p.position[0]-x-.5,p.position[2]-z-.5)<1.1);
+              }
+              execute({action:'select',colonistId:pawn?.id});
+              if(!pawn){selectedBuildingId=objectHit?.building.id??null;selectedTreeId=treeHit?.tree.id??null;}
+              if(pawn||objectHit||treeHit)contextPoint=[m.x/size.width,m.y/size.height];
+              if(pawn)status=pawn.name;
+              else if(objectHit)status=BUILDING_DEFS[objectHit.building.kind].name;
+              else if(treeHit)status='整棵树木';
+              else if(hit?.block===BLOCK.SteelOre||hit?.block===BLOCK.StoneDeposit)status=colony.depositHint(hit.cell[0],hit.cell[2]);
+              else status=hit ? BLOCKS[hit.block]?.name??'地块' : '右键物体打开操作';
+            }
             if (viewMode==='character' && tool==='inspect' && origin && direction) {
               const id=pickMerchant(townMerchants(colonyState),[player.x,player.y,player.z],origin,direction,
                 Math.min(hit?.distance??Infinity,buildingHit?.distance??Infinity,treeHit?.distance??Infinity));
@@ -1084,7 +1118,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
               : null;
             const playerPosition: Point = [player.x, player.y, player.z];
             if (viewMode === 'character' && tool === 'inspect' && !cropHit && objectHit?.building.complete) {
-              nextDemolitionHint = `左键查看${BUILDING_DEFS[objectHit.building.kind].name} · 可管理拆除任务`;
+              nextDemolitionHint = `右键操作${BUILDING_DEFS[objectHit.building.kind].name}`;
             }
 
             const terrainAhead = !objectHit || (!objectHit.building.complete && held===PICKAXE && hit && hit.distance<=objectHit.distance+.001);
@@ -1268,14 +1302,17 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
               }
             } else if (!stroke) { terrainView.clearPreview(); previewKey = ''; }
             if (!sandbox && !canopyChop && !leveling && !overhead() && (hit||objectTarget||treeTarget||clearCropHit)
-              && (input.mouse.justPressed(0) && !cropHit && !placingCarried && !excavating || input.mouse.justPressed(2) && !plantingCell)) {
+              && (input.mouse.justPressed(0) && (tool!=='inspect'||viewMode==='character') && !cropHit && !placingCarried && !excavating
+                || input.mouse.justPressed(2) && !plantingCell && (viewMode==='character'||tool!=='inspect'))) {
               const x=treeTarget?treeHit.tree.x:objectTarget?objectHit.part.x:clearCropHit?.x??hit!.cell[0],z=treeTarget?treeHit.tree.z:objectTarget?objectHit.part.z:clearCropHit?.z??hit!.cell[2];
               if(input.mouse.justPressed(2)){
-                // 角色视角下贴着东西右键 = 打开它。箱子优先于随从（箱子不会自己走开）。
-                // 俯视视角不接这个键，那里右键是拖镜头和取消工具。
-                const chestHere = viewMode === 'character' ? nearChest(x, z) : undefined;
+                const chest = viewMode === 'character' ? nearChest(x,z) : undefined;
                 const near = viewMode === 'character' ? nearColonist() : null;
-                if (chestHere) { port?.postMessage({ type: 'voxel:openChest', id: chestHere.id }); status = '打开木箱'; }
+                if (chest) { port?.postMessage({ type: 'voxel:openChest', id: chest.id }); status = '打开木箱'; }
+                else if (viewMode==='character' && tool==='inspect' && objectHit && m) {
+                  execute({action:'select'}); selectedBuildingId=objectHit.building.id;
+                  contextPoint=[m.x/size.width,m.y/size.height]; status=BUILDING_DEFS[objectHit.building.kind].name;
+                }
                 else if (near) { port?.postMessage({ type: 'voxel:openFollower', id: near.id }); status = '打开随从'; }
                 else { tool='inspect'; status='已取消当前工具'; }
                 refreshState=true;
@@ -1293,31 +1330,16 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
                   : execute({ action: 'build', kind: tool.slice(6), x, z, target: buildHeight ?? voxels.terrainHeight(x, z), rotation: buildRotation });
                 if (result.ok && mapToolMenu === 'build' && !ctrl) finishMapTool();
               }
-              else if(tool==='pasture-gate')executePlan({action:'pastureGate',x,z});
-              else if(tool.startsWith('herd:'))executePlan({action:'herdAnimal',id:tool.slice(5),x,z});
-              else if(['chop','harvest'].includes(tool))executePlan({action:'designate',kind:tool,x,z,...(tool==='chop'&&treeHit?{id:treeHit.tree.id}: {})});
+              else if(tool==='pasture-gate')execute({action:'pastureGate',x,z});
+              else if(tool.startsWith('herd:'))execute({action:'herdAnimal',id:tool.slice(5),x,z});
+              else if(['chop','harvest'].includes(tool))execute({action:'designate',kind:tool,x,z,...(tool==='chop'&&treeHit?{id:treeHit.tree.id}: {})});
               else if(tool==='interact'){
-                if(objectHit){
-                  if (mapToolMenu !== 'plan') { selectedBuildingId = objectHit.building.id; selectedTreeId = null; }
-                  executePlan({action:'toggleDoor',id:objectHit.building.id});
-                }else{status='点击门的任一部分开关门';refreshState=true;}
+                if(objectHit)execute({action:'toggleDoor',id:objectHit.building.id});
+                else{status='点击门的任一部分开关门';refreshState=true;}
               }
               else if(tool==='clear'){
-                executePlan({action:'clear',id:clearCropHit ? undefined : objectHit?.building.id ?? treeHit?.tree.id,
+                execute({action:'clear',id:clearCropHit ? undefined : objectHit?.building.id ?? treeHit?.tree.id,
                   x:clearCropHit?.x ?? x,z:clearCropHit?.z ?? z});
-              }else{
-                const o=r?Array.from(ray.getOrigin(vec3.create(),r))as Point:[0,0,0]as Point;
-                const d=r?Array.from(ray.getDirection(vec3.create(),r))as Point:[0,0,0]as Point;
-                const picks=colonyState.colonists.filter(p=>p.id!==followId).map(p=>{const v=[p.position[0]-o[0],p.position[1]+.8-o[1],p.position[2]-o[2]];const t=v[0]!*d[0]+v[1]!*d[1]+v[2]!*d[2];return{p,t,dist:Math.hypot(v[0]!-d[0]*t,v[1]!-d[1]*t,v[2]!-d[2]*t)};}).filter(q=>q.t>0&&q.t<(hit?.distance??1200)&&q.dist<.8).sort((a,b)=>a.t-b.t);
-                const pawn=picks[0]?.p??colonyState.colonists.find(p=>p.id!==followId&&Math.hypot(p.position[0]-(x+.5),p.position[2]-(z+.5))<1.1);
-                if(pawn&&((!objectHit&&!treeHit)||(picks[0]?.t??Infinity)<Math.min(objectHit?.distance??Infinity,treeHit?.distance??Infinity)))execute({action:'select',colonistId:pawn.id});
-                else if(treeHit && viewMode === 'god'){execute({action:'select'});selectedTreeId=treeHit.tree.id;status=`整棵树木 · 树干、分枝与树冠共用一个物体 · 高 ${treeHit.tree.trunkHeight+2} 格`;refreshState=true;}
-                else {
-                  const b=objectHit?.building; execute({action:'select'}); selectedBuildingId=b?.id??null;
-                  status=b?`${BUILDING_DEFS[b.kind as BuildingKind].name} · ${b.complete?'已建成':b.phase==='preparingTerrain'?'准备地基':`施工 ${Math.round(b.progress*100)}%`}${isSwingDoor(b.kind)?b.doorOpen?' · 开启':' · 关闭':''}${b.blockedReason?` · ${b.blockedReason}`:''}`
-                    :`${BLOCKS[hit?.block ?? BLOCK.Air]?.name ?? '地块'} [${x}, ${z}] · 地面标高 ${voxels.terrainHeight(x,z)}${hit?.block===BLOCK.SteelOre||hit?.block===BLOCK.StoneDeposit?' · '+colony.depositHint(x,z):''}`;
-                  refreshState=true;
-                }
               }
             }
             if (sandbox && (hit||objectHit||treeHit) && (input.mouse.justPressed(0) || input.mouse.justPressed(2))) {
@@ -1331,7 +1353,6 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
                   selectedTreeId=null;colony.tick(0);colonyState=colony.snapshot();changed('已移除整棵树 · Ctrl + Z 恢复 · 沙盒移除不产出木材');
                 }else{status='此处属于整棵树木，请先整体移除或选择其他位置';refreshState=true;}
               } else if(objectHit){
-                selectedBuildingId=objectHit.building.id;selectedTreeId=null;
                 if(shouldRemove)execute({action:'demolish',id:objectHit.building.id});
                 else{status='设施占用此处，请先整体拆除或选择其他位置';refreshState=true;}
               } else if(protectedBuilding){status='此格属于设施或它的地基，请先整体拆除设施';refreshState=true;}

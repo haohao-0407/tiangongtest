@@ -1,5 +1,6 @@
-import { CLOUD_CLUSTER } from './cloud-shape.ts';
 import { footprintCells, type Footprint } from './zone-cells.ts';
+import { buildCloudMesh } from './cloud-mesh.ts';
+import { planningHeightColor } from './planning-height.ts';
 import type { World, EntityHandle } from '@forgeax/engine/ecs';
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import { createBoxGeometry } from '@forgeax/engine/geometry';
@@ -22,7 +23,7 @@ import { PointLight } from '@forgeax/engine/render';
 type V3=[number,number,number];
 type Rotation=[number,number,number,number];
 const IDENTITY:Rotation=[0,0,0,1];
-type Part = { material?: AssetHandle<'material'>; light?: { intensity:number; range:number }; p: V3; s: V3; shadow?: boolean; rotation?: Rotation } &
+type Part = { material?: AssetHandle<'material'>; light?: { intensity:number; range:number }; p: V3; s: V3; shadow?: boolean; receiveShadow?: boolean; rotation?: Rotation } &
   ({ c: string; mesh?: undefined } | { mesh: AssetHandle<'mesh'>; c?: undefined });
 type RenderPawn={id:string;name:string;position:V3;health:number;facing?:number;task?:string;job?:string;bag?:readonly PlayerInventorySlot[];bagSelected?:number;carrying?:Partial<Record<string,number>>};
 type RenderBuilding={id:string;kind:string;x:number;y:number;z:number;w?:number;d?:number;h?:number;rotation?:number;connections?:number;doorOpen?:boolean;complete:boolean;progress:number;powered?:boolean;phase?:string;previousBoundary?:BuildingView['previousBoundary']};
@@ -44,7 +45,7 @@ const COLORS:Record<string,string>={
   wood:'#a97943',plank:'#c6995c',stoneBrick:'#8c928b',pigIron:'#684f4b',dirt:'#845a3a',stone:'#9ca9a5',steel:'#899fae',food:'#e4bc63',meal:'#d4834b',medicine:'#ecf4dd',cloth:'#c2b3d9',silver:'#e5d69b',components:'#d0ad45',
   dark:'#2e4247',cream:'#f0ddba',blanket:'#568b9b',white:'#fff3d5',green:'#63935e',gold:'#e5c66f',blue:'#4d7d96',black:'#233135',
   light:'#c5e4cd',soil:'#7e563b',
-  blueprint:'#75cece',zonePasture:'#d8ad69',zoneFarm:'#90bd65',zoneStock:'#75baca',selected:'#ecd78c',health:'#9fc174',bad:'#c56b55',
+  blueprint:'#75cece',zoneStock:'#75baca',selected:'#ecd78c',health:'#9fc174',bad:'#c56b55',
   playerMark:'#ffd76e', seedPack:'#ba955c', luggageStrap:'#473327', luggageTrim:'#987044',
 };
 const rgba=(hex:string):[number,number,number,number]=>{
@@ -55,9 +56,14 @@ const rgba=(hex:string):[number,number,number,number]=>{
 const SHELF_BOARD_HEIGHTS = [.25,.80,1.35] as const;
 const shelfFit = (w:number,d:number) => Math.max(w,d) === 1 ? 1/1.8 : 1;
 
+const CLOUD_BASE_HEIGHT = 42;
+const CLOUD_BLOCK_HEIGHT = 1.5;
+const CLOUD_HALF_TURN:Rotation=[0,1,0,0];
+
 /** Native meshes only. The simulation remains the authority; this layer never changes it. */
 export class ColonyView {
   private cube:AssetHandle<'mesh'>;
+  private readonly cloudMesh:AssetHandle<'mesh'>;
   private materials=new Map<string,AssetHandle<'material'>>();
   private groups=new Map<string,{signature:string;entities:EntityHandle[];transforms:number[][]}>();
   private residents = new Map<string, CharacterView>();
@@ -67,17 +73,18 @@ export class ColonyView {
     private readonly models:ColonyModels, private readonly cropCards:CropCards,
     private readonly windowedWalls:ReadonlyMap<string,WallPanel[]>){
     this.cube=assets.create(createBoxGeometry(1,1,1).unwrap()).unwrap();
+    this.cloudMesh=assets.create(buildCloudMesh()).unwrap();
   }
   private material(key:string):AssetHandle<'material'>{
     const existing=this.materials.get(key);if(existing)return existing;
-    const cloudKeys=['cloudHigh','cloudHigh2'];
-    const translucent=['blueprint','zonePasture','zoneFarm','zoneStock','selected'].includes(key);
-    const c=cloudKeys.includes(key)?[0.93,0.95,0.97,1] as [number,number,number,number]:rgba(COLORS[key]??key);
+    const heat=key.startsWith('height:');
+    const translucent=heat||['blueprint','zoneStock','selected'].includes(key);
+    const c:[number,number,number,number]=key==='cloudHigh'?[.93,.95,.97,1]:rgba(heat?key.slice(7):COLORS[key]??key);
     if (key.startsWith('glow:')) {
       const glow=this.assets.create(Materials.unlit(rgba(key.slice(5)))).unwrap();
       this.materials.set(key,glow);return glow;
     }
-    if(translucent)c[3]=key==='blueprint'?.35:.28;
+    if(translucent)c[3]=heat?.85:key==='blueprint'?.35:.28;
     const value=translucent?Materials.unlit(c,{queue:RenderQueue.Transparent,renderState:{depthWriteEnabled:false,cullMode:'none',blend:{color:{srcFactor:'src-alpha',dstFactor:'one-minus-src-alpha',operation:'add'},alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha',operation:'add'}}}}):Materials.standard({baseColor:c,roughness:.86,metallic:key==='steel'?.3:0});
     const handle=this.assets.create(value).unwrap();this.materials.set(key,handle);return handle;
   }
@@ -89,7 +96,7 @@ export class ColonyView {
       group={signature:sig,transforms:parts.map(p=>[...p.p,...p.s,...(p.rotation??rotation)]),entities:parts.map((p,i)=>this.world.spawn(
         {component:Name,data:{value:`${key}/${i}`}},{component:Transform,data:{pos:p.p,scale:p.s,quat:p.rotation??rotation}},
         {component:MeshFilter,data:{assetHandle:p.mesh??this.cube}},{component:MeshRenderer,data:{materials:p.mesh===undefined?[this.material(p.c)]:p.material!==undefined ? [p.material] : []}},
-        {component:ShadowParticipation,data:{cast:p.shadow!==false,receive:true}},
+        {component:ShadowParticipation,data:{cast:p.shadow!==false,receive:p.receiveShadow!==false}},
         ...(p.light ? [{component:PointLight,data:{color:[1,.57,.24],...p.light}}] : []),
       ).unwrap())};this.groups.set(key,group);
     }else for(let i=0;i<parts.length;i++){
@@ -97,55 +104,31 @@ export class ColonyView {
       if(next.some((n,j)=>n!==group!.transforms[i]![j])){this.world.set(group.entities[i]!,Transform,{pos:p.p,scale:p.s,quat:q}).unwrap();group.transforms[i]=next;}
     }
   }
-  /**
-   * 云影：在天空放一批扁平云片，让方向光把它们的影子投到地面。
-   *
-   * 为什么这么做：贴地的半透明平面看起来是「雾」，因为它不随光照角度变化、
-   * 也不会被地形遮挡。真正的阴影是阴影贴图算出来的——所以只要把云放到天上，
-   * 打开 cast，地面自然就有了严丝合缝的影子：跨台阶、绕建筑、随地形起伏都对。
-   *
-   * 云片本身故意做得很淡（薄云），玩家抬头能看到一点点，但不抢戏。
-   */
   private renderClouds(time:number,active:Set<string>){
-    const CLOUD_Y=18, DRIFT_X=1.1, DRIFT_Z=0.4;
-    // 云片布局：错开的大块，别排成整齐的阵列
-    // 阳光几乎垂直（[-0.32,-0.91,-0.24]），所以影子基本就在云正下方。
-    // 云片要铺在**地图中间**——出生点和主要活动区都在 128 附近，
-    // 之前围着原点摆，玩家在 125 格开外，头顶根本没云。
+    const DRIFT_X=1.1, DRIFT_Z=0.4;
     const CX=128, CZ=128;
-    // 每片之间留出比自身更大的空隙，地面才会出现「一块亮一块暗」，
-    // 连成一片就只是一层均匀的灰，看不出是云。
-    const SHAPES:[number,number,number,number][]=[
+    const shapes=[
       // x, z, 宽, 深
-      [0,0,26,20],
-      [46,34,22,16],
-      [-40,-32,24,18],
-      [24,-50,20,15],
-      [-52,40,22,17],
-      [64,-8,18,14],
-      [-8,54,20,15],
-      [78,50,16,12],
-      [-74,-10,18,14],
-    ];
-    // 每片云由几个错开的小块拼出来。
-    // 单个矩形投出来的影子是规整的方块，一眼就看出是几何体；
-    // 错开叠一叠，轮廓才有起伏，像真的云。
-    const parts:Part[]=[];
-    for(const [bx,bz,bw,bd]of SHAPES){
-      // 云在世界里飘。用取模让它们绕地图循环，否则跑几个小时后全飘出地图。
-      const wrap=(v:number)=>((v%256)+256)%256;
-      const x=wrap(CX+bx+time*DRIFT_X);
-      const z=wrap(CZ+bz+time*DRIFT_Z);
-      for(const [ox,oz,sw,sd]of CLOUD_CLUSTER){
-        parts.push({
-          p:[x+ox*bw,CLOUD_Y+(ox+oz)*0.8,z+oz*bd],
-          s:[bw*sw,0.6,bd*sd],
-          c:'cloudHigh',
-          shadow:true,
-        });
-      }
-    }
-    // signature 固定，靠 put 的 transform 分支移动（每帧重建 48 个实体会掉帧）
+      [0,0,22,17],
+      [46,34,19,14],
+      [-40,-32,20,15],
+      [24,-50,17,13],
+      [-52,40,19,14],
+      [64,-8,15,12],
+      [-8,54,17,13],
+      [78,50,14,10],
+      [-74,-10,15,12],
+    ] as const;
+    const wrap=(v:number)=>((v%256)+256)%256;
+    const material=this.material('cloudHigh');
+    const parts=shapes.map(([x,z,width,depth],index):Part=>({
+      p:[wrap(CX+x+time*DRIFT_X),CLOUD_BASE_HEIGHT,wrap(CZ+z+time*DRIFT_Z)],
+      s:[width,CLOUD_BLOCK_HEIGHT,depth],
+      mesh:this.cloudMesh,
+      material,
+      rotation:index%2===0 ? IDENTITY : CLOUD_HALF_TURN,
+      receiveShadow:false,
+    }));
     this.put('云影',parts,active,'cloud');
   }
 
@@ -465,20 +448,39 @@ export class ColonyView {
         this.drawResident(resident, time, !state.finale && resident.id === state.selectedColonistId);
       }
     }
-    const builtFenceCells=new Set(state.buildings
-      .filter(b=>(b.complete || b.previousBoundary) && (b.kind==='fence' || b.kind==='pastureGate'))
-      .map(b=>`${b.x},${b.y},${b.z}`));
+    const builtFenceCells=new Map<string,RenderBuilding>();
+    for(const plan of state.buildings){
+      const boundary=plan.previousBoundary ?? plan;
+      if((plan.complete || plan.previousBoundary) && (boundary.kind==='fence' || boundary.kind==='pastureGate')){
+        builtFenceCells.set(`${plan.x},${plan.z}`,plan.previousBoundary ? {...plan,...boundary,complete:true} : plan);
+      }
+    }
     for(const plan of state.buildPreview?[...state.buildings,state.buildPreview]:state.buildings){
       const b=plan.previousBoundary ? {...plan,...plan.previousBoundary,complete:true} : plan;
       const w=b.w??1,d=b.d??1,h=b.h??1,x=b.x+w/2,y=b.y,z=b.z+d/2,rotation=b.rotation??0;
+      const ghost=b.id==='placement-preview';
       let fenceConnections=0;
-      if (b.kind==='fence' && (b.complete || b.id==='placement-preview')) {
+      const stepPosts:Part[]=[];
+      if (b.kind==='fence' && (b.complete || ghost)) {
         for (let side=0;side<CARDINALS.length;side++) {
-          const [dx,dz]=CARDINALS[(side+rotation)%4]!;
-          if (builtFenceCells.has(`${b.x+dx},${b.y},${b.z+dz}`)) fenceConnections |= 1 << side;
+          const direction=(side+rotation)%4;
+          const [dx,dz]=CARDINALS[direction]!;
+          const neighbor=builtFenceCells.get(`${b.x+dx},${b.z+dz}`);
+          if(!neighbor)continue;
+          const rise=neighbor.y-y;
+          const gate=neighbor.kind==='pastureGate';
+          if(rise!==0 && gate && direction%2!==(neighbor.rotation??0)%2)continue;
+          fenceConnections |= 1 << side;
+          // One post per step. The upper fence owns it unless the neighbor is a gate.
+          if(rise===0 || (rise>0 && !gate && !ghost))continue;
+          const bottom=Math.min(y,neighbor.y),top=Math.max(y,neighbor.y)+.20;
+          // Expose the extension on the low side of the terrain face and overlap both rails.
+          const offset=rise>0 ? .48 : .52;
+          stepPosts.push({p:[x+dx*offset,(bottom+top)/2,z+dz*offset],s:[.13,top-bottom,.13],c:'#b67543',shadow:!ghost});
         }
       }
       const parts=this.buildingGeometry(b,1,fenceConnections);
+      parts.push(...stepPosts);
       if (b.kind==='campfirePlaza' && b.complete && b.id!=='placement-preview') {
         this.plazaEffects(b,time,state.finale?.buildingId===b.id ? state.finale : undefined,active);
       }
@@ -486,14 +488,17 @@ export class ColonyView {
       this.put(`设施/${b.id}`,parts,active);
     }
     const plannedCells = new Set<string>();
+    const terrain = this.terrain();
     for(const zone of state.showPlanningGrid ? state.zones : []){
       const parts:Part[]=[];
       for(const [x,z] of footprintCells(zone)){
         const key=`${x},${z}`;
         if(plannedCells.has(key))continue;
         plannedCells.add(key);
-        const y=this.terrain().terrainHeight(x,z);
-        parts.push({p:[x+.5,y+.026,z+.5],s:[.94,.045,.94],c:zone.kind==='pasture'?'zonePasture':zone.kind==='farm'?'zoneFarm':'zoneStock',shadow:false});
+        const y=terrain.terrainHeight(x,z);
+        if(y<0)continue;
+        const lift=zone.kind==='farm'?FARM_SOIL_HEIGHT:0;
+        parts.push({p:[x+.5,y+lift+.026,z+.5],s:[.94,.045,.94],c:'height:'+planningHeightColor(y).hex,shadow:false});
       }
       this.put(`区域/${zone.id}`,parts,active);
     }
@@ -575,6 +580,7 @@ export class ColonyView {
     for (const material of this.materials.values()) this.assets.release(material).unwrap();
     this.materials.clear();
     this.assets.release(this.cube).unwrap();
+    this.assets.release(this.cloudMesh).unwrap();
   }
 
   private actorFor<K extends string>(actors:Map<K,CharacterView>, id:K, outfit:number) {

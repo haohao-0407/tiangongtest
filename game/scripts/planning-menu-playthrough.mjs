@@ -2,8 +2,9 @@ import { enterWorld, reloadWorld, openGameMenu } from './enter-world.mjs';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
 
-const { VoxelWorld } = await tsImport('../assets/voxel/model.ts', import.meta.url);
+const { BLOCK, VoxelWorld } = await tsImport('../assets/voxel/model.ts', import.meta.url);
 const { ColonySimulation } = await tsImport('../assets/colony/simulation.ts', import.meta.url);
+const { mapProjection } = await tsImport('../assets/voxel/zone-selection.ts', import.meta.url);
 
 export default async function planningMenu(play) {
   await enterWorld(play);
@@ -28,15 +29,24 @@ export default async function planningMenu(play) {
     assert.equal(await workspace.getAttribute('data-panel'), 'plan');
     await wait(s => s.tool === 'inspect' && s.planningGridVisible);
   };
+  const stillPlanning = async (state, tool, before) => {
+    assert.equal(state.tool, tool);
+    assert.equal(state.mapToolReturn, before.mapToolReturn);
+    assert.equal(state.planningGridVisible, true);
+    assert.equal(await workspace.isVisible(), false);
+  };
 
   // A compact save makes the actual ground and overlays visible under the same camera.
   const world = new VoxelWorld('planning-menu', { width: 48, height: 24, depth: 48 });
+  for (let z = 10; z <= 15; z++) for (let x = 22; x <= 28; x++) {
+    const height = 7 + Math.floor((x - 22) / 2);
+    for (let y = world.terrainHeight(x, z); y < height; y++) world.set(x, y, z, BLOCK.Grass);
+  }
   const colony = new ColonySimulation(world);
   colony.command({ action: 'speed', value: 0 });
   const fixture = JSON.stringify({ version: 2, voxel: world.serialize(), colony: colony.serialize() });
-  await wait(s => s.colony?.colonists.length > 0);
-  await page.evaluate(data => localStorage.setItem('homestead.colony.v2', data), fixture);
-  await reloadWorld(play);
+  await page.evaluate(data => window.__wbSend('load', { data }), fixture);
+  await page.locator('#quick-save').filter({ hasText: '家园已载入' }).waitFor({ state: 'visible' });
   const initial = await wait(s => s.seed === 'planning-menu' && s.colony.speed === 0);
   assert.ok(initial.colony.zones.some(z => z.kind === 'stockpile'));
   assert.equal(initial.planningGridVisible, false);
@@ -59,10 +69,85 @@ export default async function planningMenu(play) {
   assert.deepEqual((await play.state(read)).colony.terrainPlans, aimed.colony.terrainPlans);
   await capture('escape-returns-without-submitting');
 
-  await start('tool-zone-stockpile', 'zone:stockpile');
+  await control('terrain-shape').selectOption('rectangle');
+  await control('terrain-target').fill('8');
+  await control('terrain-target').press('Tab');
+  await wait(s => s.terrain.shape === 'rectangle' && s.terrain.target === 8);
+  await start('tool-level', 'level');
+  const { camera: angle } = await play.state(read);
+  const { width: viewportWidth, height: screenHeight } = page.viewportSize();
+  const view = mapProjection(angle.eye, angle.target, viewportWidth / screenHeight, Math.tan(Math.PI / 8));
+  const ground = (x, z) => view.project(x + .5, world.terrainHeight(x, z) + .01, z + .5);
+  await play.mouse.move(ground(20, 10));
+  await wait(s => s.hoverCell?.[0] === 20 && s.hoverCell?.[2] === 10);
+  await page.mouse.down();
+  await play.mouse.move(ground(28, 15));
+  await wait(s => s.terrain.preview.cut > 0 && s.terrain.preview.fill > 0);
+  await capture('height-level-cut-and-fill');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await returned();
+  await control('terrain-shape').selectOption('brush');
+
+  const verifyHeat = async (kind, tool, a, b, low, high) => {
+    await start('tool-' + kind, tool);
+    const { camera } = await wait(s => s.camera.overhead);
+    const { width, height } = page.viewportSize();
+    const scale = height / (2 * camera.distance * Math.tan(Math.PI / 8));
+    const pixel = (x, z) => [width / 2 + (x - camera.target[0]) * scale, height / 2 + (z - camera.target[2]) * scale];
+    await page.mouse.move(...pixel(...a));
+    await page.mouse.down();
+    await page.mouse.move(...pixel(...b));
+    await wait(s => s.zonePreview?.cells.some(([x, z]) => x === high[0] && z === high[1]));
+    const overlay = page.locator('.zone-marquee');
+    await overlay.waitFor({ state: 'visible' });
+    const points = [low, high].map(([x, z]) => pixel(x + .5, z + .5));
+    const samples = await overlay.evaluate((canvas, points) => {
+      const rect = canvas.getBoundingClientRect();
+      const ctx = canvas.getContext('2d');
+      return points.map(([x, y]) => [...ctx.getImageData(
+        (x - rect.left) * canvas.width / rect.width, (y - rect.top) * canvas.height / rect.height, 1, 1,
+      ).data]);
+    }, points);
+    const brightness = ([r, g, b]) => .2126 * r + .7152 * g + .0722 * b;
+    assert.ok(samples.every(([, , , a]) => a > 200), `${kind} heatmap covers both elevations`);
+    assert.ok(brightness(samples[1]) > brightness(samples[0]) + 10, `${kind} higher terrain is lighter`);
+    await capture('height-' + kind);
+  };
+  const box = [[19.1, 10.1], [28.9, 15.9], [20, 13], [27, 13]];
+  for (const kind of ['pasture', 'farm']) {
+    await verifyHeat('zone-' + kind, 'zone:' + kind, ...box);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await returned();
+  }
+  await verifyHeat('chop', 'chop', [4.1, 14.1], [4.9, 18.9], [4, 14], [4, 18]);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await returned();
+  await verifyHeat('zone-stockpile', 'zone:stockpile', ...box);
+  await page.mouse.up();
+  await wait(s => !s.zonePreview && s.colony.zones.some(z => z.kind === 'stockpile' && z.w === 10 && z.d === 6));
+  await capture('height-stockpile-committed');
+  const stockpileMode = await wait(s => s.camera.overhead && s.camera.eye[0] === s.camera.target[0]);
+  const { width, height: viewportHeight } = page.viewportSize();
+  const { target, distance } = stockpileMode.camera;
+  const span = 2 * distance * Math.tan(Math.PI / 8);
+  const overheadPoint = (x, z) => [
+    .5 + (x + .5 - target[0]) / (span * width / viewportHeight),
+    .5 + (z + .5 - target[2]) / span,
+  ];
+  for (const [x, z] of [[18, 16], [20, 17]]) {
+    await play.mouse.click(overheadPoint(x, z));
+    const placed = await wait(s => s.colony.zones.some(zone => zone.kind === 'stockpile' && zone.x === x && zone.z === z));
+    await stillPlanning(placed, 'zone:stockpile', stockpileMode);
+    assert.equal(placed.zonePreview, null);
+  }
+  const placedZones = (await play.state(read)).colony.zones;
+  await capture('stockpile-tool-stays-active-after-two-placements');
   await play.mouse.click([.51, .48], { button: 'right' });
   await returned();
-  assert.equal((await play.state(read)).colony.zones.length, initial.colony.zones.length);
+  assert.deepEqual((await play.state(read)).colony.zones, placedZones);
   await capture('right-click-returns-to-plan-panel');
 
   await start('terrain-sample', 'level');
@@ -74,24 +159,40 @@ export default async function planningMenu(play) {
   await control('terrain-target').press('Tab');
   await wait(s => s.terrain.target === height + 1);
   await start('tool-level', 'level');
+  const levelingMode = await play.state(read);
   await play.mouse.drag([.51, .48], [.56, .52], { button: 'left' });
   const submitted = await wait(s => s.colony.terrainPlans.length > initial.colony.terrainPlans.length);
   assert.equal(submitted.colony.terrainPlans.at(-1).target, height + 1);
   assert.ok(submitted.colony.terrainPlans.at(-1).cells.length > 1);
+  await stillPlanning(submitted, 'level', levelingMode);
+  await play.mouse.drag([.46, .53], [.43, .50], { button: 'left' });
+  const repeated = await wait(s => s.colony.terrainPlans.length > submitted.colony.terrainPlans.length);
+  await stillPlanning(repeated, 'level', levelingMode);
+  await capture('level-tool-stays-active-after-two-strokes');
+  await page.keyboard.press('Escape');
   await returned();
-  await capture('drag-submit-restores-plan-panel');
+  assert.deepEqual((await play.state(read)).colony.terrainPlans, repeated.colony.terrainPlans);
+  await capture('escape-returns-after-submitting');
 
   await control('menu-warehouse').click();
   await wait(s => !s.planningGridVisible);
   assert.equal(await workspace.getAttribute('data-panel'), 'warehouse');
   await page.locator('#panel-close').click();
   const outside = await wait(s => !s.planningGridVisible);
-  assert.deepEqual(outside.colony.terrainPlans, submitted.colony.terrainPlans);
+  assert.deepEqual(outside.colony.terrainPlans, repeated.colony.terrainPlans);
   await capture('stored-plans-hidden-outside-planning');
 
+  await page.keyboard.press('Escape');
+  await page.locator('#pause-settings').click();
+  await page.locator('#options-world').click();
+  await page.locator('#save').click();
+  await page.locator('#save-status').filter({ hasText: '手动存档已保存到本机' }).waitFor({ state: 'visible' });
   await reloadWorld(play);
-  await wait(s => s.seed === 'planning-menu' && !s.planningGridVisible);
+  const restored = await wait(s => s.seed === 'planning-menu' && !s.planningGridVisible);
+  assert.deepEqual(restored.colony.terrainPlans, repeated.colony.terrainPlans);
+  assert.deepEqual(restored.colony.zones, placedZones);
   await open();
+  await capture('height-plans-after-reload');
   await page.locator('#panel-close').click();
   await wait(s => !s.planningGridVisible);
 }

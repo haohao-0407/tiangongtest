@@ -70,7 +70,7 @@ export default async function wallConnections(play){
     for(const dy of [1.95,1.5,.9,.25]){
       const pt=project(s,[x+.5,b.y+dy,z+.5]);await play.mouse.move(pt);
       if((await advance()).hoverBuildingId!==b.id)continue;
-      await play.mouse.click(pt);await wait(a=>a.selectedBuildingId===b.id);return;
+      await play.mouse.click(pt,{button:'right'});await wait(a=>a.selectedBuildingId===b.id);return;
     }
     assert.fail('未选到 '+b.id);
   };

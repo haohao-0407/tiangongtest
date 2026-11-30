@@ -165,7 +165,7 @@ export default async function colonyPlaythrough(play) {
 
   const [builderId, researcherId] = initial.colony.colonists.map((p) => p.id);
   await play.step('resident-selection-priorities-and-schedules', async () => {
-    await click(`colonist-${builderId}`);
+    await control(`colonist-${builderId}`).click({button:'right'});
     await wait((s) => s.colony.selectedColonistId === builderId);
     await setPriority(builderId, 'construct', 1);
     await setPriority(builderId, 'research', 4);

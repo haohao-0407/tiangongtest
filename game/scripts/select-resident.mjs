@@ -1,7 +1,7 @@
 export async function selectResident(play,id){
   const read='voxel.world';
   const residentId=id??(await play.state(read)).colony.colonists[0].id;
-  await play.page.locator('[data-testid="colonist-'+residentId+'"]').click();
+  await play.page.locator('[data-testid="colonist-'+residentId+'"]').click({button:'right'});
   return play.waitFor(state=>state.colony.selectedColonistId===residentId,{read,timeoutMs:10000});
 }
 

@@ -93,7 +93,7 @@ export default async function homesteadModels(play) {
           const point=project(b.x+b.w/2,b.y+h,b.z+b.d/2);
           await play.mouse.move(point);
           if((await advance()).hoverBuildingId!==b.id)continue;
-          await play.mouse.click(point);
+          await play.mouse.click(point,{button:'right'});
           if((await advance()).selectedBuildingId===b.id){selected=true;break;}
         }
         if(!selected)missed.push(kind);

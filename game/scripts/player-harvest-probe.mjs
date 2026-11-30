@@ -165,7 +165,7 @@ export default async function playerHarvest(play) {
 
   await page.keyboard.press('KeyR');
   assert.equal((await advance()).camera.mode, 'god');
-  await page.mouse.click(...await aimTree());
+  await page.mouse.click(...await aimTree(),{button:'right'});
   const inspector = page.locator('[data-testid="tree-inspector"]');
   await inspector.waitFor({ state: 'visible' });
   assert.equal(await inspector.locator('.resident-activity').textContent(), `已安排伐木 · ${savedPercent}%`);

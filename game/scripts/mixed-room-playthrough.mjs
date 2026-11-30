@@ -44,7 +44,7 @@ export default async function mixedRoom(play) {
       const point=[.5+dot(relative,right)/(2*half*width/height),.5-dot(relative,up)/(2*half)];
       await play.mouse.move(point);
       if((await play.advance(.1,{read})).hoverBuildingId!==id)continue;
-      await play.mouse.click(point);
+      await play.mouse.click(point,{button:'right'});
       await wait(s=>s.selectedBuildingId===id);
       return;
     }

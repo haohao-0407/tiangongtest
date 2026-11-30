@@ -57,7 +57,7 @@ export default async function multiblockCollisionPlaythrough(play) {
     for (const [u, v, w] of [[.5, 1.6, .5], [.2, 1.8, .2], [.8, 1.8, .8], [.5, 1.9, .5]]) {
       const point = project(await read(), [door.x + u, door.y + v, door.z + w]), s = await hover(point);
       if (s.hoverBuildingId !== id) continue;
-      await play.mouse.click(point);
+      await play.mouse.click(point,{button:'right'});
       await wait((state) => state.selectedBuildingId === id);
       assert.ok(await control('building-toggle-door').isVisible());
       return;

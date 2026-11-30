@@ -9,7 +9,8 @@ export default async function orePlaythrough(play) {
   const {VoxelWorld,BLOCK}=await tsImport('../assets/voxel/model.ts',import.meta.url);
   const {ColonySimulation}=await tsImport('../assets/colony/simulation.ts',import.meta.url);
   const world=VoxelWorld.deserialize(createFacadeTerrainFixture());
-  const sites=[[16,20,BLOCK.StoneDeposit,'stone',12,2],[21,17,BLOCK.SteelOre,'pigIron',18,3]];
+  const sites=[[16,20,BLOCK.StoneDeposit,'stone',60,2],[21,17,BLOCK.SteelOre,'pigIron',18,3]];
+  const stoneOrder=5;
   for(const [x,z,block] of sites)world.set(x,4,z,block);
   const sim=new ColonySimulation(world),opening=sim.serialize();
   opening.speed=0;opening.time=325;opening.crops=[];opening.items=[];opening.jobs=[];
@@ -70,30 +71,60 @@ export default async function orePlaythrough(play) {
   async function inspect(site){
     await returnToMap(play);
     for(const [u,w] of [[.5,.5],[.22,.75],[.78,.22],[.23,.22],[.78,.78]]){
-      await play.mouse.click(await hover(site[0],site[1],5.95,u,w));
+      const point=await hover(site[0],site[1],5.95,u,w);
+      await play.mouse.click(point);
+      await advance(.1);
+      assert.ok(!(await button('extraction-station-status').isVisible()));
+      await play.mouse.click(point,{button:'right'});
       await advance(.1);
       if(await button('extraction-station-status').isVisible())return;
       await close();
     }
-    assert.fail('点击站体后未打开采集站面板');
+    assert.fail('右键站体后未打开采集站菜单');
   }
   async function reload(){
     const expected=(await state()).colony;
     await page.locator('#save').evaluate(b=>b.click());
-    await page.waitForFunction(({key,time,ids})=>{
+    await page.waitForFunction(({key,time,orders})=>{
       const saved=JSON.parse(localStorage.getItem(key))?.colony;
-      return saved?.speed===0 && saved.time===time && ids.every(id=>saved.buildings.some(b=>b.id===id));
-    },{key:saveKey,time:expected.time,ids:stations(expected).map(b=>b.id)},{timeout:15000});
+      return saved?.speed===0 && saved.time===time && orders.every(([id,amount])=>saved.buildings.some(b=>b.id===id&&(b.miningOrder??null)===amount));
+    },{key:saveKey,time:expected.time,orders:stations(expected).map(b=>[b.id,b.miningOrder??null])},{timeout:15000});
     await reloadWorld(play);await wait(s=>s.colony?.speed===0 && stations(s.colony).length===2);
   }
   await wait(s=>s.colony?.colonists?.length);
   await page.evaluate(({key,file})=>localStorage.setItem(key,JSON.stringify(file)),{key:saveKey,file:{version:2,voxel:world.serialize(),colony:sim.serialize()}});
   await reloadWorld(play);await wait(s=>s.colony?.speed===0 && s.colony.resources.wood===24);
+  const resident=(await state()).colony.colonists[0];
+  await button('colonist-'+resident.id).click();
+  assert.equal((await state()).colony.selectedColonistId,null);
+  await button('colonist-'+resident.id).click({button:'right'});
+  await wait(s=>s.colony.selectedColonistId===resident.id);
+  assert.ok(await button('profile-possess').isVisible());
+  await frame('00-resident-context-menu');
+  await page.locator('[data-menu="warehouse"]').click();
+  const wood=page.locator('[data-item="wood"]');
+  const itemMenu=page.locator('#item-menu');
+  await wood.click();
+  assert.ok(!(await itemMenu.isVisible()));
+  await wood.click({button:'right'});
+  assert.ok(await itemMenu.isVisible());
+  assert.equal(await itemMenu.getByText('选中',{exact:true}).count(),0);
+  assert.ok(await itemMenu.getByText('聚焦',{exact:true}).isVisible());
+  await frame('00-warehouse-context-menu');
+  await close();
   await clickGameControl(play, 'menu-plan');assert.equal(await button('tool-mine').count(),0);await frame('01-planning');await close();
   await build(sites[0],'02-stone-site');await build(sites[1],'03-iron-site');
   assert.equal((await state()).colony.jobs.filter(j=>j.type==='mine').length,0);await frame('04-blueprints');
   await reach(c=>stations(c).every(b=>b.complete));
-  await inspect(sites[0]);assert.match(await button('extraction-station-status').textContent(),/等待可用石镐/);
+  await inspect(sites[0]);assert.match(await button('extraction-station-status').textContent(),/剩余 60 · 等待采集指令/);
+  const slider=button('extraction-amount');
+  assert.equal(await slider.getAttribute('type'),'range');
+  assert.equal(await slider.getAttribute('max'),'60');
+  for(let i=0;i<stoneOrder;i++)await slider.press('ArrowRight');
+  await frame('05-stone-order-slider');
+  await button('extraction-apply').click();
+  await wait(s=>station(s.colony,'stone').mining.requested===stoneOrder);
+  assert.match(await button('extraction-station-status').textContent(),/等待可用石镐/);
   await frame('05-wait-for-tool');await close();
   await clickGameControl(play, 'menu-work');const people=(await state()).colony.colonists;
   await clickGameControl(play, 'priority-'+people[0].id+'-mine');await close();
@@ -115,14 +146,19 @@ export default async function orePlaythrough(play) {
       const restored=(await state()).colony;assert.ok(restored.colonists.some(p=>p.carrying[resource]>0));
     }
   }
-  await reach(c=>c.resources.stone===12&&c.resources.pigIron===18,1.5);
+  await reach(c=>c.resources.stone===stoneOrder&&c.resources.pigIron===18,1.5);
   let c=(await state()).colony;assert.ok(c.day>=2);assert.equal(c.jobs.filter(j=>j.type==='mine').length,0);
-  await inspect(sites[0]);assert.match(await button('extraction-station-status').textContent(),/剩余 0 · 已采尽/);
-  await frame('10-exhausted-stock');const old=station(c,'stone').id;await button('building-demolish').click();await close();
+  await inspect(sites[0]);assert.match(await button('extraction-station-status').textContent(),/剩余 55 · 等待采集指令/);
+  assert.equal(await slider.getAttribute('max'),'55');
+  await frame('10-order-complete');const old=station(c,'stone').id;await button('building-demolish').click();await close();
   await reach(c=>!c.buildings.some(b=>b.id===old));await frame('11-dismantled');
   await build(sites[0]);await reach(c=>station(c,'stone')?.complete,3);
   await reload();await inspect(sites[0]);await frame('12-rebuilt-and-reloaded');
+  const menuBounds=await page.locator('#inspector').boundingBox();
+  const dockBounds=await page.locator('.bottom-dock').boundingBox();
+  assert.ok(menuBounds.y+menuBounds.height<=dockBounds.y);
   c=(await state()).colony;
-  assert.deepEqual(stations(c).map(b=>b.mining.remaining),[0,0]);assert.equal(c.jobs.some(j=>j.type==='mine'),false);
-  assert.deepEqual([c.resources.stone,c.resources.pigIron],[12,18]);
+  assert.deepEqual([station(c,'stone').mining.remaining,station(c,'pigIron').mining.remaining],[55,0]);
+  assert.equal(c.jobs.some(j=>j.type==='mine'),false);
+  assert.deepEqual([c.resources.stone,c.resources.pigIron],[stoneOrder,18]);
 }

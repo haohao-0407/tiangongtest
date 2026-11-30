@@ -59,7 +59,7 @@
   },
   "woodPerTrunkLevel": 3,
   "deposits": {
-    "stone": { "reserve": 12, "batch": 2 },
+    "stone": { "reserve": 60, "batch": 2 },
     "pigIron": { "reserve": 18, "batch": 3 }
   }
 }

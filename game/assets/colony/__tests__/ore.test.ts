@@ -121,7 +121,7 @@ describe('finite iron ore mining',()=>{
     expect(world.get(21, 5, 20)).toBe(BLOCK.Grass);
   });
 
-  it.each([[BLOCK.StoneDeposit,'stone',12,2],[BLOCK.SteelOre,'pigIron',18,3]] as const)(
+  it.each([[BLOCK.StoneDeposit,'stone',60,2],[BLOCK.SteelOre,'pigIron',18,3]] as const)(
     'requires a finished station and its worker’s physical tool for block %i', (block,resource,capacity,batch)=>{
       const {world,sim}=setup();
       const opening:any=sim.serialize();opening.items=[];opening.warehouseStacks=[];
@@ -135,6 +135,10 @@ describe('finite iron ore mining',()=>{
       expect(station.ok).toBe(true);
       expect(mining(sim)).toHaveLength(0);
       until(sim,()=>sim.snapshot().buildings.some(b=>b.id===station.id&&b.complete));
+      if(resource==='stone'){
+        expect(mining(sim)).toHaveLength(0);
+        expect(sim.command({action:'mining-order',id:station.id,amount:capacity}).ok).toBe(true);
+      }
       until(sim,()=>mining(sim).some(j=>j.progress>0));
       const worker=sim.snapshot().colonists.find(c=>c.id===mining(sim)[0]!.assignedTo)!;
       expect(worker.bag.some(s=>s?.resource==='pickaxe')).toBe(true);
@@ -145,7 +149,7 @@ describe('finite iron ore mining',()=>{
       const second=new ColonySimulation(VoxelWorld.deserialize(world.serialize()));second.load(sim.serialize());
       expect(second.depositAt(20,20)?.remaining).toBe(capacity-batch);
       expect(second.command({action:'designate',kind:'stockpile',x:16,z:16,w:2,d:2}).ok).toBe(true);
-      enable(second,'haul','mine');until(second,()=>second.snapshot().resources[resource]===initial+capacity,360);
+      enable(second,'haul','mine');until(second,()=>second.snapshot().resources[resource]===initial+capacity,1200);
       expect(second.depositAt(20,20)?.remaining).toBe(0);
       expect(mining(second)).toHaveLength(0);
       expect(second.snapshot().buildings.find(b=>b.id===station.id)?.mining?.status).toBe('已采尽');
@@ -166,12 +170,37 @@ describe('finite iron ore mining',()=>{
     sim.load(sim.serialize());
     expect(sim.depositAt(20,20)?.remaining).toBe(remaining);
     enable(sim,'construct','mine');
-    expect(sim.command({action:'build',kind:'extractionStation',x:20,z:20}).ok).toBe(true);
+    const station=sim.command({action:'build',kind:'extractionStation',x:20,z:20});
+    expect(station.ok).toBe(true);
+    expect(sim.command({action:'mining-order',id:station.id,amount:remaining}).ok).toBe(true);
     until(sim,()=>sim.snapshot().buildings.some(b=>b.kind==='extractionStation'&&b.complete));
     if(remaining) until(sim,()=>loose(sim,'stone')>0);
     const output=Math.min(remaining,2);
     expect(loose(sim,'stone')).toBe(output);
     expect(sim.depositAt(20,20)?.remaining).toBe(remaining-output);
+  });
+  it('resumes a saved stone order, extracts the exact quantity and can stop a batch',()=>{
+    const {world,sim}=setup();world.set(20,5,20,BLOCK.StoneDeposit);enable(sim,'construct','mine');
+    const result=sim.command({action:'build',kind:'extractionStation',x:20,z:20});
+    const station=(simulation:ColonySimulation)=>simulation.snapshot().buildings.find(b=>b.id===result.id)!;
+    const order=(simulation:ColonySimulation,amount:number)=>simulation.command({action:'mining-order',id:result.id,amount});
+    expect(order(sim,61).ok).toBe(false);
+    expect(order(sim,1.5).ok).toBe(false);
+    expect(order(sim,5).ok).toBe(true);
+    until(sim,()=>station(sim).mining?.remaining===58);
+    const restored=new ColonySimulation(world);restored.load(sim.serialize());
+    expect(station(restored).mining).toMatchObject({remaining:58,requested:3});
+    until(restored,()=>station(restored).mining?.requested===0);
+    restored.tick(12);
+    expect(loose(restored,'stone')).toBe(5);
+    expect(station(restored).mining?.remaining).toBe(55);
+    expect(mining(restored)).toHaveLength(0);
+    expect(order(restored,4).ok).toBe(true);
+    until(restored,()=>mining(restored).some(job=>job.progress>0));
+    expect(order(restored,0).ok).toBe(true);
+    restored.tick(12);
+    expect(mining(restored)).toHaveLength(0);
+    expect(station(restored).mining?.remaining).toBe(55);
   });
   it('preserves a partially mined cell when its station is dismantled, saved and built again',()=>{
     const {world,sim}=setup();world.set(20,5,20,BLOCK.SteelOre);enable(sim,'construct','mine');
@@ -193,11 +222,13 @@ describe('finite iron ore mining',()=>{
     const chest=sim.command({action:'place-chest',x:14,z:15});expect(chest.ok).toBe(true);
     const [owner,worker]=sim.snapshot().colonists;enable(sim,'construct');
     sim.command({action:'priority',colonistId:worker!.id,job:'mine',value:1});
-    expect(sim.command({action:'build',kind:'extractionStation',x:20,z:20}).ok).toBe(true);
+    const result=sim.command({action:'build',kind:'extractionStation',x:20,z:20});
+    expect(result.ok).toBe(true);
+    expect(sim.command({action:'mining-order',id:result.id,amount:60}).ok).toBe(true);
     const station=()=>sim.snapshot().buildings.find(b=>b.kind==='extractionStation')!;
     until(sim,()=>station().complete);sim.tick(5);
     expect(station().mining?.status).toContain('等待可用石镐');
-    expect(station().mining?.remaining).toBe(12);
+    expect(station().mining?.remaining).toBe(60);
     const box={kind:'chest' as const,id:chest.id!,slot:0};
     expect(sim.transferInventory({kind:'follower',id:owner!.id,slot:2},box,'pickaxe',1).ok).toBe(true);
     until(sim,()=>mining(sim).some(j=>j.progress>0));
@@ -205,7 +236,7 @@ describe('finite iron ore mining',()=>{
     const slot=carrier.bag.findIndex(s=>s?.resource==='pickaxe');expect(slot).toBeGreaterThanOrEqual(0);
     expect(sim.snapshot().chests.find(b=>b.id===chest.id)?.slots[0]).toBeNull();
     expect(sim.transferInventory({kind:'follower',id:worker!.id,slot},{kind:'follower',id:owner!.id,slot:2},'pickaxe',1).ok).toBe(true);
-    sim.tick(10);expect(station().mining?.remaining).toBe(12);expect(loose(sim,'stone')).toBe(0);
+    sim.tick(10);expect(station().mining?.remaining).toBe(60);expect(loose(sim,'stone')).toBe(0);
   });
   it('retires a legacy ground order without paying it or touching its old loose stack',()=>{
     const {world,sim}=setup();world.set(20,5,20,BLOCK.Air);

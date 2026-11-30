@@ -1,8 +1,10 @@
 import { isMarqueeTool, type ScreenPoint, type ZoneGesture, type ZoneSelection } from '../voxel/zone-selection.ts';
+import { planningHeightColor } from '../colony/planning-height.ts';
 
 export function mountZoneMarquee(shell:HTMLElement, send:(action:string,data:Record<string,unknown>)=>void){
   const doc=shell.ownerDocument, win=doc.defaultView!;
   const canvas=doc.createElement('canvas');
+  canvas.className='zone-marquee';
   canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
   canvas.hidden=true;
   shell.prepend(canvas);
@@ -22,8 +24,9 @@ export function mountZoneMarquee(shell:HTMLElement, send:(action:string,data:Rec
       ctx.beginPath();
       face.corners.forEach(([x,y],i)=>i?ctx.lineTo(x*w,y*h):ctx.moveTo(x*w,y*h));
       ctx.closePath();
-      ctx.fillStyle=face.blocked?'#e4564dbb':face.pasture==='gate'?'#5fe88bd9':face.pasture==='fence'?'#8f5b3de0':color+'99'; ctx.fill();
-      ctx.strokeStyle=face.blocked?'#ffafa8':color; ctx.lineWidth=1; ctx.stroke();
+      ctx.fillStyle=face.blocked?'#e4564dbb':planningHeightColor(face.height).hex+'e6'; ctx.fill();
+      ctx.strokeStyle=face.blocked?'#ffafa8':face.pasture==='gate'?'#5fe88b':face.pasture==='fence'?'#d8ad69':'#18232980';
+      ctx.lineWidth=face.pasture==='gate'||face.blocked?2:1; ctx.stroke();
       if(face.blocked){
         ctx.beginPath();
         for(const [a,b] of [[0,2],[1,3]]){
@@ -36,8 +39,7 @@ export function mountZoneMarquee(shell:HTMLElement, send:(action:string,data:Rec
     if(gesture.dragged){
       const [ax,ay]=gesture.start,[bx,by]=gesture.end;
       const x=Math.min(ax,bx)*w,y=Math.min(ay,by)*h,width=Math.abs(ax-bx)*w,height=Math.abs(ay-by)*h;
-      ctx.fillStyle=color+'30'; ctx.fillRect(x,y,width,height);
-      ctx.strokeStyle=color; ctx.strokeRect(x,y,width,height);
+      ctx.strokeStyle=color; ctx.lineWidth=1; ctx.strokeRect(x,y,width,height);
     }
   };
   const clear=()=>{pointer=null;gesture=null;faces=[];selectionHint='';draw();};

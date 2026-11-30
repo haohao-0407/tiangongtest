@@ -1,4 +1,4 @@
-// The shared silhouette used by the colony's world clouds and the HTML opening.
+// The 2D cloud silhouette used by the HTML opening.
 // Each block specifies center offsets and size relative to the main block.
 export const CLOUD_CLUSTER = [
   [0, 0, 1, 1],

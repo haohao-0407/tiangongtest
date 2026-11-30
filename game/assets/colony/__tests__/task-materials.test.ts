@@ -35,7 +35,7 @@ describe('task material ledger', () => {
   });
   it('routes stone and pig iron through their own usable station, including tool and depletion state', () => {
     const c = snapshot(), template = c.buildings[0];
-    const b: BuildingView = {...template,id:'station',kind:'extractionStation',complete:true,mining:{resource:'stone',remaining:4,status:'等待可用石镐'}};
+    const b: BuildingView = {...template,id:'station',kind:'extractionStation',complete:true,mining:{resource:'stone',remaining:4,requested:4,status:'等待可用石镐'}};
     c.buildings = [b];
     expect(materialSource(c,'stone')).toContain('石镐');
     expect(materialSource(c,'pigIron')).toContain('铁矿点放置采集站');

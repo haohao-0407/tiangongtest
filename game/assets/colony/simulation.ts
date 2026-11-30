@@ -644,7 +644,7 @@ export class ColonySimulation {
       if (c.action === 'select') {
         const id = c.colonistId ?? null;
         if (id && !this.s.colonists.some((p) => p.id === id)) throw new Error('未找到这位居民。');
-        this.s.selectedColonistId = id; return {ok:true,message:'已选择居民'};
+        this.s.selectedColonistId = id; return {ok:true,message:id?'已打开村民操作':'右键打开物体操作菜单'};
       }
       if (c.action === 'priority' || c.action === 'schedule') {
         const person = this.s.colonists.find((p) => p.id === c.colonistId);
@@ -664,6 +664,7 @@ export class ColonySimulation {
       if (c.action === 'herdAnimal') return this.orderHerd(c);
       if (c.action === 'pastureGate') return this.changeGate(c);
       if (c.action === 'toggleDoor') return this.toggleDoor(c);
+      if (c.action === 'mining-order') return this.setMiningOrder(c);
       if (c.action === 'demolish') return this.orderDemolition(c);
       if (c.action === 'place-chest') return this.placeChest(c.x, c.z);
       if (c.action === 'level') return this.orderLevel(c);
@@ -773,11 +774,13 @@ export class ColonySimulation {
     const pastureReason=this.pastureBuildingBlocker(kind,x,z,rotation);
     if(pastureReason)return {ok:false,message:pastureReason};
     const y=this.world.terrainHeight(x,z);
-    if(kind==='extractionStation'&&!this.depositAt(x,z))return {ok:false,message:'采集站需要建在石料点或铁矿点上'};
+    const deposit=kind==='extractionStation'?this.depositAt(x,z):undefined;
+    if(kind==='extractionStation'&&!deposit)return {ok:false,message:'采集站需要建在石料点或铁矿点上'};
     if(!this.completedBuildingFits(kind,x,y,z,rotation,this.s.buildings,this.s.crops))return {ok:false,message:'请选择一块足够大的平整空地'};
     const def=BUILDING_DEFS[kind];
     const building:BuildingView={id:'',kind,x,y,z,...buildingDimensions(kind,rotation),rotation,phase:'completed',complete:true,progress:1,
       reserved:{},powered:false,comfort:0,roomId:null,...(isSwingDoor(kind)?{doorOpen:false}:{}),...(def.storageSlots?{storage:emptySlots(def.storageSlots)}:{})};
+    if(deposit?.resource==='stone')building.miningOrder=0;
     if(!this.withinBuildReach(position,building))return {ok:false,message:'请靠近空地后放置'};
     if(def.blocking&&this.occupiedByActor(building))return {ok:false,message:'放置位置有人，请换一格'};
     if(this.footprint(building).some(([cx,cz])=>this.earthwork.has(this.cellKey(cx,cz))))return {ok:false,message:'请先完成或取消此处的整地规划'};
@@ -820,7 +823,8 @@ export class ColonySimulation {
     if (def.id === 'chest') return this.placeChest(x,z);
     if (def.research && !this.s.research.completed.includes(def.research)) throw new Error(`需要研究：${RESEARCH_DEFS[def.research]!.name}`);
     const {w,h,d}=buildingDimensions(def.id,rotation),y=target??this.world.terrainHeight(x,zz);this.validTarget(y);
-    if(def.id==='extractionStation' && (!this.depositAt(x,zz)||y!==this.world.terrainHeight(x,zz)))throw new Error('请在石料点或铁矿点的原地面标高建采集站。');
+    const deposit=def.id==='extractionStation'?this.depositAt(x,zz):undefined;
+    if(def.id==='extractionStation' && (!deposit||y!==this.world.terrainHeight(x,zz)))throw new Error('请在石料点或铁矿点的原地面标高建采集站。');
     if(x+w>this.world.width||zz+d>this.world.depth||y+h>this.world.height)throw new Error('建筑整体超出地图范围。');
     const cells=this.footprint({x,z:zz,w,d});this.rebuildBuildings();
     if(cells.some(([xx,z])=>this.buildingAt.has(this.cellKey(xx,z))))throw new Error('建筑占地内已有建筑或蓝图。');
@@ -834,6 +838,7 @@ export class ColonySimulation {
       if(![BLOCK.Air,BLOCK.Water,BLOCK.Leaves,BLOCK.Grass,BLOCK.Dirt,BLOCK.Stone,BLOCK.Sand].includes(block as never))throw new Error('物体体积内有方块障碍，请先清理。');
     }
     const building: BuildingView = {id:this.id('building'),kind:def.id,x,y,z:zz,w,h,d,rotation:rotationValue,...(isSwingDoor(def.id)?{doorOpen:false}:{}),phase:'preparingTerrain',complete:false,progress:0,reserved:{},powered:false,comfort:0,roomId:null};
+    if(deposit?.resource==='stone')building.miningOrder=0;
     this.s.buildings.push(building);this.rebuildBuildings();
     const plan=this.createLevelPlan(cells,y,building.id);building.terrainPlanId=plan.id;this.refreshJobs();
     this.event('info', `已规划${def.name}，地基整平后再施工。`);
@@ -1065,25 +1070,43 @@ export class ColonySimulation {
     const status=station?.kind==='extractionStation'?this.miningView(station)?.status:'需先建采集站';
     return `${type} · 剩余 ${deposit.remaining} · ${deposit.remaining===0?'已采尽':status}`;
   }
+  private setMiningOrder(c:ColonyCommand):CommandResult {
+    const station=this.commandBuilding(c);
+    const point=this.depositAt(station.x,station.z);
+    if(station.kind!=='extractionStation'||point?.resource!=='stone'||station.y!==this.world.terrainHeight(station.x,station.z))
+      return {ok:false,message:'请选择石料点上的采集站'};
+    if(typeof c.amount!=='number'||!Number.isSafeInteger(c.amount)||c.amount<0||c.amount>point.remaining)
+      return {ok:false,message:`石料采集数量须为 0–${point.remaining} 的整数`};
+    station.miningOrder=c.amount;
+    if(c.amount===0){
+      for(const job of [...this.s.jobs])if(job.type==='mine'&&job.targetId===station.id)this.removeJob(job,false);
+    }else this.refreshJobs();
+    return {ok:true,message:c.amount===0?'已停止采集石料':`还将采集 ${c.amount} 石料`};
+  }
+  private miningRequested(b:BuildingView, remaining:number):number {
+    return Math.min(b.miningOrder??remaining,remaining);
+  }
   private miningView(b:BuildingView):BuildingView['mining'] {
     const point=this.depositAt(b.x,b.z);
     if(!point)return undefined;
     const {resource,remaining}=point;
+    const requested=this.miningRequested(b,remaining);
     const job=this.s.jobs.find(j=>j.type==='mine'&&j.targetId===b.id);
     const miner=this.s.colonists.find(c=>c.id===job?.assignedTo);
     const hasTool=this.s.colonists.some(c=>c!==this.controlled && c.priorities.mine>0 && this.hasPickaxe(c))
       ||this.s.buildings.some(box=>box.complete && box.storage?.some(s=>s?.resource===PICKAXE));
     const status=!remaining?'已采尽':!b.complete?'待完工':this.s.jobs.some(j=>j.type==='demolish'&&j.targetId===b.id)?'等待拆除':
+      !requested?'等待采集指令':
       miner?`${miner.name} · ${job?.phase==='pickup'?'去木箱取石镐':miner.path.length?'携镐前往采集站':'持镐采集中'}`:
       !hasTool?'等待可用石镐 · 给采矿居民装备石镐，或将石镐放入木箱':job?.state==='blocked'?job.label:'等待采矿居民';
-    return {resource,remaining,status};
+    return {resource,remaining,requested,status};
   }
   private hasPickaxe(c:Colonist):boolean {return c.bag.some(slot=>slot?.resource===PICKAXE && slot.count>0);}
   private miningStation(job:Job):BuildingView|undefined {
     const b=this.buildingAt.get(this.cellKey(job.x,job.z));
     if(b?.kind!=='extractionStation'||!b.complete||b.id!==job.targetId||b.y!==job.y||
       this.s.jobs.some(j=>j.type==='demolish' && j.targetId===b.id))return undefined;
-    return (this.depositAt(b.x,b.z)?.remaining??0)>0 && b.y===this.world.terrainHeight(b.x,b.z)?b:undefined;
+    return this.miningRequested(b,this.depositAt(b.x,b.z)?.remaining??0)>0 && b.y===this.world.terrainHeight(b.x,b.z)?b:undefined;
   }
   private assignMining(c:Colonist,job:Job):boolean {
     const station=this.miningStation(job);
@@ -1124,8 +1147,9 @@ export class ColonySimulation {
     job.progress+=dt*this.workRate(c,'mine');
     if(job.progress<job.work)return;
     const deposit=this.depositAt(b.x,b.z)!;
-    const amount=Math.min(balance.deposits[deposit.resource].batch,deposit.remaining);
+    const amount=Math.min(balance.deposits[deposit.resource].batch,this.miningRequested(b,deposit.remaining));
     this.s.depositRemaining[deposit.index]=deposit.remaining-amount;
+    if(b.miningOrder!==undefined)b.miningOrder-=amount;
     // Keep the extraction position free for the next batch and leave access for a porter.
     const output=this.buildingStands(b).filter(p=>!this.residentAt(p))
       .sort((a,d)=>horizontalDistance(d,c.position)-horizontalDistance(a,c.position))[0]??c.position;
@@ -2318,7 +2342,7 @@ export class ColonySimulation {
     const has=(type:JobType,target:string)=>this.s.jobs.some(j=>j.type===type&&j.targetId===target);
     for(const b of this.s.buildings)if(!b.complete&&b.phase!=='preparingTerrain'&&!b.blockedReason&&!has('construct',b.id))this.addJob('construct',b.id,b.x,b.y,b.z,BUILDING_DEFS[b.kind].work,`建造${BUILDING_DEFS[b.kind].name}`).progress=b.progress*BUILDING_DEFS[b.kind].work;
     for(const b of this.s.buildings){
-      if(b.kind==='extractionStation' && b.complete && (this.depositAt(b.x,b.z)?.remaining??0)>0 && !has('mine',b.id)
+      if(b.kind==='extractionStation' && b.complete && this.miningRequested(b,this.depositAt(b.x,b.z)?.remaining??0)>0 && !has('mine',b.id)
         && !this.s.jobs.some(j=>j.type==='demolish'&&j.targetId===b.id))
         this.addJob('mine',b.id,b.x,b.y,b.z,MINING_RULES.workPerBatch,'等待采矿居民');
     }
@@ -3418,6 +3442,7 @@ export class ColonySimulation {
     for(const b of s.buildings){
       if(!location(b)||!integer(b.y,1,this.world.height-1)||!(b.kind in BUILDING_DEFS)||typeof b.complete!=='boolean'||!finite(b.progress,0,1)||!resources(b.reserved,true)||typeof b.powered!=='boolean'||!finite(b.comfort,0,100)||b.roomId!==null&&!integer(b.roomId,0,area)||!integer(b.w,1,this.world.width)||!integer(b.d,1,this.world.depth)||!integer(b.h,1,this.world.height)||!integer(b.rotation,0,3)||b.x+b.w>this.world.width||b.z+b.d>this.world.depth||b.y+b.h>this.world.height||!['preparingTerrain','readyToBuild','constructing','completed'].includes(b.phase)||b.terrainPlanId!==undefined&&!planIds.has(b.terrainPlanId)||b.blockedReason!==undefined&&!text(b.blockedReason)||isSwingDoor(b.kind)&&typeof b.doorOpen!=='boolean'||!isSwingDoor(b.kind)&&b.doorOpen!==undefined)fail();
       if(b.complete&&(b.phase!=='completed'||b.progress!==1||Object.keys(b.reserved).length)||!b.complete&&b.phase==='completed')fail();
+      if(b.miningOrder!==undefined&&(b.kind!=='extractionStation'||!integer(b.miningOrder,0,1000000)))fail();
       if(b.previousBoundary!==undefined && (b.complete || !b.previousBoundary || !integer(b.previousBoundary.rotation,0,3) ||
         !(b.kind==='pastureGate' && b.previousBoundary.kind==='fence' || b.kind==='fence' && b.previousBoundary.kind==='pastureGate')))fail();
       const slots=BUILDING_DEFS[b.kind].storageSlots;

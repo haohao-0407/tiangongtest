@@ -62,6 +62,8 @@ export default async function verify(play){
     assert.deepEqual(s.zonePreview.invalid,[]);
     if(count)await page.locator('#status').filter({hasText:'合并 '+count+' 片'}).waitFor();
     await record(label);await page.mouse.up();
+    await wait(s=>s.tool==='zone:pasture' && !s.zonePreview);
+    await page.keyboard.press('Escape');
     await wait(s=>s.tool==='inspect'&&!s.zonePreview);
   }
   async function reach(predicate){

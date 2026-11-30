@@ -64,8 +64,9 @@ export default async function zones(play){
   await drag(screen(9,19),screen(14,24));await snap('pasture-overhead');await page.keyboard.press('Escape');await page.mouse.up();await restoreAngle();
   await choose('chop');
   const trees=await drag(screen(12,12),screen(18,13));same(trees.cells,[[12,12],[17,12]]);
-  await snap('chop-overhead');await page.mouse.up();await wait(s=>s.colony.jobs.filter(j=>j.type==='chop').length===2);await restoreAngle();
-  await choose('chop');await play.mouse.click(screen(13.5,12.5));await restoreAngle();
+  await snap('chop-overhead');await page.mouse.up();await wait(s=>s.colony.jobs.filter(j=>j.type==='chop').length===2);
+  await play.mouse.click(screen(13.5,12.5));
+  await page.keyboard.press('Escape');await restoreAngle();
   assert.equal((await state()).colony.jobs.filter(j=>j.type==='chop').length,2);
   const farmA=[.51,.66],farmB=[.42,.57],stockA=[.53,.53],stockB=[.62,.60];
   await choose('farm');
@@ -76,7 +77,7 @@ export default async function zones(play){
   const first=await wait(s=>s.colony.zones.some(z=>z.kind==='farm'));
   const farm=first.colony.zones.find(z=>z.kind==='farm');
   same(farm.cells,preview.cells);same(farm.cells,first.colony.crops.map(c=>[c.x,c.z]));
-  assert.equal(farm.cells.length,farm.w*farm.d);await restoreAngle();
+  assert.equal(farm.cells.length,farm.w*farm.d);await page.keyboard.press('Escape');await restoreAngle();
   await choose('stockpile');await snap('02-farm-committed');
   const invalid=await drag([farmB[0]-.025,farmB[1]-.025],farmA);
   assert.ok(invalid.invalid.length && invalid.invalid.length<invalid.cells.length);
@@ -87,6 +88,7 @@ export default async function zones(play){
   await snap('04-stockpile-preview');await page.mouse.up();
   const stored=await wait(s=>s.colony.zones.length===3);
   const stock=stored.colony.zones.at(-1);same(stock.cells,stockPreview.cells);
+  await page.keyboard.press('Escape');await restoreAngle();
   await choose('farm');await snap('05-stockpile-committed');
   await drag(stockB,stockA);await page.keyboard.press('Escape');await page.mouse.up();
   await wait(s=>!s.zonePreview && s.tool==='inspect');assert.equal((await state()).colony.zones.length,3);
@@ -97,6 +99,7 @@ export default async function zones(play){
   await snap('right-click-cancelled');
   await choose('farm');await play.mouse.click([.42,.49]);
   const single=await wait(s=>s.colony.zones.length===4);assert.equal(single.colony.zones.at(-1).cells.length,1);
+  await page.keyboard.press('Escape');await restoreAngle();
   await page.locator('#panel-close').click();
   await play.keyboard.press('Escape');await page.locator('#pause-settings').click();
   await page.locator('#options-world').click();
@@ -132,6 +135,7 @@ export default async function zones(play){
   for (const [resource,amount] of [['cabbage',6],['cabbageSeed',1]]) {
     assert.ok(cleared.colony.items.some(i=>i.x===ripe.x && i.z===ripe.z && i.resource===resource && i.amount===amount && !i.playerOnly));
   }
+  await page.keyboard.press('Escape');await restoreAngle();
   await page.locator('#panel-close').click();await snap('07-clear-ripe-farm-tile');
   await page.locator('#save').evaluate(b=>b.click());
   await page.waitForFunction(([key,id])=>!JSON.parse(localStorage.getItem(key+'.manual')).colony.crops.some(c=>c.id===id),[key,ripe.id]);

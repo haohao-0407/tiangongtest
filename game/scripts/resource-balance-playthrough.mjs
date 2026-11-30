@@ -73,16 +73,16 @@ export default async function resourceBalance(play) {
   const station=s=>s.colony.buildings.find(b=>b.id==='stone-station').mining;
   await play.step('居民伐木、采石和施工',async()=>{
     const p=await point([19.5,9.75,17.5]); await play.mouse.move(p);
-    await wait(s=>s.hoverTreeId==='balance-oak');await play.mouse.click(p);
+    await wait(s=>s.hoverTreeId==='balance-oak');await play.mouse.click(p,{button:'right'});
     await button('tree-chop').waitFor();
     assert.match(await button('tree-inspector').innerText(),/产出 12 木材/);
     await capture('04-tree-yield');
     await button('tree-chop').click();await returnToMap(play);
-    assert.equal(station(await state()).remaining,12);
+    assert.equal(station(await state()).remaining,60);
     await button('speed-1').evaluate(b=>b.click());await wait(s=>s.colony.speed===1);
     let s=await state();
     for(let i=0;i<120 && loose(s,'stone')===0;i++) s=await step(.5);
-    assert.equal(loose(s,'stone'),2);assert.equal(station(s).remaining,10);
+    assert.equal(loose(s,'stone'),2);assert.equal(station(s).remaining,58);
     await capture('05-first-stone-batch');
     for(let i=0;i<100 && (loose(s,'wood')!==12 || !s.colony.buildings.find(b=>b.x===16&&b.z===19)?.complete);i++) s=await step(.75);
     assert.equal(loose(s,'wood'),12);assert.equal(s.trees.length,0);assert.equal(s.colony.resources.wood,4);

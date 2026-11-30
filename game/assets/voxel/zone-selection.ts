@@ -6,7 +6,7 @@ type Point = [number, number, number];
 export type ScreenPoint = [number, number];
 export type ZoneGesture = { start: ScreenPoint; end: ScreenPoint; dragged: boolean };
 export type ZoneSelection = {
-  cells: ZoneCell[]; invalid: ZoneCell[]; faces: { corners: ScreenPoint[]; blocked: boolean; pasture?:'gate'|'fence' }[];
+  cells: ZoneCell[]; invalid: ZoneCell[]; faces: { corners: ScreenPoint[]; height: number; blocked: boolean; pasture?:'gate'|'fence' }[];
 };
 
 export function mapProjection(eye: Point, target: Point, aspect: number, tanHalfFov: number) {
@@ -36,9 +36,9 @@ export function isMarqueeTool(tool:string) {
 }
 
 /** The overhead camera shows +X to the right and +Z down. Height never shifts a tile. */
-export function zoneFace(x:number,z:number,target:Point,halfHeight:number,aspect:number,blocked:boolean):ZoneSelection['faces'][number] {
+export function zoneFace(world:VoxelWorld,x:number,z:number,target:Point,halfHeight:number,aspect:number,blocked:boolean):ZoneSelection['faces'][number] {
   const project=(cx:number,cz:number):ScreenPoint=>[.5+(cx-target[0])/(2*halfHeight*aspect),.5+(cz-target[2])/(2*halfHeight)];
-  return {blocked,corners:[project(x+.04,z+.04),project(x+.96,z+.04),project(x+.96,z+.96),project(x+.04,z+.96)]};
+  return {height:world.terrainHeight(x,z),blocked,corners:[project(x+.04,z+.04),project(x+.96,z+.04),project(x+.96,z+.96),project(x+.04,z+.96)]};
 }
 
 export function selectZone(world:VoxelWorld, target:Point, halfHeight:number, aspect:number,
@@ -50,7 +50,7 @@ export function selectZone(world:VoxelWorld, target:Point, halfHeight:number, as
     const blocked=!treesOnly && !!blocker(x,z);
     result.cells.push([x,z]);
     if(blocked) result.invalid.push([x,z]);
-    result.faces.push(zoneFace(x,z,target,halfHeight,aspect,blocked));
+    result.faces.push(zoneFace(world,x,z,target,halfHeight,aspect,blocked));
   };
   const [bx,bz]=ground(gesture.end);
   if(!gesture.dragged){

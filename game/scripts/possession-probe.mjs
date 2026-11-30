@@ -27,7 +27,7 @@ export default async function possessionProbe(play){
   const resident=(state,id)=>state.colony.colonists.find(person=>person.id===id);
   const clickResident=async id=>{
     const [x,y,z]=resident(await read(),id).position;
-    await page.mouse.click(...await at([x,y+.8,z]));
+    await page.mouse.click(...await at([x,y+.8,z]),{button:'right'});
     assert.equal((await advance()).colony.selectedColonistId,id);
   };
   const pressR=async()=>{

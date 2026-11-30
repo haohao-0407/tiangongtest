@@ -51,8 +51,7 @@ export default async function chestDemolition(play) {
   const chest = god.colony.buildings.find(building => building.kind === 'chest');
   assert.ok(chest);
   await aim(god, chest);
-  await page.mouse.down();
-  await page.mouse.up();
+  await page.mouse.click(...project(god,[chest.x+.5,chest.y+.55,chest.z+.5]),{button:'right'});
   assert.equal((await advance()).selectedBuildingId, chest.id);
   assert.ok(await page.locator('[data-testid="building-demolish"]').isVisible());
   const order = state => state.colony.jobs.find(job => job.type === 'demolish' && job.targetId === chest.id);
@@ -68,9 +67,9 @@ export default async function chestDemolition(play) {
   await aim(planning, chest);
   await page.mouse.click(...project(planning,[chest.x+.5,chest.y+.55,chest.z+.5]));
   assert.equal(order(await advance()).state, 'queued');
-  await page.locator('#panel-close').click();
+  await returnToMap(play);
   await aim(await advance(), chest);
-  await page.mouse.click(...project(await advance(),[chest.x+.5,chest.y+.55,chest.z+.5]));
+  await page.mouse.click(...project(await advance(),[chest.x+.5,chest.y+.55,chest.z+.5]),{button:'right'});
   await cancel.click();
   assert.equal(order(await advance()), undefined);
   assert.ok(await publish.isVisible());
@@ -81,10 +80,10 @@ export default async function chestDemolition(play) {
   const character = await possessResident(play,residentId);
   assert.equal(character.camera.mode, 'character');
   await aim(character, chest);
-  assert.equal((await advance()).status, '左键查看木箱 · 可管理拆除任务');
+  assert.equal((await advance()).status, '右键操作木箱');
   const hint = page.locator('#demolition-hint');
   assert.ok(await hint.isVisible());
-  assert.equal(await hint.textContent(), '左键查看木箱 · 可管理拆除任务');
+  assert.equal(await hint.textContent(), '右键操作木箱');
   await play.screenshot('chest-highlight');
   await page.mouse.down({ button: 'right' });
   await page.mouse.up({ button: 'right' });
@@ -102,18 +101,19 @@ export default async function chestDemolition(play) {
   await play.screenshot('chest-stored-hammer');
   await page.locator('#panel-close').click();
   await aim(await advance(), chest);
-  // Holding the old input opens details and leaves the building and its contents intact.
+  // Holding left click leaves both the building and its contents intact.
   await page.mouse.down();
   const held = await advance(3);
   await page.mouse.up();
-  assert.equal(held.selectedBuildingId, chest.id);
+  assert.equal(held.selectedBuildingId, null);
   assert.equal(order(held), undefined);
   assert.ok(held.colony.chests.find(box => box.id === chest.id).slots[0]);
-  await publish.click();
+  await page.mouse.click(...project(await advance(),[chest.x+.5,chest.y+.55,chest.z+.5]),{button:'right'});
+  await page.locator('[data-testid="chest-demolish"]').click();
   const queued = await advance();
   assert.equal(order(queued).progress, 0);
   assert.equal(queued.colony.speed, 0);
-  assert.match(await activity.textContent(), /等待居民拆除/);
+  assert.ok(await page.locator('[data-testid="chest-cancel-demolition"]').isVisible());
   await play.screenshot('chest-demolition-queued');
   await page.waitForFunction(id => {
     const saved = JSON.parse(localStorage.getItem('homestead.colony.v2') ?? 'null')?.colony;
@@ -124,7 +124,7 @@ export default async function chestDemolition(play) {
   assert.equal(order(restored).id, order(queued).id);
   assert.equal(restored.colony.chests.find(box => box.id === chest.id).slots[0].resource, 'hammer');
   await aim(restored, chest);
-  await page.mouse.click(...project(restored,[chest.x+.5,chest.y+.55,chest.z+.5]));
+  await page.mouse.click(...project(restored,[chest.x+.5,chest.y+.55,chest.z+.5]),{button:'right'});
   await advance();
   await page.keyboard.press('Digit1');
   let working = await advance(.5);

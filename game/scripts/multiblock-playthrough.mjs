@@ -178,7 +178,7 @@ export default async function multiblockPlaythrough(play) {
   const selectPart = async (id, cell) => {
     await inspect();
     const hover = await hoverPart(id, cell);
-    await play.mouse.click(hover.point);
+    await play.mouse.click(hover.point,{button:'right'});
     await wait((state) => state.selectedBuildingId === id);
     assert.ok(await control('building-inspector').isVisible());
   };

@@ -113,7 +113,7 @@ export default async function treePlaythrough(play) {
   };
   const select = async (tree, role) => {
     await inspect(); const hit = await hoverPart(tree, role); assert.ok(hit, `Cannot point at ${role} of ${tree.id}`);
-    await play.mouse.click(hit.point); await wait(state => state.selectedTreeId === tree.id);
+    await play.mouse.click(hit.point,{button:'right'}); await wait(state => state.selectedTreeId === tree.id);
     assert.ok(await control('tree-inspector').isVisible());
     assert.equal(await control('tree-inspector').getAttribute('data-tree-id'), tree.id);
     return hit;

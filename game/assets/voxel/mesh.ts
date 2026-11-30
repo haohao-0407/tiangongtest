@@ -8,7 +8,7 @@ interface VoxelSource {
   get(x: number, y: number, z: number): number;
 }
 
-const FACES = [
+export const VOXEL_FACES = [
   { n: [1, 0, 0], corners: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]], light: 0.9 },
   { n: [-1, 0, 0], corners: [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]], light: 0.84 },
   { n: [0, 1, 0], corners: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]], light: 1 },
@@ -35,7 +35,7 @@ export function buildChunkMesh(world: VoxelSource, chunk: ChunkCoordinate): Mesh
         // The detail layer replaces these complete source volumes, including window recesses.
         if (block === 0 || block === BLOCK.Brick || block === BLOCK.Road) continue;
         const variant = 0.94 + (((x * 73856093) ^ (z * 19349663) ^ (y * 83492791)) >>> 0) % 11 / 100;
-        for (const face of FACES) {
+        for (const face of VOXEL_FACES) {
           const neighbor = world.get(x + face.n[0], y + face.n[1], z + face.n[2]);
           if (neighbor !== 0 && !(neighbor === 8 && block !== 8)) continue;
           const rgb = LINEAR_COLORS[block === 1 && face.n[1] !== 1 ? 2 : block]!;

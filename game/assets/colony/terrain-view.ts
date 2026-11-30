@@ -5,6 +5,7 @@ import { Materials, MeshFilter, MeshRenderer, ShadowParticipation } from '@forge
 import { Name, Transform } from '@forgeax/engine/scene';
 import { RenderQueue, type AssetHandle } from '@forgeax/engine/types';
 import { CHUNK_SIZE, type VoxelWorld } from '../voxel/model.ts';
+import { planningHeightColor } from './planning-height.ts';
 
 type Plan = { id: string; target: number; cells: [number, number][]; state: string; progress: number };
 type Layer = { entity: EntityHandle; mesh: AssetHandle<'mesh'>; signature: string };
@@ -26,7 +27,7 @@ export class TerrainPlanView {
   private heightKnown = new Uint8Array(0);
   private heightRevision = -1;
   constructor(private world: World, private assets: AssetRegistry, private terrain: () => VoxelWorld) {
-    this.material = assets.create(Materials.unlit([1, 1, 1, .48], {
+    this.material = assets.create(Materials.unlit([1, 1, 1, .85], {
       queue: RenderQueue.Transparent,
       renderState: { cullMode: 'none', depthWriteEnabled: false,
         blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
@@ -144,26 +145,30 @@ export class TerrainPlanView {
     group.revision = -1;
   }
   private draw(key: string, kind: Group['kind'], cells: Cell[], signature: string): void {
-    const position = new Float32Array(cells.length * 12), normal = new Float32Array(cells.length * 12);
-    const color = new Float32Array(cells.length * 16), uv = new Float32Array(cells.length * 8), indices = new Uint32Array(cells.length * 6);
-    for (let i = 0; i < cells.length; i++) {
-      const { x, z, target, actual } = cells[i];
-      // Cutting markers stay above the existing ground instead of being hidden under it.
-      const y = Math.max(actual, target) + (kind === 'preview' ? .075 : .04), inset = .065;
-      const red = actual > target ? 1 : actual < target ? .13 : .48;
-      const green = actual > target ? .38 : actual < target ? .85 : .9;
-      const blue = actual > target ? .12 : actual < target ? .94 : .4;
+    const tileCount = cells.length * 2;
+    const position = new Float32Array(tileCount * 12), normal = new Float32Array(tileCount * 12);
+    const color = new Float32Array(tileCount * 16), uv = new Float32Array(tileCount * 8), indices = new Uint32Array(tileCount * 6);
+    const writeTile = (i: number, x: number, y: number, z: number,
+      bounds: readonly [number, number, number, number], rgb: readonly number[]) => {
+      const [left, top, right, bottom] = bounds;
       for (let corner = 0; corner < 4; corner++) {
-        const xx = corner < 2 ? inset : 1 - inset, zz = corner === 0 || corner === 3 ? inset : 1 - inset;
+        const xx = corner < 2 ? left : right, zz = corner === 0 || corner === 3 ? top : bottom;
         const vertex = i * 4 + corner;
         position[vertex * 3] = x + xx; position[vertex * 3 + 1] = y; position[vertex * 3 + 2] = z + zz;
         normal[vertex * 3 + 1] = 1;
-        color[vertex * 4] = red; color[vertex * 4 + 1] = green; color[vertex * 4 + 2] = blue; color[vertex * 4 + 3] = 1;
+        color.set([rgb[0], rgb[1], rgb[2], 1], vertex * 4);
         uv[vertex * 2] = xx; uv[vertex * 2 + 1] = zz;
       }
       const offset = i * 4, at = i * 6;
-      indices[at] = offset; indices[at + 1] = offset + 1; indices[at + 2] = offset + 2;
-      indices[at + 3] = offset; indices[at + 4] = offset + 2; indices[at + 5] = offset + 3;
+      indices.set([offset, offset + 1, offset + 2, offset, offset + 2, offset + 3], at);
+    };
+    for (let i = 0; i < cells.length; i++) {
+      const { x, z, target, actual } = cells[i];
+      // Keep the overlay visible over both the current surface and the planned fill.
+      const y = Math.max(actual, target) + (kind === 'preview' ? .075 : .04);
+      const marker = actual > target ? [1, .28, .035] : actual < target ? [.035, .52, 1] : [.14, .8, .12];
+      writeTile(i, x, y, z, [.065, .065, .935, .935], planningHeightColor(actual).linear);
+      writeTile(i + cells.length, x, y + .004, z, [.65, .1, .9, .35], marker);
     }
     const mesh = createMeshBuilder({ attributes: { position, normal, color, uv }, indices }).build().unwrap();
     const old = this.layers.get(key);
