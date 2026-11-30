@@ -1,5 +1,7 @@
 # Engine / SDK feedback
 
+- 2026-11-30 / Engine 0.5.0 / Windows：验收 UI 特效时，独立 `project play --require-ui --headless true --backend auto` 在游戏开放输入前再次报 `material-artifact-conflict`（`dimension: receipt`，两个着色器摘要相同，堆栈位于 `AssetRegistry.prepareSourcePrograms` 与 `assets/voxel/runtime.ts`）。同一工作树的常驻硬件 `dev` 实例报告 `ready`。此次 UI 改动未调整材质或其加载流程。
+
 - 2026-11-26 / Engine 0.5.0。将原先含 22 个网格的 `villagers.glb` 替换为只含一个网格的 GLB 后，`asset import` 更新了子资源清单和覆盖描述，但保留了已移除网格的 `sourceOverrides`。随后 `project play` 报告 `pack-malformed-meta` 和 `unknown-source-key`。删除失效覆盖后可以沿用原场景和剩余子资源的 GUID。
 
 - 2026-11-20 / Engine 0.5.0。为三个动物网格另行导入 glTF 顶点色材质后，生产构建成功，但 `project play` 在首帧前报告 `material-artifact-conflict`，冲突字段为 `receipt`，两个着色器摘要相同。动物 GLB 改为只导出网格和 `COLOR_0`，实例复用游戏已有的白色标准材质后，浏览器成功进入地图。
@@ -24,6 +26,7 @@
 
 - 2026-11-19 / Engine 0.5.0 / Windows UI 资源热更新：修改 `assets/guide.ui.html` 和 `assets/guide.ui.css` 后，两次 `project play --require-ui` 启动均在加载 `ui/guide` 时返回 `asset-package-invalid`，原因是 `publication generation`。`asset inspect` 仍能解析原 GUID。项目撤回这两处资源变动，使用已有 UI 插件挂载破坏进度控件。
   - 2026-11-30 在规划热力图验收中复现。复用工作区构建缓存的独立副本在 `homestead/ui` 加载 `ui/guide` 时报告同一错误。改用全新副本和独立缓存后，`project play --require-ui` 成功进入地图。
+  - 2026-11-30 在 UI 特效验收中，只追加 `assets/guide.ui.css` 也复现了错误。新增动效的样式由现有前端组件在挂载时添加，卸载时移除。
 
 - 2026-11-19 / Engine 0.5.0、本地 ForgeAX 插件。在已有静态 Preview 运行时重新构建，构建成功，`forgeax_run_current_game` 和 `forgeax-game preview stop` 均返回 `preview_ownership_unverified: preview_static_digest_mismatch`。状态查询确认原进程的启动身份仍匹配。插件的静态服务回退检查将当前提供的 forgeax-dist.json 摘要与启动时记录的摘要比较，构建更新后两者可能不同。
 

@@ -5,87 +5,26 @@ import { CLOUD_CLUSTER } from '../colony/cloud-shape.ts';
 type GridPoint = { x: number; y: number; vx: number; vy: number; wx: number; wy: number; dx: number; dy: number; dist: number };
 const SVG = 'http://www.w3.org/2000/svg';
 
-type Vertex = readonly [number, number];
-const FALL_MS = 610;
-const CIRCLE_EXPAND_MS = 370;
-
-// Split the currently displayed grid into tiles, so nothing changes before GO.
+// Reveal the world from the center of GO, then cover the farthest corner.
 export function revealWorld(intro: HTMLElement, button: HTMLButtonElement, win: Window, finish: () => void) {
-  const stage = intro.querySelector<HTMLElement>('.intro-stage')!;
-  const grid = stage.querySelector<HTMLElement>('.intro-grid')!;
-  const clouds = stage.querySelector<HTMLElement>('.intro-clouds')!;
-  const title = stage.querySelector<HTMLElement>('.intro-title')!;
-  const { left, top, width, height } = stage.getBoundingClientRect(), go = button.getBoundingClientRect();
-  if (width === 0 || height === 0) { finish(); return; }
-  const x = go.left + go.width / 2 - left, y = go.top + go.height / 2 - top;
-  const farthest = Math.hypot(Math.max(x, width - x), Math.max(y, height - y));
-  const colCount = width > 767 ? 12 : 8;
-  const rows = 8, topLine = Math.min(18, height * .025);
-  const spreadDistance = Math.min(width / colCount, (height - topLine) / rows) * .72;
-  // drawLines emits all column polylines first, before the horizontal strokes.
-  const drawn = (grid.querySelector('path')?.getAttribute('d') ?? '').trim().split(/\s*M\s+/).slice(1, colCount + 2)
-    .map(column => column.trim().split(/\s+L\s+/).map(pair => pair.trim().split(/\s+/).map(Number)));
-  const vertices = Array.from({ length: colCount + 1 }, (_, col) => {
-    const at = (row: number): Vertex => {
-      const a = drawn[col]?.[row], xPos = a?.[0] ?? col * width / colCount;
-      const yPos = a?.[1] ?? topLine + row * (height - topLine) / rows;
-      return [col === 0 ? Math.min(0, xPos) : col === colCount ? Math.max(width, xPos) : xPos,
-        row === rows ? Math.max(height, yPos) : yPos];
-    };
-    return [[at(0)[0], 0] as Vertex, ...Array.from({ length: rows + 1 }, (_, i) => at(i))];
-  });
-  const doc = intro.ownerDocument, svg = doc.createElementNS(SVG, 'svg');
-  svg.setAttribute('class', 'intro-fall'); svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  svg.setAttribute('preserveAspectRatio', 'none');
-  const green = win.getComputedStyle(intro).backgroundColor;
-  const tiles: { node: SVGPolygonElement; center: Vertex; outward: Vertex; delay: number }[] = [];
-  for (let col = 0; col < colCount; col++) for (let row = 0; row <= rows; row++) {
-    const a = vertices[col]![row]!, b = vertices[col + 1]![row]!;
-    const c = vertices[col + 1]![row + 1]!, d = vertices[col]![row + 1]!;
-    const center = [(a[0] + b[0] + c[0] + d[0]) / 4, (a[1] + b[1] + c[1] + d[1]) / 4] as const;
-    const node = doc.createElementNS(SVG, 'polygon');
-    node.setAttribute('points', [a, b, c, d].map(v => v.join(',')).join(' '));
-    node.setAttribute('fill', green); node.setAttribute('stroke', '#000');
-    node.setAttribute('stroke-width', '1'); node.setAttribute('vector-effect', 'non-scaling-stroke');
-    const dx = center[0] - x, dy = center[1] - y;
-    const distance = Math.hypot(dx, dy);
-    const outward = distance > .001 ? [dx / distance, dy / distance] as const : [0, 0] as const;
-    // The same Euclidean distance triggers at the same time, forming an expanding circle.
-    tiles.push({ node, center, outward, delay: distance / farthest * CIRCLE_EXPAND_MS });
-  }
-  // Because nearer-to-GO tiles retreat earlier, paint them behind the ones still on the front plane.
-  tiles.sort((a, b) => a.delay - b.delay);
-  for (const tile of tiles) svg.append(tile.node);
-  stage.append(svg);
-  grid.style.visibility = 'hidden';
-  intro.style.backgroundColor = 'transparent';
-  intro.dataset.revealing = 'true';
+  const bounds = intro.getBoundingClientRect(), go = button.getBoundingClientRect();
+  const x = go.left + go.width / 2 - bounds.left, y = go.top + go.height / 2 - bounds.top;
+  const end = Math.hypot(Math.max(x, bounds.width - x), Math.max(y, bounds.height - y)) + 2;
+  const duration = 780;
   const start = win.performance.now();
-  const end = Math.max(...tiles.map(t => t.delay)) + FALL_MS;
   let frame = 0;
+  intro.dataset.revealing = 'true';
+  // Make the mask coordinate origin match getBoundingClientRect, including the black frame.
+  intro.style.maskOrigin = 'border-box';
   const tick = (now: number) => {
-    const elapsed = now - start;
-    if (elapsed >= end) { svg.remove(); finish(); return; }
-    title.style.opacity = String(Math.max(0, 1 - elapsed / 250));
-    clouds.style.opacity = String(Math.max(0, 1 - elapsed / 420));
-    intro.style.borderColor = `rgba(0, 0, 0, ${Math.max(0, 1 - elapsed / 690)})`;
-    for (const tile of tiles) {
-      const t = Math.min(1, Math.max(0, (elapsed - tile.delay) / FALL_MS));
-      if (t <= 0) continue;
-      // Shrink around this tile's own center. Only the outward drift moves its center.
-      const depth = 3.4 * t * t;
-      const scale = 1 / (1 + depth);
-      const spread = spreadDistance * (1 - (1 - t) ** 2);
-      const tx = tile.center[0] * (1 - scale) + tile.outward[0] * spread;
-      const ty = tile.center[1] * (1 - scale) + tile.outward[1] * spread;
-      tile.node.setAttribute('transform', `matrix(${scale} 0 0 ${scale} ${tx} ${ty})`);
-      tile.node.setAttribute('opacity', String(1 - t * t * (3 - 2 * t)));
-    }
+    const t = Math.min(1, Math.max(0, (now - start) / duration));
+    if (t === 1) { finish(); return; }
+    const radius = t * t * (3 - 2 * t) * end;
+    intro.style.maskImage = `radial-gradient(circle at ${x}px ${y}px, transparent ${radius}px, #000 ${radius + 1}px)`;
     frame = win.requestAnimationFrame(tick);
   };
   tick(start);
-  return () => { win.cancelAnimationFrame(frame); svg.remove(); };
+  return () => { win.cancelAnimationFrame(frame); };
 }
 
 export function installOpeningMotion(stage: HTMLElement, grid: HTMLElement, cloudLayer: HTMLElement, title: HTMLElement, button: HTMLButtonElement) {

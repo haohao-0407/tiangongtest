@@ -246,6 +246,7 @@
 .action-art{width:20px;height:20px;object-fit:contain;vertical-align:middle;margin-right:4px}
 .close .action-art,.row-actions .action-art{margin-right:0}
 .tool-rail .rail-green{display:none}
+.tool-rail .rail-brown{filter:brightness(0)}
 .tool-rail button.active .rail-green{display:block}
 .tool-rail button.active .rail-brown{display:none}
 .tool-rail button{border-radius:8px}
@@ -269,7 +270,7 @@
 .hotbar,.hotbar-slot,.item-menu,.item-menu button,.inventory-notice,.construction-progress,.interact-hint,.vital-gold,.goodbye{background:#faf7ec}
 .hotbar-slot.active{background:#dce9d2}
 .hotbar-count,.hotbar-key{background:#faf7ecee;border-radius:3px;padding:0 2px}
-.rail-motion{position:absolute;pointer-events:none;z-index:45}
+.rail-motion{position:absolute;pointer-events:none;z-index:25}
 .tool-rail button.is-animating .rail-icon{visibility:hidden}
 
 /* Bottom HUD stays in flow: prompts sit above the hotbar whenever it is visible. */
@@ -285,17 +286,16 @@
 .intro-grid svg{display:block;width:100%;height:100%}
 .intro-clouds{position:absolute;inset:0;z-index:1;pointer-events:none}
 .intro-cloud{position:absolute;left:0;display:block;pointer-events:none}
-.intro-fall{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
 .intro-title{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;gap:clamp(12px,4vw,64px)}
 .intro-glyph{position:relative;z-index:3;display:block;color:#000;font-size:clamp(46px,9vw,116px);line-height:1;font-weight:900;pointer-events:none;transition:transform .55s cubic-bezier(.22,1,.36,1)}
 .intro-glyph>span{display:block}
 .intro-title.is-active .intro-glyph-left{transform:translateX(calc(-1 * var(--fx-homestead-intro-shift, 0px)))}
 .intro-title.is-active .intro-glyph-right{transform:translateX(var(--fx-homestead-intro-shift, 0px))}
-.intro-go,.intro-go:hover{position:relative;display:flex;align-items:center;justify-content:center;width:96px;height:96px;padding:0;border:0;border-radius:50%;background:#000;color:#000;cursor:pointer}
+.intro-go,.intro-go:hover{position:relative;display:flex;align-items:center;justify-content:center;width:96px;height:96px;padding:0;border:0;border-radius:50%;background:#000;color:var(--fx-homestead-intro-green);cursor:pointer}
 .intro-go:focus-visible{outline:2px solid #000}
 .intro-go-text,.intro-cta{font-family:Impact,"Arial Narrow",sans-serif;font-weight:900;line-height:.92;text-align:center}
 .intro-go-text{display:block;font-size:56px;transform:scaleX(.74)}
-.intro-cta{position:absolute;left:50%;top:50%;z-index:2;display:flex;align-items:center;justify-content:center;flex-direction:column;width:var(--fx-homestead-intro-size, 96px);height:var(--fx-homestead-intro-size, 96px);transform:translate(-50%,-50%);border-radius:50%;background:#000;color:#000;transition:clip-path .6s cubic-bezier(.86,0,.07,1);pointer-events:none;font-size:var(--fx-homestead-intro-cta-type, 28px)}
+.intro-cta{position:absolute;left:50%;top:50%;z-index:2;display:flex;align-items:center;justify-content:center;flex-direction:column;width:var(--fx-homestead-intro-size, 96px);height:var(--fx-homestead-intro-size, 96px);transform:translate(-50%,-50%);border-radius:50%;background:#000;color:var(--fx-homestead-intro-green);transition:clip-path .6s cubic-bezier(.86,0,.07,1);pointer-events:none;font-size:var(--fx-homestead-intro-cta-type, 28px)}
 @media(max-width:600px){.game-intro{border-width:0 8px 8px}.intro-go,.intro-go:hover{width:72px;height:72px}.intro-go-text{font-size:42px}}
 @media(prefers-reduced-motion:reduce){.intro-glyph,.intro-cta{transition:none}}
 

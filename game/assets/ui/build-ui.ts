@@ -1,4 +1,5 @@
 import { installRailMotion } from './rail-motion.ts';
+import { installPanelMotion } from './panel-motion.ts';
 import { installOpeningMotion, revealWorld } from './opening-motion.ts';
 import { STOCK_NAMES, stockVolume } from '../colony/pasture.ts';
 import { mountZoneMarquee } from './zone-marquee.ts';
@@ -130,7 +131,10 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     return icon;
   };
   const on = (node: EventTarget, type: string, fn: EventListener) => { node.addEventListener(type, fn); releases.push(() => node.removeEventListener(type, fn)); };
-  releases.push(installRailMotion(shadow.querySelector<HTMLElement>('.tool-rail')!, shadow.querySelector<HTMLElement>('.shell')!, win));
+  const worldUi = shadow.querySelector<HTMLElement>('.shell')!;
+  releases.push(installRailMotion(shadow.querySelector<HTMLElement>('.tool-rail')!, worldUi, win));
+  const panelMotion = installPanelMotion(shadow, worldUi, win);
+  releases.push(panelMotion.dispose);
   let state: State | undefined, panel = '', currentTool = 'inspect', selectedResident: string | null = null, selectedBuilding: string | null = null;
   let mapToolSession: { menu: MapToolMenu; scrollTop: number } | null = null, mapToolReturn = 0;
   let planningPanelOpen = false;
@@ -146,7 +150,6 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   let lastSelectedFromWorld: string | null = null, lastSelectedBuilding: string | null = null, pendingLoadAt = 0;
   const send = (action: string, data: Record<string, unknown> = {}) => port?.postMessage({ type: 'voxel:command', action, ...data });
   const intro = get('game-intro'), introGo = get<HTMLButtonElement>('intro-go');
-  const worldUi = shadow.querySelector<HTMLElement>('.shell')!;
   worldUi.append(make('style','',`
     .item-menu{max-height:calc(100% - 8px);overflow:auto}
     .item-menu-sources:not(:empty){display:grid;gap:2px;border-top:1px solid #d8dccd;padding-top:4px}
@@ -302,6 +305,8 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   const workspace = get('workspace');
   const workspaceFrame = workspace.parentElement!;
   const workspaceTitle = workspace.querySelector<HTMLElement>('.panel-heading')!;
+  const workspaceDate = get('date');
+  const workspaceDock = workspaceFrame.querySelector<HTMLElement>('.bottom-dock')!;
   const workspacePositions = new Map<string, { x: number; y: number }>();
   let workspaceDrag: { pointerId: number; panel: string; offsetX: number; offsetY: number } | null = null;
   workspaceTitle.style.cursor = 'grab';
@@ -320,14 +325,24 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     if (workspaceTitle.hasPointerCapture(pointerId)) workspaceTitle.releasePointerCapture(pointerId);
     syncHover();
   };
+  const workspaceLimits = () => ({
+    top: workspaceDate.offsetTop + workspaceDate.offsetHeight + 10,
+    bottom: workspaceDock.offsetTop - 10,
+  });
   const keepWorkspaceInView = (x: number, y: number) => {
     const margin = 12;
+    const limits = workspaceLimits();
     return {
       x: Math.max(margin, Math.min(x, workspaceFrame.clientWidth - workspace.offsetWidth - margin)),
-      y: Math.max(margin, Math.min(y, workspaceFrame.clientHeight - workspace.offsetHeight - margin)),
+      y: Math.max(limits.top, Math.min(y, limits.bottom - workspace.offsetHeight)),
     };
   };
   const placeWorkspace = () => {
+    if (!workspace.hidden) {
+      const limits = workspaceLimits();
+      workspace.style.setProperty('--ui-workspace-top', `${limits.top}px`);
+      workspace.style.setProperty('--ui-workspace-bottom', `${workspaceFrame.clientHeight - limits.bottom}px`);
+    }
     const saved = workspacePositions.get(panel);
     const position = saved && !workspace.hidden ? keepWorkspaceInView(saved.x, saved.y) : null;
     workspace.style.left = position ? `${position.x}px` : '';
@@ -361,6 +376,8 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   });
   workspaceResize.observe(workspaceFrame);
   workspaceResize.observe(workspace);
+  workspaceResize.observe(workspaceDate);
+  workspaceResize.observe(workspaceDock);
   releases.push(() => workspaceResize.disconnect());
 
   for (const el of shadow.querySelectorAll<HTMLElement>('[data-interactive]')) {
@@ -417,9 +434,15 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     menu.style.left=`${Math.max(4,Math.min(left,frame.width-box.width-4))}px`;
     menu.style.top=`${Math.max(top,Math.min(vertical,bottom-box.height))}px`;
   }
+  const closeWorkspace = () => {
+    panel = '';
+    workspace.hidden = true;
+    workspace.dataset.panel = '';
+    syncPanelNavigation();
+  };
   const showWorldSettings = (open: boolean) => {
     if (!get('inspector').hidden) clearSelection();
-    hideSidePanels(); get('workspace').hidden = true; panel = '';
+    hideSidePanels(); closeWorkspace();
     get('settings').hidden = !open; syncTerrainControls(); syncHover();
   };
   const openPanel = (next: string, toggle = true) => {
@@ -1052,6 +1075,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
             event.stopPropagation();
             const mouse = event as MouseEvent;
             openItemMenu(item.kind, mouse.clientX, mouse.clientY);
+            panelMotion.warehouse(cell);
           });
         }
         grid.append(cell);
@@ -1408,6 +1432,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const signature = `${player?.id??''}|${selected}|${state?.colony?.day}|${JSON.stringify(bag)}`;
     if (bar.dataset.signature === signature) return;
     bar.dataset.signature = signature;
+    bar.dataset.activeSlot = player ? String(selected) : '';
     clear(bar);
 
     for (let i = 0; i < PLAYER_SLOTS; i++) {
@@ -1680,7 +1705,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
           const frame=worldUi.getBoundingClientRect();
           residentMenuPoint=[b.getBoundingClientRect().right-frame.left,event.clientY-frame.top];
           selectedResident=person.id;selectedBuilding=null;selectedTree=null;
-          panel='';workspace.hidden=true;hideSidePanels();inspector.hidden=false;
+          closeWorkspace();hideSidePanels();inspector.hidden=false;
           chooseTool('inspect');
           renderInspector(c,true);
           placeContextMenu(inspector,...residentMenuPoint);
@@ -1699,7 +1724,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     if (buildingId !== lastSelectedBuilding) {
       lastSelectedBuilding = buildingId;
       if (buildingId) {
-        selectedBuilding = buildingId; selectedResident = null; selectedTree = null; panel = ''; get('workspace').hidden = true;
+        selectedBuilding = buildingId; selectedResident = null; selectedTree = null; closeWorkspace();
         hideSidePanels(); get('inspector').hidden = false; lastInspectorStamp = '';
       } else if (selectedBuilding) {
         selectedBuilding = null; get('inspector').hidden = true;
@@ -1709,7 +1734,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     if (treeId !== lastSelectedTree) {
       lastSelectedTree = treeId;
       if (treeId) {
-        selectedTree = treeId; selectedResident = null; selectedBuilding = null; panel = ''; get('workspace').hidden = true;
+        selectedTree = treeId; selectedResident = null; selectedBuilding = null; closeWorkspace();
         hideSidePanels(); get('inspector').hidden = false; lastInspectorStamp = '';
       } else if (selectedTree) { selectedTree = null; get('inspector').hidden = true; }
     }
@@ -1721,7 +1746,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       lastSelectedFromWorld = c.selectedColonistId;
       if (!c.controlledColonistId && (state?.contextPoint || residentMenuPoint)) {
         selectedResident = c.selectedColonistId; selectedBuilding = null; selectedTree = null;
-        panel=''; workspace.hidden=true;
+        closeWorkspace();
         hideSidePanels();
         get('inspector').hidden = false;
       }
@@ -1801,7 +1826,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     if (b.dataset.speed) { colonyCommand({ action: 'speed', value: Number(b.dataset.speed) }); return; }
     if (b.id === 'view-toggle') { send('toggle-view'); return; }
     if (b.dataset.panelTab) { openPanel(b.dataset.panelTab, false); return; }
-    if (b.dataset.menu) { openPanel(b.dataset.menu); return; }
+    if (b.dataset.menu) { openPanel(b.classList.contains('active') ? '' : b.dataset.menu, false); return; }
     if (b.dataset.tool) {
       if (panel === 'plan') startMapTool('plan', b.dataset.tool);
       else chooseTool(b.dataset.tool);
@@ -1816,6 +1841,11 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       return;
     }
     if (b.dataset.command) {
+      if (b.dataset.resident) {
+        selectedResident = b.dataset.resident; selectedBuilding = null; selectedTree = null; residentMenuPoint = null;
+        closeWorkspace(); hideSidePanels(); inspector.hidden = false; chooseTool('inspect');
+        if (state?.colony) renderInspector(state.colony, true);
+      }
       colonyCommand(JSON.parse(b.dataset.command) as ColonyCommand);
       return;
     }
@@ -1824,7 +1854,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       case 'panel-close': openPanel('', false); break;
       case 'inspector-close': get('inspector').hidden = true; clearSelection(); syncTerrainControls(); syncHover(); break;
       case 'settings-toggle': showWorldSettings(!!get('settings').hidden); break;
-      case 'help-toggle': { const hidden = !get('help').hidden; if (!get('inspector').hidden) clearSelection(); hideSidePanels(); get('workspace').hidden = true; panel = ''; get('help').hidden = hidden; syncTerrainControls(); break; }
+      case 'help-toggle': { const hidden = !get('help').hidden; if (!get('inspector').hidden) clearSelection(); hideSidePanels(); closeWorkspace(); get('help').hidden = hidden; syncTerrainControls(); break; }
       case 'settings-close': closeWorldSettings(); break;
       case 'help-close': get('help').hidden = true; syncTerrainControls(); syncHover(); break;
       case 'save': requestSave('manual'); break;
@@ -1950,8 +1980,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
         mapToolSession = null;
         cancelInventoryDrag?.();closeItemMenu();
         selectedResident=null; selectedBuilding=null; selectedTree=null; residentMenuPoint=null;
-        inspector.hidden=true;
-        panel='';get('workspace').hidden=true;hideSidePanels();syncHover();
+        closeWorkspace();hideSidePanels();syncHover();
       }
     }
     zoneMarquee.setTool(viewMode==='god' && !state.colony?.finale ? state.tool ?? '' : '');
@@ -2036,8 +2065,17 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   };
 
   const choiceLayer = get('ui-confirm');
-  function closeUiChoices() { choiceLayer.hidden = true; clear(get('ui-confirm-choices')); }
+  let choiceReturnFocus: HTMLElement | null = null;
+  function closeUiChoices() {
+    choiceLayer.hidden = true;
+    clear(get('ui-confirm-choices'));
+    if (choiceReturnFocus?.isConnected && !choiceReturnFocus.closest('[hidden],[inert]')) {
+      choiceReturnFocus.focus({ preventScroll: true });
+    }
+    choiceReturnFocus = null;
+  }
   function showUiChoices(title: string, entries: readonly (readonly [string, () => void])[]) {
+    choiceReturnFocus = shadow.activeElement as HTMLElement | null;
     get('ui-confirm-title').textContent = title;
     const root = clear(get('ui-confirm-choices'));
     for (const [index, [label, action]] of entries.entries()) {
@@ -2049,7 +2087,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       control.addEventListener('click', () => { closeUiChoices(); action(); }, { once: true });
       root.append(control);
     }
-    choiceLayer.hidden = false; get('ui-confirm-cancel').focus();
+    choiceLayer.hidden = false; get('ui-confirm-cancel').focus({ preventScroll: true });
   }
   on(get('ui-confirm-cancel'), 'click', closeUiChoices);
   on(get('pause-resume'), 'click', () => setPaused(false));
@@ -2087,8 +2125,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       const sideOpen = !get('settings').hidden || !get('help').hidden || !get('inspector').hidden;
       // 1) 有面板：先关面板
       if (panel || workspaceOpen || sideOpen) {
-        panel = '';
-        get('workspace').hidden = true;
+        closeWorkspace();
         hideSidePanels();
         if (currentTool !== 'inspect') chooseTool('inspect');
         clearSelection();
