@@ -2,10 +2,6 @@
 export const PANEL_MOTION_STYLE = `
 /* Grove motion: controls answer quickly; sheets and dialogs settle more softly. */
 .shell{--ui-moss:#75945d;--ui-honey:#ecbd60;--ui-settle:cubic-bezier(.18,.75,.28,1)}
-.shell #workspace{
-  top:calc((100% + var(--ui-workspace-top,50px) - var(--ui-workspace-bottom,180px)) / 2);
-  max-height:min(var(--window-height),max(96px,calc(100% - var(--ui-workspace-top,50px) - var(--ui-workspace-bottom,180px))));
-}
 .shell :is(button,input,select,textarea,summary,[role="button"]){
   transition:background-color 145ms ease-out,border-color 145ms ease-out,box-shadow 145ms ease-out,color 145ms ease-out;
 }

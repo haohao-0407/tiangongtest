@@ -1,15 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildTreeMesh, meshTreeParts } from '../tree-mesh.ts';
-import { treeBounds, treeParts, type TreeInstance, type TreePart } from '../trees.ts';
+import { TREE_SHAPES, treeBounds, treeCells, treeParts, type TreeInstance, type TreePart } from '../trees.ts';
 
 const tree: TreeInstance = { id: 'oak', x: 13, y: 4, z: 21, trunkHeight: 4, crownRadius: 2, variant: 0, rotation: 0 };
 const inside = (parts: TreePart[], p: number[]) => parts.some(part => p.every((v, axis) => v > part.min[axis]! && v < part.max[axis]!));
 
 describe('shared whole-tree mesh', () => {
-  it('matches the collision bounds for every authored height, color variant and rotation', () => {
-    for (const trunkHeight of [3, 4]) for (const variant of [0, 1, 2]) for (const rotation of [0, 1, 2, 3] as const) {
-      const instance = { ...tree, trunkHeight, variant, rotation }, mesh = buildTreeMesh(instance), bounds = treeBounds(instance);
+  it('matches collision bounds for every shape, authored height, color variant and rotation', () => {
+    for (const shape of TREE_SHAPES) for (const trunkHeight of [3, 4]) for (const variant of [0, 1, 2]) for (const rotation of [0, 1, 2, 3] as const) {
+      const instance = { ...tree, shape, trunkHeight, variant, rotation }, mesh = buildTreeMesh(instance), bounds = treeBounds(instance);
       expect(mesh.indices.length).toBeGreaterThan(0);
       expect(mesh.indices.length % 3).toBe(0);
       const count = mesh.position.length / 3;
@@ -23,6 +23,24 @@ describe('shared whole-tree mesh', () => {
         expect(Math.max(...values) + offset[axis]!).toBe(bounds.max[axis]);
       }
     }
+  });
+
+  it('sculpts distinct volumes within the original reserved cells and triangle budget', () => {
+    const volumeSignatures = new Set<string>();
+    for (const crownRadius of [1, 2, 3]) {
+      const legacy = { ...tree, crownRadius }, budget = buildTreeMesh(legacy).indices.length;
+      const reservedCells = new Set(treeCells(legacy).map(({ x, y, z }) => `${x}:${y}:${z}`));
+      for (const shape of TREE_SHAPES) {
+        const instance = { ...legacy, shape };
+        expect(treeCells(instance).every(({ x, y, z }) => reservedCells.has(`${x}:${y}:${z}`)), shape).toBe(true);
+        if (crownRadius === tree.crownRadius) {
+          const mesh = buildTreeMesh(instance);
+          expect(mesh.indices.length, shape).toBeLessThanOrEqual(budget);
+          volumeSignatures.add(JSON.stringify([...mesh.position]));
+        }
+      }
+    }
+    expect(volumeSignatures.size).toBe(TREE_SHAPES.length);
   });
 
   it('emits outward-facing triangles only on the visible union surface', () => {

@@ -360,8 +360,8 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       const updateHabitat = (land: Pick<ReturnType<typeof colony.renderState>,'zones'|'buildings'|'crops'>) => {
         const footprint = landFootprintKey(voxels.width, land);
         plantView.update(voxels, land, footprint);
-        animalView.updateHabitat(voxels, land, footprint,land.zones.flatMap(z=>z.pasture?.animals??[]));
-        animalView.animate(colony.simulationTime);
+        animalView.updateHabitat(voxels, land, footprint);
+        animalView.animate(colony);
       };
       const updateChunks = () => {
         for (const chunk of voxels.consumeDirtyChunks()) {
@@ -383,7 +383,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           }
         }
         pcgView.update(voxels, colony.renderState().buildings);
-        treeView.update(voxels, selectedTreeId);
+        treeView.update(voxels, selectedTreeId, colonyState.jobs);
         updateHabitat(colony.renderState());
       };
       const firstChestPosition = (): Point | null => {
@@ -400,7 +400,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         status: demolitionHint ?? status, lastEdit, buildRotation, selectedBuildingId, hoverBuildingId, hoverBuildingPart: hoverBuildingPart ? {...hoverBuildingPart} : null,
         selectedTreeId, contextPoint, hoverTreeId, hoverTreePart, trees: voxels.getTrees(), treeModel: treeView.read(),
         wildPlants: plantView.read(),
-        wildAnimals: animalView.read(),
+        wildAnimals: animalView.read(), animalPoses: animalView.readPoses(),
         characters: colonyView.readCharacters(followId),
         placementPreview: colonyView.readPlacementPreview(), previewConnection,
         camera: { target: [...target], eye: [...eye], distance, yaw:overhead()?0:yaw, pitch:overhead()?Math.PI/2:pitch, overhead:overhead(), sunShadows,
@@ -463,6 +463,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       };
       const execute = (command: ColonyCommand) => {
         const result = colony.command(command); status = result.message; colonyState = colony.snapshot(); refreshState = true;
+        if (result.ok && (command.action === 'herdAnimal' || command.action === 'cancel')) animalView.animate(colony, true);
         if (selectedBuildingId && !colonyState.buildings.some(b=>b.id===selectedBuildingId)) selectedBuildingId = null;
         if (command.action === 'select') { selectedBuildingId = null; selectedTreeId = null; contextPoint = null; }
         hoverKey = '';
@@ -753,7 +754,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           if (simViewElapsed >= 0.05) {
             simViewElapsed = 0;
             if (selectedTreeId && !voxels.getTree(selectedTreeId)) { selectedTreeId = null; refreshState = true; }
-            treeView.update(voxels, selectedTreeId ?? hoverTreeId);
+            if (treeView.update(voxels, selectedTreeId ?? hoverTreeId, colonyState.jobs)) refreshState = true;
             const previewKind=tool.startsWith('build:')?tool.slice(6) as BuildingKind:null;
             const proposal=previewKind&&BUILDING_DEFS[previewKind]&&hoverCell&&!uiHover?{
               id:'placement-preview',kind:previewKind,x:hoverCell[0],y:buildHeight??hoverCell[1],z:hoverCell[2],
@@ -764,7 +765,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
             previewConnection=connection;
             const buildPreview=proposal && {...proposal,...previewConnection};
             const renderState = colony.renderState(proposal);
-            animalView.animate(colony.simulationTime);
+            animalView.animate(colony);
             if (selectedBuildingId && !renderState.buildings.some(b => b.id === selectedBuildingId)) {
               selectedBuildingId = null;
               refreshState = true;

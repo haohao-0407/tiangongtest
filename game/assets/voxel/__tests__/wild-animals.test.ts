@@ -57,3 +57,31 @@ it('uses the saved simulation clock for movement, pauses and reloads', () => {
   restored.load(sim.serialize());
   expect(poses(restored.simulationTime)).toEqual(moving);
 });
+
+it('varies wild paths and actions while staying inside the original reserved habitat', () => {
+  const world = new VoxelWorld('valley', size);
+  const animals = visibleWildAnimals(world, empty);
+  const visited = animals.map(() => new Set<string>());
+  const actions = new Set<string>();
+  let staggered = false;
+  let before = animals.map(a => wildAnimalPose(a, 120));
+  for (let time = 120.125; time <= 240; time += .125) {
+    const poses = animals.map(a => wildAnimalPose(a, time));
+    for (const [i, pose] of poses.entries()) {
+      const a = animals[i]!;
+      const x = Math.floor(pose.x), z = Math.floor(pose.z), pad = a.kind === 'chicken' ? 0 : 1;
+      if (x < a.x+Math.min(0,a.dx)-pad || x > a.x+Math.max(0,a.dx)+pad ||
+          z < a.z+Math.min(0,a.dz)-pad || z > a.z+Math.max(0,a.dz)+pad || world.wildAnimalGround(x,z) !== a.y)
+        throw Error(`${a.kind} left its original habitat at ${x},${z}`);
+      if (Math.hypot(pose.x-before[i]!.x, pose.z-before[i]!.z) > .19)
+        throw Error(`${a.kind} skipped a walking segment at ${time}`);
+      visited[i]!.add(`${x},${z}`);
+      actions.add(pose.action);
+    }
+    staggered ||= poses.some(p => p.action === 'walk') && poses.some(p => p.action !== 'walk');
+    before = poses;
+  }
+  expect(actions).toEqual(new Set(['walk', 'look', 'forage', 'rest']));
+  expect(staggered).toBe(true);
+  expect(visited.every(cells => cells.size >= 3)).toBe(true);
+});

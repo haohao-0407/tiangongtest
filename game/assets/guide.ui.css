@@ -6,8 +6,9 @@
 /* 固定的窗口尺寸，以游戏画面为锚；内容区按可用空间滚动。 */
 .workspace{
   --window-width:600px;--window-height:460px;
-  position:absolute;left:50%;top:calc(50% - 48px);transform:translate(-50%,-50%);
-  width:var(--window-width);max-width:calc(100% - 32px);max-height:min(var(--window-height),calc(100% - 144px));
+  position:absolute;
+  width:var(--window-width);max-width:calc(100% - 32px);
+  max-height:min(var(--window-height),max(96px,var(--workspace-available-height,calc(100% - 230px))));
   padding:15px 17px;display:flex;flex-direction:column;z-index:10
 }
 .workspace[data-panel="plan"]{--window-width:720px;--window-height:500px}
@@ -240,7 +241,6 @@
 .resource .huan-resource-icon{width:16px;height:16px;object-fit:contain}.selected-build{background:#faf7ec;padding:5px}
 
 .topbar{background:#183f33;color:#000;border-color:#285446;border-radius:4px}.topbar .brand p,.topbar .clock>span{color:#000}.topbar .top-actions button,.topbar .time-controls button{background:#f6f0dc;color:#000}.workspace,.inspector,.settings{background:#faf6e9;border:2px solid #b69c72;border-radius:4px}.workspace>.panel-heading{background:#e9e3d1;padding:5px 8px}.workspace>.panel-heading>div{flex:1}.panel-back{white-space:nowrap}
-@media(min-width:900px){.workspace:not([data-panel="chest"]):not([data-panel="work"]):not([data-panel="followerBag"]){left:auto;right:16px;transform:translateY(-50%);max-width:calc(100% - 32px);}}
 
 /* Shared rounded controls; artwork keeps its source proportions. */
 .action-art{width:20px;height:20px;object-fit:contain;vertical-align:middle;margin-right:4px}
@@ -305,11 +305,12 @@
 .merchant-emblem span{font-size:58px;line-height:1.2}.merchant-emblem strong{font-size:20px}
 .merchant-emblem.tailor{background:#654e6b}.merchant-emblem.cheesemaker{background:#74602f}.merchant-emblem.blacksmith{background:#3a4f59}
 .merchant-event{display:block;color:#70521e;font-size:12px;margin-top:6px}
-.workspace[data-panel="guide"]{--window-width:810px;--window-height:570px;top:50%;background:#f4efdf;color:#354437;border:2px solid #736449;box-shadow:0 12px 40px #14281e77}
+.workspace[data-panel="guide"]{--window-width:810px;--window-height:570px;background:#f4efdf;color:#354437;border:2px solid #736449;box-shadow:0 12px 40px #14281e77}
 .workspace[data-panel="guide"] #panel-kicker{display:none}
 .workspace[data-panel="guide"] #panel-title{color:#354437;font-size:20px}
-/* 交易操作都在对话栏内，保留底部菜单并让地图提示暂时避让。 */
-.shell[data-view-mode="god"]:has(#workspace[data-panel="guide"]:not([hidden])) :is(.bottom-area,.hotbar,.housing-map){display:none}
+/* 隐藏交易时用不到的控件，保留占位以稳定主面板的默认中心。 */
+.shell[data-view-mode="god"]:has(#workspace[data-panel="guide"]:not([hidden])) :is(.bottom-area,.hotbar){visibility:hidden}
+.shell[data-view-mode="god"]:has(#workspace[data-panel="guide"]:not([hidden])) .housing-map{display:none}
 .guide-layout{display:grid;grid-template-columns:minmax(130px,27%) minmax(0,1fr);gap:16px}
 .guide-figure{display:flex;flex-direction:column;align-self:start;border-radius:6px;overflow:hidden;background:#282b27}
 .guide-portrait{display:block;width:100%;height:clamp(170px,36vh,308px);object-fit:contain;background:#070807}
@@ -337,7 +338,7 @@
 
 .market-date{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:6;white-space:nowrap;box-shadow:0 2px 8px #233a2926;color:#344b38;background:#faf7ecf5;font-weight:600}
 .market-date::after{content:"集市日历";margin-left:8px;padding-left:8px;border-left:1px solid #9ea98d;font-size:10px;color:#627154}
-.workspace[data-panel="calendar"]{--window-width:615px;--window-height:550px;top:50%;background:#faf7ec}
+.workspace[data-panel="calendar"]{--window-width:615px;--window-height:550px;background:#faf7ec}
 .workspace[data-panel="calendar"] #panel-kicker{display:none}
 .market-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
 .market-day{display:flex;flex-direction:column;gap:3px;padding:7px 2px;align-items:center;background:#eeeede;border-radius:4px;text-align:center;line-height:1.3}

@@ -33,4 +33,15 @@ describe('single tree interaction', () => {
     expect(world.undo()).toBe(true);
     expect(treesBlockBox(world, [20.3,8,20.3], [20.7,9.8,20.7])).toBe(true);
   });
+
+  it('picks an exposed fork as part of its tree and uses the branch surface for support', () => {
+    const fork = { ...tree, shape: 'forked' } as const;
+    const world = VoxelWorld.deserialize(JSON.stringify({ version: 1, generatorVersion: 1, seed: 'tree-interaction',
+      size: [48, 24, 48], edits: [], treeVersion: 1, trees: [fork] }));
+    const hit = raycastTree(world.getTrees(), [21.45, 10.4, 25], [0, 0, -1]);
+    expect(hit?.tree.id).toBe(tree.id);
+    expect(hit?.part.role).toBe('branch');
+    expect(treeSupportHeight(world, 20.9, 20.45, 21, 20.55, 7, 10.5)).toBe(10.25);
+    expect(treeProtectingVoxel(world, 20, 6, 20)?.id).toBe(tree.id);
+  });
 });

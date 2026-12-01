@@ -58,18 +58,16 @@ const SHELF_BOARD_HEIGHTS = [.25,.80,1.35] as const;
 const shelfFit = (w:number,d:number) => Math.max(w,d) === 1 ? 1/1.8 : 1;
 
 const CLOUD_BASE_HEIGHT = 42;
-const CLOUD_BLOCK_HEIGHT = 1.5;
-const CLOUD_LAYOUT = [
-  // 地图中心偏移 x、z，云朵宽度、深度。
-  [0,0,22,17],
-  [46,34,19,14],
-  [-40,-32,20,15],
-  [24,-50,17,13],
-  [-52,40,19,14],
-  [64,-8,15,12],
-  [-8,54,17,13],
-  [78,50,14,10],
-  [-74,-10,15,12],
+const CLOUD_OFFSETS = [
+  [0,0],
+  [46,34],
+  [-40,-32],
+  [24,-50],
+  [-52,40],
+  [64,-8],
+  [-8,54],
+  [78,50],
+  [-74,-10],
 ] as const;
 
 /** Native meshes only. The simulation remains the authority; this layer never changes it. */
@@ -124,13 +122,13 @@ export class ColonyView {
     const previous=this.clouds;
     const clouds=previous?.seed===seed ? previous : {
       seed,
-      meshes:CLOUD_LAYOUT.map((_,index)=>this.assets.create(buildCloudMesh(seed,index)).unwrap()),
+      meshes:CLOUD_OFFSETS.map((_,index)=>this.assets.create(buildCloudMesh(seed,index)).unwrap()),
     };
     const wrap=(v:number)=>((v%256)+256)%256;
     const material=this.material('cloudHigh');
-    const parts=CLOUD_LAYOUT.map(([x,z,width,depth],index):Part=>({
+    const parts=CLOUD_OFFSETS.map(([x,z],index):Part=>({
       p:[wrap(CX+x+time*DRIFT_X),CLOUD_BASE_HEIGHT,wrap(CZ+z+time*DRIFT_Z)],
-      s:[width,CLOUD_BLOCK_HEIGHT,depth],
+      s:[1,1,1],
       mesh:clouds.meshes[index]!,
       material,
       receiveShadow:false,

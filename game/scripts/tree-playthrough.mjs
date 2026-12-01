@@ -23,7 +23,10 @@ export default async function treePlaythrough(play) {
   const control = id => play.page.locator(`[data-testid="${id}"]`);
   const click = id => clickGameControl(play, id);
   const advance = seconds => play.advance(seconds, { read: READ, stepSeconds: .05 });
-  const capture = async name => assert.equal((await play.screenshot(name)).rendered, true, `${name}: expected native rendered game`);
+  const capture = async name => {
+    await play.page.evaluate(checkpoint => { document.documentElement.dataset.forgeaxCaptureReady = checkpoint; }, name);
+    assert.equal((await play.screenshot(name)).rendered, true, `${name}: expected native rendered game`);
+  };
   const closePanel = async () => { if (await play.page.locator('#panel-close').isVisible()) await play.page.locator('#panel-close').click(); };
   const focusMap = async () => {
     await play.mouse.move([.5, .38]); await advance(.05);
@@ -46,8 +49,8 @@ export default async function treePlaythrough(play) {
       await returnToMap(play); await wait(state => state.tool === 'inspect');
     }
     await focusMap();
-    // 空格只用于跳跃，速度一律点按钮（暂停也不再绑空格）
-    await play.page.locator(`[data-testid="speed-${value}"]`).click();
+    // Use the speed control's handler while the HUD hides the buttons.
+    await control(`speed-${value}`).evaluate(button => button.click());
     return wait(state => state.colony.speed === value);
   };
   const choose = async (menu, id, tool) => {
@@ -173,14 +176,19 @@ export default async function treePlaythrough(play) {
   });
 
   await play.step('cancel-and-repeat-designations-still-own-one-job', async () => {
-    await click('tree-chop'); await wait(state => jobsFor(state, harvested.id).length === 1);
+    await click('tree-chop');
+    await wait(state => jobsFor(state, harvested.id).length === 1 && state.treeModel.markedForChop.includes(harvested.id));
     assert.ok(await control('tree-cancel-chop').isVisible());
-    await click('tree-cancel-chop'); await wait(state => jobsFor(state, harvested.id).length === 0);
+    await capture('tree-marked-for-chop-turns-red');
+    await click('tree-cancel-chop');
+    await wait(state => jobsFor(state, harvested.id).length === 0 && !state.treeModel.markedForChop.includes(harvested.id));
     assert.ok(treeBy(await read(), harvested.id), 'Cancel leaves the complete model alive.');
+    await capture('tree-cancel-chop-clears-red-mark');
     for (const role of ['crown', 'crown']) {
       await choose('plan', 'tool-chop', 'chop');
       const hit = await hoverPart(harvested, role); assert.ok(hit);
-      await play.mouse.click(hit.point); await wait(state => jobsFor(state, harvested.id).length === 1);
+      await play.mouse.click(hit.point);
+      await wait(state => jobsFor(state, harvested.id).length === 1 && state.treeModel.markedForChop.includes(harvested.id));
     }
     await select(harvested, 'crown'); await capture('tree-04-one-chop-job-for-trunk-and-crown');
   });
@@ -260,7 +268,7 @@ export default async function treePlaythrough(play) {
   });
 
   return { requirements: ['native-whole-tree-model', 'shared-variant-meshes', 'same-tree-from-trunk-and-crown', 'cancel-chop',
-    'one-job-per-tree', 'resident-reaches-trunk', 'whole-tree-harvest-once', 'neighbours-preserved', 'sandbox-whole-tree-removal',
+    'red-chop-mark', 'clear-red-mark-on-cancel', 'one-job-per-tree', 'resident-reaches-trunk', 'whole-tree-harvest-once', 'neighbours-preserved', 'sandbox-whole-tree-removal',
     'undo-redo-whole-tree', 'save-load-reload-trees', 'tree-inspector-1280x600', 'mining-protects-root'], harvested: harvested.id, removed: removed.id,
     models: (await read()).treeModel };
 }

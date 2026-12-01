@@ -19,7 +19,7 @@ import {
 import { buildingDimensions, buildingSealsRoom, connectionLabel, isManualDoor } from '../colony/buildings.ts';
 import { packageSize, warehouseSlotContents } from '../colony/warehouse.ts';
 import { PLAZA_RECIPE } from '../colony/plaza.ts';
-import { treeWoodYield, type TreeInstance } from '../voxel/trees.ts';
+import { treeBounds, treeWoodYield, type TreeInstance } from '../voxel/trees.ts';
 import buildingIcons from './building-icons.json';
 import { RECIPES, recipeCost, recipeFor } from '../colony/recipes.ts';
 
@@ -307,8 +307,10 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   const workspaceTitle = workspace.querySelector<HTMLElement>('.panel-heading')!;
   const workspaceDate = get('date');
   const workspaceDock = workspaceFrame.querySelector<HTMLElement>('.bottom-dock')!;
-  const workspacePositions = new Map<string, { x: number; y: number }>();
-  let workspaceDrag: { pointerId: number; panel: string; offsetX: number; offsetY: number } | null = null;
+  const workspaceDockItems = [...workspaceDock.querySelectorAll<HTMLElement>(':scope > *')];
+  type WorkspacePoint = { x: number; y: number };
+  let workspaceCenter: WorkspacePoint | null = null;
+  let workspaceDrag: { pointerId: number; offsetX: number; offsetY: number } | null = null;
   workspaceTitle.style.cursor = 'grab';
   workspaceTitle.style.touchAction = 'none';
 
@@ -325,48 +327,45 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     if (workspaceTitle.hasPointerCapture(pointerId)) workspaceTitle.releasePointerCapture(pointerId);
     syncHover();
   };
-  const workspaceLimits = () => ({
-    top: workspaceDate.offsetTop + workspaceDate.offsetHeight + 10,
-    bottom: workspaceDock.offsetTop - 10,
-  });
-  const keepWorkspaceInView = (x: number, y: number) => {
+  const placeWorkspace = (dragCenter?: WorkspacePoint) => {
+    if (workspace.hidden) return;
     const margin = 12;
-    const limits = workspaceLimits();
-    return {
-      x: Math.max(margin, Math.min(x, workspaceFrame.clientWidth - workspace.offsetWidth - margin)),
-      y: Math.max(limits.top, Math.min(y, limits.bottom - workspace.offsetHeight)),
-    };
-  };
-  const placeWorkspace = () => {
-    if (!workspace.hidden) {
-      const limits = workspaceLimits();
-      workspace.style.setProperty('--ui-workspace-top', `${limits.top}px`);
-      workspace.style.setProperty('--ui-workspace-bottom', `${workspaceFrame.clientHeight - limits.bottom}px`);
-    }
-    const saved = workspacePositions.get(panel);
-    const position = saved && !workspace.hidden ? keepWorkspaceInView(saved.x, saved.y) : null;
-    workspace.style.left = position ? `${position.x}px` : '';
-    workspace.style.top = position ? `${position.y}px` : '';
-    workspace.style.transform = position ? 'none' : '';
+    const frameWidth = workspaceFrame.clientWidth;
+    const top = workspaceDate.offsetTop + workspaceDate.offsetHeight + 10;
+    const dockTop = workspaceDock.offsetTop;
+    const firstVisibleDockItem = workspaceDockItems.find(el => el.offsetHeight && win.getComputedStyle(el).visibility === 'visible');
+    const bottom = dockTop + (firstVisibleDockItem?.offsetTop ?? workspaceDock.offsetHeight) - 10;
+    workspace.style.setProperty('--workspace-available-height', `${bottom - top}px`);
+
+    // Measure the layout box so the opening scale animation doesn't affect placement.
+    const halfWidth = workspace.offsetWidth / 2, halfHeight = workspace.offsetHeight / 2;
+    // The guide frees up space above the rail while the default anchor stays put.
+    const center = dragCenter ?? workspaceCenter ?? { x: frameWidth / 2, y: (top + dockTop - 10) / 2 };
+    const x = Math.max(margin, Math.min(center.x - halfWidth, frameWidth - margin - 2 * halfWidth));
+    const y = Math.max(top, Math.min(center.y - halfHeight, bottom - 2 * halfHeight));
+    workspace.style.left = `${x}px`;
+    workspace.style.top = `${y}px`;
+
+    // Only a drag changes the shared center. A larger panel may temporarily clamp it.
+    if (dragCenter) workspaceCenter = { x: x + halfWidth, y: y + halfHeight };
     // A moved panel can overlap the hotbar. Keep its controls above the slots.
-    workspace.style.zIndex = position ? '23' : '';
+    workspace.style.zIndex = workspaceCenter ? '23' : '';
   };
   workspaceTitle.addEventListener('pointerdown', event => {
     if (!panel || event.button !== 0 || !event.isPrimary || workspaceDrag ||
         (event.target as Element).closest('button')) return;
-    const { left, top } = workspace.getBoundingClientRect();
+    const { left, top, width, height } = workspace.getBoundingClientRect();
     workspaceTitle.setPointerCapture(event.pointerId);
-    workspaceDrag = { pointerId: event.pointerId, panel, offsetX: event.clientX - left, offsetY: event.clientY - top };
+    workspaceDrag = { pointerId: event.pointerId, offsetX: event.clientX - left - width / 2, offsetY: event.clientY - top - height / 2 };
     workspaceTitle.style.cursor = 'grabbing';
     send('hover', { value: true });
     event.preventDefault();
   });
   workspaceTitle.addEventListener('pointermove', event => {
     const drag = workspaceDrag;
-    if (!drag || event.pointerId !== drag.pointerId || drag.panel !== panel || workspace.hidden) return;
+    if (!drag || event.pointerId !== drag.pointerId || workspace.hidden) return;
     const frame = workspaceFrame.getBoundingClientRect();
-    workspacePositions.set(panel, keepWorkspaceInView(event.clientX - frame.left - drag.offsetX, event.clientY - frame.top - drag.offsetY));
-    placeWorkspace();
+    placeWorkspace({ x: event.clientX - frame.left - drag.offsetX, y: event.clientY - frame.top - drag.offsetY });
   });
   on(workspaceTitle, 'lostpointercapture', endWorkspaceDrag);
   on(win, 'blur', endWorkspaceDrag);
@@ -435,6 +434,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     menu.style.top=`${Math.max(top,Math.min(vertical,bottom-box.height))}px`;
   }
   const closeWorkspace = () => {
+    endWorkspaceDrag();
     panel = '';
     workspace.hidden = true;
     workspace.dataset.panel = '';
@@ -1645,7 +1645,8 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const root = clear(get('resident-content')), details = make('div', 'building-inspector');
     details.dataset.testid = 'tree-inspector'; details.dataset.treeId = tree.id;
     details.append(make('div', 'resident-activity', progress === null ? '生长中的树木' : `已安排伐木 · ${progress}%`));
-    details.append(make('p', 'building-dimensions', `高 ${tree.trunkHeight + 2} 格 · 树干位置 [${tree.x}, ${tree.y}, ${tree.z}]`));
+    const height = treeBounds(tree).max[1] - tree.y;
+    details.append(make('p', 'building-dimensions', `高 ${Number(height.toFixed(2))} 格 · 树干位置 [${tree.x}, ${tree.y}, ${tree.z}]`));
     const actions = make('div', 'building-inspector-actions');
     if (job) actions.append(button('取消伐木', 'tree-cancel-chop', { action: 'cancel', id: job.id }));
     else actions.append(button('安排整棵伐木', 'tree-chop', { action: 'designate', kind: 'chop', id: tree.id }, 'primary'));

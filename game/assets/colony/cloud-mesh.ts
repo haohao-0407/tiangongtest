@@ -7,6 +7,10 @@ const DEPTH = 9;
 
 export function buildCloudMesh(worldSeed: string, cloudIndex: number) {
   const random = rng.create(`${worldSeed}:cloud:${cloudIndex}`);
+  const size = rng.create(`${worldSeed}:cloud-size:${cloudIndex}`);
+  const width = size.range(14, 24);
+  const thickness = size.range(4.5, 9);
+  const depth = size.range(9, 18);
   // Three overlapping lobes span the cloud. A smaller lobe gives one flank an irregular outline.
   const lobes = [-3.3, 0, 3.3].map(x => ({
     x: x + random.range(-.45, .45), z: random.range(-1.2, 1.2),
@@ -18,6 +22,8 @@ export function buildCloudMesh(worldSeed: string, cloudIndex: number) {
     width: random.range(1.7, 2.4), depth: random.range(1.8, 2.4), peak: random.range(1.3, 3.2),
   });
 
+  let minX = WIDTH, minY = 1, minZ = DEPTH;
+  let maxX = 0, maxY = 0, maxZ = 0;
   const columns = Array.from({ length: DEPTH }, (_, z) => Array.from({ length: WIDTH }, (_, x) => {
     const height = Math.max(...lobes.map(lobe => {
       const dx = (x - (WIDTH - 1) / 2 - lobe.x) / lobe.width;
@@ -25,9 +31,18 @@ export function buildCloudMesh(worldSeed: string, cloudIndex: number) {
       return lobe.peak * Math.sqrt(Math.max(0, 1 - dx * dx - dz * dz));
     }));
     const top = height > 0 ? Math.min(5, Math.max(1, Math.round(height + random.range(-1.1, 1.1)))) : 0;
-    return { top, bottom: top >= 2 && random.next() < .15 ? 0 : 1 };
+    const bottom = top >= 2 && random.next() < .15 ? 0 : 1;
+    if (top > 0) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x + 1);
+      minY = Math.min(minY, bottom); maxY = Math.max(maxY, top + 1);
+      minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z + 1);
+    }
+    return { top, bottom };
   }));
 
+  // Fit the occupied voxels to the chosen dimensions, with the bottom anchored at y = 0.
+  const stepX = width / (maxX - minX), stepY = thickness / (maxY - minY), stepZ = depth / (maxZ - minZ);
+  const centerX = (minX + maxX) / 2, centerZ = (minZ + maxZ) / 2;
   const position: number[] = [], normal: number[] = [], color: number[] = [], indices: number[] = [];
   for (let z = 0; z < DEPTH; z++) {
     for (let x = 0; x < WIDTH; x++) {
@@ -41,7 +56,7 @@ export function buildCloudMesh(worldSeed: string, cloudIndex: number) {
 
           const first = position.length / 3;
           for (const [dx, dy, dz] of corners) {
-            position.push((x + dx) / WIDTH - .5, y + dy, (z + dz) / DEPTH - .5);
+            position.push((x + dx - centerX) * stepX, (y + dy - minY) * stepY, (z + dz - centerZ) * stepZ);
             normal.push(nx, ny, nz);
             color.push(tint, tint, tint, 1);
           }

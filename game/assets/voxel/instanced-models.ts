@@ -40,7 +40,12 @@ export class InstancedModels<K extends string> {
   }
 }
 
-export function appendModelPose(rows: number[], x: number, y: number, z: number, yaw: number, scale: number) {
+export function appendModelPose(rows: number[], x: number, y: number, z: number, yaw: number, scale: number, pitch = 0) {
   const c = Math.cos(yaw) * scale, s = Math.sin(yaw) * scale;
-  rows.push(c,0,-s,0, 0,scale,0,0, s,0,c,0, x,y,z,1);
+  if (!pitch) {
+    rows.push(c,0,-s,0, 0,scale,0,0, s,0,c,0, x,y,z,1);
+    return;
+  }
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  rows.push(c,0,-s,0, s*sp,scale*cp,c*sp,0, s*cp,-scale*sp,c*cp,0, x,y,z,1);
 }

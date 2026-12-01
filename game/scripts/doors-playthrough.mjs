@@ -72,7 +72,7 @@ export default async function doors(play){
     }
   }
   async function speed(n){
-    await button(`speed-${n}`).click();
+    await button(`speed-${n}`).evaluate(control=>control.click());
     await wait(s=>s.colony.speed===n);
     await play.mouse.move([.53,.44]);
   }
@@ -84,21 +84,37 @@ export default async function doors(play){
     }
     assert.fail(`${label}: ${JSON.stringify({pos:resident(s,worker)?.position,jobs:s.colony.jobs.map(j=>[j.targetId,j.state])})}`);
   }
-  async function doorPoint(id){
-    const s=await read(),b=building(s,id),{width,height}=page.viewportSize();
-    const {project}=mapProjection(s.camera.eye,s.camera.target,width/height,Math.tan(Math.PI/8));
-    for(const [dx,dy,dz] of [[.5,.8,.5],[.67,.63,.65],[.32,.7,.7],[.5,.4,.55],[.5,.95,.65]]){
-      const point=project(b.x+dx,b.y+b.h*dy,b.z+dz);
-      if(point.some(n=>n<.08||n>.91))continue;
-      await play.mouse.move(point);
-      if((await advance()).hoverBuildingId===id)return point;
+  async function doorPoint(id,{select=false}={}){
+    const {width,height}=page.viewportSize();
+    let s=await read();
+    for(let zooms=0;zooms<=5;zooms++){
+      const b=building(s,id);
+      assert.ok(b,`地图上没有设施 ${id}`);
+      const {project}=mapProjection(s.camera.eye,s.camera.target,width/height,Math.tan(Math.PI/8));
+      for(const [dx,dy,dz] of [[.5,.8,.5],[.67,.63,.65],[.32,.7,.7],[.5,.4,.55],[.5,.95,.65]]){
+        const point=project(b.x+dx,b.y+b.h*dy,b.z+dz);
+        const [x,y]=point;
+        // Leave room for the resident list and bottom HUD as well as the canvas edges.
+        if(x<.17||x>.91||y<.08||y>.82)continue;
+        await play.mouse.move(point);
+        if((await advance()).hoverBuildingId!==id)continue;
+        if(!select)return point;
+        await play.mouse.click(point,{button:'right'});
+        if((await advance()).selectedBuildingId===id)return point;
+        // A resident standing near the leaf can take precedence over the hovered building.
+        await returnToMap(play);
+      }
+      if(zooms===5)break;
+      await play.mouse.move([.5,.48]);
+      await page.mouse.wheel(0,240);
+      s=await advance(.2);
     }
-    assert.fail(`无法在地图上点到 ${id}`);
+    assert.fail(`无法在地图上点到 ${id}，镜头距离 ${s.camera.distance.toFixed(2)}`);
   }
   async function selectDoor(id){
     await returnToMap(play);
-    await play.mouse.click(await doorPoint(id),{button:'right'});
-    await wait(s=>s.selectedBuildingId===id);
+    await doorPoint(id,{select:true});
+    await page.locator(`[data-testid="building-inspector"][data-building-id="${id}"]`).waitFor({state:'visible'});
   }
   async function toggle(id,open){
     await selectDoor(id);
@@ -111,8 +127,8 @@ export default async function doors(play){
     await possessResident(play,player);
   }
   async function release(){
-    await page.locator('#view-toggle').click();
-    await wait(s=>s.camera.mode==='god');
+    await play.keyboard.press('KeyR');
+    await wait(s=>s.camera.mode==='god'&&!s.camera.followId);
   }
   async function walk(x,z,{limit=6,required=true}={}){
     let s=await read(),elapsed=0;

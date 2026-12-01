@@ -1,4 +1,5 @@
 import { footprintCells, type Footprint, type ZoneCell } from './zone-cells.ts';
+import type { AnimalActivity } from './animal-activity.ts';
 
 export const STOCK_VOLUME = {cow:4, pig:3, sheep:2, chicken:1} as const;
 export type StockKind = keyof typeof STOCK_VOLUME;
@@ -6,6 +7,8 @@ export const STOCK_NAMES: Record<StockKind,string> = {cow:'牛', pig:'猪', shee
 export interface HerdAnimal {
   id:string; kind:StockKind; young:boolean; female:boolean; state:'ordered'|'leading'|'home';
   x:number; z:number; homeX:number; homeZ:number; readyAt:number;
+  pickup?: { x: number; z: number; yaw: number };
+  activity?: AnimalActivity & { previous?: ZoneCell };
 }
 export interface Pasture {
   capacity?:number; ready?:boolean; gate:ZoneCell; pendingGate?:ZoneCell; animals:HerdAnimal[];

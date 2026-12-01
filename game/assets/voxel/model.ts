@@ -1,5 +1,5 @@
 import type { FacadeLayout, FacadeWindowState } from './pcg/facade.ts';
-import {treeBounds,treeCells,type TreeInstance} from './trees.ts';
+import {TREE_SHAPES,treeBounds,treeCells,treeParts,type TreeInstance} from './trees.ts';
 import { planSurfaceOreVeins, MINING_RULES } from './surface-ore.ts';
 import { planWildPlants, type WildPlant } from './wild-plants.ts';
 import { planWildAnimals, type WildAnimal } from './wild-animals.ts';
@@ -554,16 +554,24 @@ export class VoxelWorld {
   }
   private generatedTree(x:number,y:number,z:number,trunkHeight:number,seed:number):void {
     const tree:TreeInstance=Object.freeze({id:`tree:${x}:${z}`,x,y,z,trunkHeight,crownRadius:2,
-      variant:Math.min(2,Math.floor(hash01(x,z,seed^0x781ab)*3)),rotation:Math.min(3,Math.floor(hash01(x,z,seed^0x4f3c2)*4)) as 0|1|2|3});
+      variant:Math.min(2,Math.floor(hash01(x,z,seed^0x781ab)*3)),rotation:Math.min(3,Math.floor(hash01(x,z,seed^0x4f3c2)*4)) as 0|1|2|3,
+      shape:TREE_SHAPES[Math.floor(hash01(x,z,seed^0x796b1d)*TREE_SHAPES.length)]!});
     this.treeBaseline.set(tree.id,tree);
   }
   private generateSurfaceOre(): void {
     const cx = Math.floor(this.width / 2), cz = Math.floor(this.depth / 2);
     const clearingRadius = Math.min(16, Math.min(this.width, this.depth) / 4) + 4;
+    // Saves store edits relative to the original ore locations, so reserve the same columns as v3/v4.
+    const reserved = new Uint8Array(this.width * this.depth);
+    for (const tree of this.treeBaseline.values()) for (const part of treeParts({ ...tree, shape: 'layered' })) {
+      const maxZ = Math.min(this.depth, Math.ceil(part.max[2])), maxX = Math.min(this.width, Math.ceil(part.max[0]));
+      for (let z = Math.max(0, Math.floor(part.min[2])); z < maxZ; z++)
+        reserved.fill(1, Math.max(0, Math.floor(part.min[0])) + z * this.width, maxX + z * this.width);
+    }
     const veins = planSurfaceOreVeins({
       width: this.width, depth: this.depth,
       candidateHeightAt: (x, z) => {
-        if (Math.hypot(x - cx, z - cz) < clearingRadius || this.treesInColumn(x, z).length) return -1;
+        if (Math.hypot(x - cx, z - cz) < clearingRadius || reserved[x + z * this.width]) return -1;
         const y = this.surfaceHeight(x, z), block = this.get(x, y, z);
         if (y < 1 || y >= this.height - 1
           || ![BLOCK.Grass, BLOCK.Dirt, BLOCK.Stone, BLOCK.Sand].includes(block as never)) return -1;
@@ -704,6 +712,17 @@ export class VoxelWorld {
     };
     return JSON.stringify(snapshot);
   }
+  private treeFitsMap(tree: TreeInstance): boolean {
+    const { min, max } = treeBounds(tree);
+    return min.every(v => v >= 0) && max[0] <= this.width && max[1] <= this.height && max[2] <= this.depth;
+  }
+  private upgradeTreeShape(tree: TreeInstance): TreeInstance {
+    const generated = this.treeBaseline.get(tree.id);
+    if (tree.shape !== undefined || !generated || tree.x !== generated.x || tree.z !== generated.z) return tree;
+    const candidate = { ...tree, shape: generated.shape };
+    // Keep old builds and rare edge-dimension trees loadable when a new branch would collide.
+    return this.treeFitsMap(candidate) && !this.treeHasObstacle(candidate) ? candidate : { ...tree, shape: 'layered' };
+  }
   private readTrees(value:unknown):TreeInstance[] {
     if(!Array.isArray(value)||value.length>this.width*this.depth)throw new RangeError('树木物体列表不正确。');
     const ids=new Set<string>(),roots=new Set<number>();
@@ -713,16 +732,18 @@ export class VoxelWorld {
       if(typeof t.id!=='string'||t.id.length<1||t.id.length>120||ids.has(t.id)
         ||![t.x,t.y,t.z,t.trunkHeight,t.crownRadius,t.variant,t.rotation].every(Number.isInteger)
         ||!this.inBounds(t.x,t.y,t.z)||t.y<1||t.trunkHeight<3||t.trunkHeight>8
-        ||t.crownRadius<1||t.crownRadius>3||t.variant<0||t.variant>2||t.rotation<0||t.rotation>3)
+        ||t.crownRadius<1||t.crownRadius>3||t.variant<0||t.variant>2||t.rotation<0||t.rotation>3
+        ||(t.shape!==undefined&&!TREE_SHAPES.includes(t.shape)))
         throw new RangeError('树木标识、尺寸或朝向不正确。');
-      const bounds=treeBounds(t),root=t.x+t.z*this.width;
-      if(roots.has(root)||bounds.min.some(v=>v<0)||bounds.max[0]>this.width||bounds.max[1]>this.height||bounds.max[2]>this.depth)
+      const root=t.x+t.z*this.width;
+      if(roots.has(root)||!this.treeFitsMap(t))
         throw new RangeError('树木根部重叠或整体超出地图范围。');
       const support=this.get(t.x,t.y-1,t.z);
       if(!BLOCKS[support]?.solid||support===BLOCK.Wood||support===BLOCK.Leaves||this.treeHasObstacle(t))
         throw new RangeError('树木根部没有支撑或树干体积有障碍。');
       ids.add(t.id);roots.add(root);
-      return Object.freeze({id:t.id,x:t.x,y:t.y,z:t.z,trunkHeight:t.trunkHeight,crownRadius:t.crownRadius,variant:t.variant,rotation:t.rotation});
+      return this.upgradeTreeShape({id:t.id,x:t.x,y:t.y,z:t.z,trunkHeight:t.trunkHeight,crownRadius:t.crownRadius,
+        variant:t.variant,rotation:t.rotation,...(t.shape===undefined?{}:{shape:t.shape})});
     });
   }
   static deserialize(json: string): VoxelWorld {
@@ -762,7 +783,7 @@ export class VoxelWorld {
       });
       // Remove only generated vegetation; explicit edits to other materials and hand-placed wood outside it remain terrain.
       for(const[index,generated]of world.legacyVegetation)if(world.blocks[index]===generated)world.blocks[index]=BLOCK.Air;
-      world.replaceTrees(alive.filter(tree=>!world.treeHasObstacle(tree)));
+      world.replaceTrees(alive.map(({shape,...tree})=>tree).filter(tree=>!world.treeHasObstacle(tree)).map(tree=>world.upgradeTreeShape(tree)));
     }else world.replaceTrees(world.readTrees(data.trees));
     world.changes.clear();
     for(let index=0;index<world.blocks.length;index++)if(world.blocks[index]!==world.baseline[index])world.changes.set(index,world.blocks[index]!);

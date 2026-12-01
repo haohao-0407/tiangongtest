@@ -7,6 +7,7 @@ import { SPECIALISTS, SPECIALIST_MARKET_RULES, type SpecialistId } from './speci
 import { planMarketEvents, reserveMarketQuota, releaseMarketQuota, type MarketEvent } from './market-calendar.ts';
 import { GUIDE_HOUSING_RULES, housingTerms, type GuideHousing } from './guide-housing.ts';
 import { pastureUnion, pastureLayout, pastureHarvest, choosePastureGate, stockVolume, STOCK_VOLUME, STOCK_NAMES, type StockKind, type HerdAnimal } from './pasture.ts';
+import { animalPause, animalPauseSeconds, animalRoll, animalSeed, animalWalkSeconds, animalYaw, sampleAnimalActivity, type AnimalPose } from './animal-activity.ts';
 import { visibleWildAnimals, stockAnimalId, wildAnimalPose } from '../voxel/wild-animals.ts';
 import { MINING_RULES } from '../voxel/surface-ore.ts';
 import { BLOCK, BLOCKS, depositResource, VoxelWorld } from '../voxel/model.ts';
@@ -83,6 +84,7 @@ type Job = JobView & { pickaxeChestId?:string; quality?: QualityMap; phase: 'wor
 type FinaleGuest = {id:string; home:Position; seat:Position; task:string; facing:number; arrived:boolean};
 type Finale = {buildingId:string; phase:FinalePhase; elapsed:number; startTime:number; nightTime:number; guests:FinaleGuest[]};
 type Building = BuildingView & {doorCloseAt?:number};
+type HerdAnimalPose = AnimalPose & Pick<HerdAnimal, 'id' | 'kind' | 'state' | 'young'>;
 type SavedState = {
   depositRemaining:Record<number,number>;
   specialistMarket: MarketSave;
@@ -628,6 +630,7 @@ export class ColonySimulation {
       if (this.navigationDirty) this.updateRooms();
       this.refreshJobs();
     }
+    this.updatePastureAnimals();
     this.updatePlayerConstruction(dt);
     for (const c of this.s.colonists) {
       if (this.s.finale) break;
@@ -1353,6 +1356,80 @@ export class ColonySimulation {
     return pastureLayout(zone).interior.filter(([x,z])=>this.walkable(x,z)&&!this.buildingAt.has(this.cellKey(x,z)));
   }
 
+  private updatePastureAnimals(): void {
+    const time = this.s.time;
+    for (const zone of this.s.zones) {
+      const animals = zone.pasture?.animals;
+      const due = (a: HerdAnimal) => a.state === 'home' && (!a.activity || a.activity.end <= time);
+      if (!animals?.some(due)) continue;
+      const { pocket, interior } = pastureLayout(zone);
+      const ready = this.pastureReady(zone);
+      const taken = new Set<number>();
+      for (const a of animals) {
+        taken.add(this.cellKey(a.x, a.z));
+        if (a.state !== 'home') taken.add(this.cellKey(a.homeX, a.homeZ));
+        if (a.activity?.action === 'walk') taken.add(this.cellKey(...a.activity.to));
+      }
+      const stand = (x: number, z: number) => pocket.has(x + ',' + z) && this.walkable(x, z);
+      const empty = (x: number, z: number) => !this.buildingAt.has(this.cellKey(x, z)) && !taken.has(this.cellKey(x, z));
+      for (const a of animals) {
+        if (!due(a)) continue;
+        const last = a.activity;
+        let previous = last?.previous;
+        if (last?.action === 'walk' && stand(...last.to) && this.groundY(...last.to) === this.groundY(a.x, a.z)) {
+          previous = [a.x, a.z];
+          [a.x, a.z] = last.to;
+        }
+        if (!stand(a.x, a.z)) {
+          const home: ZoneCell = [a.homeX, a.homeZ];
+          const safe = [home, ...interior].find(([x, z]) => stand(x, z) && empty(x, z));
+          if (!safe) { delete a.activity; continue; }
+          [a.x, a.z] = safe;
+          taken.add(this.cellKey(...safe));
+          previous = undefined;
+        }
+        const seed = animalSeed(this.world.seed + '/' + a.id);
+        const roll = (salt: number) => animalRoll(seed, Math.round(time / STEP), salt);
+        const yaw = last?.yaw ?? (2 * roll(1) - 1) * Math.PI;
+        const end = (seconds: number) => time + Math.ceil(seconds / STEP) * STEP;
+        const leavingBlueprint = this.buildingAt.has(this.cellKey(a.x, a.z));
+        if (ready && (leavingBlueprint || last && roll(2) < (last.action === 'walk' ? .48 : .82))) {
+          const height = this.groundY(a.x, a.z);
+          const choices = CARDINAL_STEPS.map(([dx, dz]): ZoneCell => [a.x + dx, a.z + dz])
+            .filter(([x, z]) => stand(x, z) && empty(x, z) && this.groundY(x, z) === height);
+          const forward = choices.filter(([x, z]) => x !== previous?.[0] || z !== previous?.[1]);
+          const available = forward.length ? forward : choices;
+          const to = available[Math.floor(roll(3) * available.length)];
+          if (to) {
+            taken.add(this.cellKey(...to));
+            a.activity = { action: 'walk', start: time, end: end(animalWalkSeconds(a.kind, roll(4))),
+              fromYaw: yaw, yaw: Math.atan2(to[0] - a.x, to[1] - a.z), to, previous };
+            continue;
+          }
+        }
+        const grassy = this.world.get(a.x, this.groundY(a.x, a.z) - 1, a.z) === BLOCK.Grass;
+        const action = animalPause(a.kind, roll(5), grassy);
+        const facing = action === 'rest' ? yaw : animalYaw(yaw + (roll(6) - .5) * (action === 'look' ? 2.8 : .95));
+        a.activity = { action, start: time, end: end(animalPauseSeconds(action, roll(7))), fromYaw: yaw, yaw: facing, previous };
+      }
+    }
+  }
+
+  pastureAnimalPoses(): HerdAnimalPose[] {
+    const poses: HerdAnimalPose[] = [];
+    const time = this.simulationTime;
+    for (const zone of this.s.zones) for (const a of zone.pasture?.animals ?? []) {
+      const { id, kind, state, young, activity, pickup } = a;
+      const ground = this.groundY(a.x, a.z);
+      const y = ground >= 1 ? ground : this.world.terrainHeight(a.x, a.z);
+      const active = activity && (activity.action !== 'walk' || this.walkable(...activity.to) && this.groundY(...activity.to) === ground);
+      const pose = state === 'home' && active ? sampleAnimalActivity(kind, a.x, y, a.z, activity, time)
+        : { x: pickup?.x ?? a.x + .5, y, z: pickup?.z ?? a.z + .5, yaw: pickup?.yaw ?? activity?.fromYaw ?? 0, pitch: 0, action: 'rest' as const };
+      poses.push({ id, kind, state, young, ...pose });
+    }
+    return poses;
+  }
+
   private pastureReady(zone:ZoneView):boolean {
     return !zone.pasture?.seamIds?.length && this.perimeterComplete(zone);
   }
@@ -1507,22 +1584,26 @@ export class ColonySimulation {
     if(c.kind!==undefined&&!Object.hasOwn(STOCK_VOLUME,c.kind)) throw new Error('请选择牲畜。');
     const all=new Set(this.s.zones.flatMap(z=>z.pasture?.animals.map(a=>a.id)??[]));
     const [gx,gz]=zone.pasture.gate;
-    const animals=visibleWildAnimals(this.world,this.s).filter(a=>{
-      if(all.has(stockAnimalId(a))||(c.kind&&a.kind!==c.kind))return false;
-      if(c.x===undefined||c.z===undefined)return !!c.kind;
-      const pose=wildAnimalPose(a,this.s.time);
-      return Math.hypot(pose.x-(c.x+.5),pose.z-(c.z+.5))<1.45;
-    })
-      .sort((a,b)=>Math.hypot(a.x-gx,a.z-gz)-Math.hypot(b.x-gx,b.z-gz));
-    const wild=animals.find(a=>this.path([gx+.5,this.groundY(gx,gz),gz+.5],[a.x+.5,a.y,a.z+.5])!==null);
-    if(!wild)throw new Error('找不到可到达的该种野生动物。');
+    const animals=visibleWildAnimals(this.world,this.s).filter(a=>!all.has(stockAnimalId(a))&&(!c.kind||a.kind===c.kind))
+      .map(wild=>{
+        const pose=wildAnimalPose(wild,this.simulationTime);
+        const distance=c.x===undefined||c.z===undefined ? c.kind ? Math.hypot(pose.x-gx-.5,pose.z-gz-.5) : Infinity
+          : Math.hypot(pose.x-c.x-.5,pose.z-c.z-.5);
+        return {wild,pose,distance,x:Math.floor(pose.x),z:Math.floor(pose.z)};
+      }).filter(a=>c.x===undefined||c.z===undefined ? Number.isFinite(a.distance) : a.distance<1.45)
+      .sort((a,b)=>a.distance-b.distance);
+    const selected=animals.find(({wild,x,z})=>this.path([gx+.5,this.groundY(gx,gz),gz+.5],[x+.5,wild.y,z+.5])!==null);
+    if(!selected)throw new Error('找不到可到达的该种野生动物。');
+    const { wild, x, z, pose } = selected;
     const space=this.pastureSpace(zone);
     const animal:HerdAnimal={id:stockAnimalId(wild),kind:wild.kind,young:wild.phase<.16,female:wild.phase<.82,
-      state:'ordered',x:wild.x,z:wild.z,homeX:0,homeZ:0,readyAt:this.s.time};
+      state:'ordered',x,z,homeX:0,homeZ:0,readyAt:this.s.time,pickup:{x:pose.x,z:pose.z,yaw:pose.yaw}};
     if(space.length<stockVolume(animal)+zone.pasture.animals.reduce((n,a)=>n+stockVolume(a),0))throw new Error('剩余容量不足。');
-    const home=space.find(([x,z])=>!zone.pasture!.animals.some(a=>a.homeX===x&&a.homeZ===z))??space[0]!;
+    const unassigned=space.filter(([x,z])=>!zone.pasture!.animals.some(a=>a.homeX===x&&a.homeZ===z));
+    const home=unassigned.find(([x,z])=>!zone.pasture!.animals.some(a=>a.x===x&&a.z===z||
+      a.activity?.action==='walk'&&a.activity.to[0]===x&&a.activity.to[1]===z))??unassigned[0]??space[0]!;
     [animal.homeX,animal.homeZ]=home;zone.pasture.animals.push(animal);
-    this.addJob('herd',animal.id,wild.x,wild.y,wild.z,1,'领'+STOCK_NAMES[wild.kind]+'进牧场');
+    this.addJob('herd',animal.id,x,wild.y,z,1,'领'+STOCK_NAMES[wild.kind]+'进牧场');
     return {ok:true,message:'已预留牧场容量，等待居民领入。'};
   }
 
@@ -1588,6 +1669,7 @@ export class ColonySimulation {
       if(a.state==='ordered'){
         a.state='leading';
         if(!this.route(c,[a.homeX+.5,this.groundY(a.homeX,a.homeZ),a.homeZ+.5])){a.state='ordered';this.releasePerson(c);}
+        else delete a.pickup;
         return;
       }
       a.state='home';a.x=a.homeX;a.z=a.homeZ;
@@ -2686,7 +2768,16 @@ export class ColonySimulation {
         const handler=this.s.colonists.find(p=>p.jobId===this.s.jobs.find(j=>j.type==='herd'&&j.targetId===a.id)?.id);
         if(handler)this.releasePerson(handler);
         [a.x,a.z]=next;
+        delete a.pickup;
       }
+    }
+    if ((building.kind === 'milker' || building.kind === 'henNest' || building.kind === 'shearingStand') &&
+      this.s.zones.some(zone => zone.pasture?.animals.some(a => a.state === 'home' &&
+        (a.x === building.x && a.z === building.z || a.activity?.action === 'walk' &&
+          a.activity.to[0] === building.x && a.activity.to[1] === building.z)))) {
+      job.progress = Math.max(0, job.work - .25);
+      building.progress = job.progress / job.work;
+      return;
     }
     const leaves = buildingParts(building).filter(part => this.world.get(part.x,part.y,part.z) === BLOCK.Leaves);
     if (leaves.length) this.world.edit(leaves.map(({x,y,z}) => ({x,y,z,block:BLOCK.Air})));
@@ -3636,6 +3727,17 @@ export class ColonySimulation {
       for(const a of pen!.animals){
         if(!a||!Object.hasOwn(STOCK_VOLUME,a.kind)||!text(a.id,80)||animalIds.has(a.id)||typeof a.young!=='boolean'||typeof a.female!=='boolean'||!['home','leading','ordered'].includes(a.state)||!finite(a.readyAt)||!integer(a.x,0,this.world.width-1)||!integer(a.z,0,this.world.depth-1)||!containsCell(zone,a.homeX,a.homeZ))fail();
         animalIds.add(a.id);
+        const pickup=a.pickup, activity=a.activity;
+        const interiorCell=(cell:unknown):cell is ZoneCell=>Array.isArray(cell)&&cell.length===2&&
+          Number.isInteger(cell[0])&&Number.isInteger(cell[1])&&layout.pocket.has(cell.join(','));
+        const angle=(value:unknown)=>finite(value,-Math.PI,Math.PI);
+        if(pickup!==undefined&&(!pickup||a.state!=='ordered'||!finite(pickup.x,a.x,a.x+1)||!finite(pickup.z,a.z,a.z+1)||
+          Math.floor(pickup.x)!==a.x||Math.floor(pickup.z)!==a.z||!angle(pickup.yaw)))fail();
+        if(activity!==undefined&&(!activity||a.state!=='home'||!layout.pocket.has(a.x+','+a.z)||
+          !['walk','rest','look','forage'].includes(activity.action)||!finite(activity.start,0,s.time)||
+          !finite(activity.end,activity.start,activity.start+10)||activity.end<=activity.start||
+          !angle(activity.fromYaw)||!angle(activity.yaw)||activity.previous!==undefined&&!interiorCell(activity.previous)||
+          activity.action==='walk'&&(!interiorCell(activity.to)||Math.abs(a.x-activity.to[0])+Math.abs(a.z-activity.to[1])!==1)))fail();
       }
     }
     if (s.warehouseLayout !== undefined && s.warehouseLayout !== 2 && s.warehouseLayout !== WAREHOUSE_LAYOUT) fail();

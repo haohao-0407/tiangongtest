@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BLOCK, VoxelWorld } from '../model.ts';
-import { legacyTreeCells, treeBounds, treeCells, treeParts, type TreeInstance } from '../trees.ts';
+import { TREE_SHAPES, legacyTreeCells, treeBounds, treeCells, treeParts, type TreeInstance } from '../trees.ts';
 
 function fixture(pair = false): VoxelWorld {
   const world = new VoxelWorld('tree-fixture', { width: 32, height: 16, depth: 32 });
@@ -52,6 +52,7 @@ describe('natural tree object model', () => {
       const restored = VoxelWorld.deserialize(world.serialize());
       expect(restored.getTrees()).toEqual(world.getTrees());
       expect(restored.blocks).toEqual(world.blocks);
+      if (size.width === 250) expect(new Set(world.getTrees().map(tree => tree.shape))).toEqual(new Set(TREE_SHAPES));
       for (const tree of world.getTrees()) expect(treeBounds(tree).max[1]).toBeLessThanOrEqual(size.height);
     }, 20000);
 });
@@ -150,6 +151,27 @@ describe('whole-tree transactions', () => {
 });
 
 describe('tree save migration and validation', () => {
+  it('assigns silhouettes to existing natural tree records and persists any legacy branch fallback', () => {
+    const world = new VoxelWorld('森屿-042', { width: 48, height: 24, depth: 48 });
+    const old = JSON.parse(world.serialize());
+    old.trees = world.getTrees().map(({ shape, ...tree }) => tree);
+    const upgraded = VoxelWorld.deserialize(JSON.stringify(old));
+    expect(upgraded.getTrees()).toEqual(world.getTrees());
+    expect(upgraded.editCount).toBe(0);
+    expect(upgraded.blocks).toEqual(world.blocks);
+
+    const fork = world.getTrees().find(tree => tree.shape === 'forked')!;
+    const oldCells = treeCells({ ...fork, shape: 'layered' });
+    const conflict = treeCells(fork).find(cell => cell.role === 'branch' && world.get(cell.x, cell.y, cell.z) === BLOCK.Air &&
+      oldCells.some(old => old.role === 'crown' && old.x === cell.x && old.y === cell.y && old.z === cell.z))!;
+    expect(conflict).toBeDefined();
+    old.edits = [[world.index(conflict.x, conflict.y, conflict.z), BLOCK.Brick]];
+    const restored = VoxelWorld.deserialize(JSON.stringify(old));
+    expect(restored.get(conflict.x, conflict.y, conflict.z)).toBe(BLOCK.Brick);
+    expect(restored.getTrees()).toEqual(world.getTrees().map(tree => tree.id === fork.id ? { ...tree, shape: 'layered' } : tree));
+    expect(VoxelWorld.deserialize(restored.serialize()).getTree(fork.id)?.shape).toBe('layered');
+  });
+
   it.each([1, 2])('migrates generator %i without regrowing felled trunks or deleting surviving trees', (generatorVersion: number) => {
     const baseline = { version: 1, generatorVersion, seed: '森屿-042', size: [48, 24, 48], edits: [] as number[][] };
     const original = VoxelWorld.deserialize(JSON.stringify(baseline));
@@ -173,6 +195,7 @@ describe('tree save migration and validation', () => {
       { treeVersion: 999 }, { trees: null }, { trees: [tree, tree] },
       { trees: [{ ...tree, id: 'same-root' }, tree] }, { trees: [{ ...tree, x: 0 }] },
       { trees: [{ ...tree, trunkHeight: 2 }] }, { trees: [{ ...tree, rotation: 4 }] },
+      { trees: [{ ...tree, shape: 'unrecognized' }] },
       { trees: [{ ...tree, y: tree.y + 1 }] }, { trees: [{ ...tree, crownRadius: Infinity }] },
       { edits: [...data.edits, [world.index(tree.x, tree.y, tree.z), BLOCK.Brick]] },
     ];

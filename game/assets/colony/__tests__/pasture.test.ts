@@ -4,6 +4,9 @@ import {ColonySimulation,JOB_TYPES} from '../simulation.ts';
 import {pastureLayout,STOCK_VOLUME,stockVolume} from '../pasture.ts';
 import type {WildAnimal} from '../../voxel/wild-animals.ts';
 import {readFileSync} from 'node:fs';
+import {wildAnimalPose} from '../../voxel/wild-animals.ts';
+
+const legacyFixture = () => JSON.parse(readFileSync(new URL('../../../docs/pasture-harvest-04-qa-2026-11-27/pasture-final-save.json',import.meta.url),'utf8'));
 
 it('fits mixed adult and young stock in the inner area and rejects disconnected pens',()=>{
   expect(Object.values(STOCK_VOLUME)).toEqual([4,3,2,1]);
@@ -62,7 +65,12 @@ it('builds an enclosure, changes its entrance, leads an animal, milks and hauls 
   const gate=sim.buildingAtVoxel(next[0],6,next[1])!;
   expect(sim.snapshot().buildings.filter(b=>b.kind==='pastureGate'&&b.complete)).toEqual([expect.objectContaining({id:gate.id,doorOpen:false})]);
   expect(sim.blocksVoxel(old[0],6,old[1])).toBe(true);
-  expect(sim.command({action:'herdAnimal',id:result.id,x:12,z:10}).ok).toBe(true);
+  const pickup=wildAnimalPose(wild,sim.simulationTime);
+  const [pickupX,pickupZ]=[Math.floor(pickup.x),Math.floor(pickup.z)];
+  expect(sim.command({action:'herdAnimal',id:result.id,x:pickupX,z:pickupZ}).ok).toBe(true);
+  expect(pen().animals[0]).toMatchObject({state:'ordered',x:pickupX,z:pickupZ});
+  expect(sim.pastureAnimalPoses()[0]).toMatchObject({x:pickup.x,z:pickup.z,yaw:pickup.yaw});
+  expect(sim.snapshot().jobs.find(j=>j.type==='herd')).toMatchObject({x:pickupX,z:pickupZ});
   expect(sim.command({action:'herdAnimal',id:result.id,kind:'cow'}).ok).toBe(false);
   wildlife.mockReturnValue([wild,{...wild,x:9}]);
   expect(sim.command({action:'herdAnimal',id:result.id,kind:'cow'}).message).toContain('容量不足');
@@ -120,7 +128,7 @@ it('builds an enclosure, changes its entrance, leads an animal, milks and hauls 
 },60000);
 
 it('restores a shared edge from a legacy save, preserves private fixtures, and resumes each demolition once',()=>{
-  const file=JSON.parse(readFileSync(new URL('../../../docs/pasture-harvest-04-qa-2026-11-27/pasture-final-save.json',import.meta.url),'utf8'));
+  const file=legacyFixture();
   const sim=new ColonySimulation(VoxelWorld.deserialize(file.voxel)), s=file.colony;
   const original=s.zones.find((z:any)=>z.pasture);
   const added={...original,id:'legacy-neighbour',z:16,w:8,d:4,pasture:{gate:[22,16],animals:[]}};
@@ -133,10 +141,11 @@ it('restores a shared edge from a legacy save, preserves private fixtures, and r
   const oldGate=s.buildings.find((b:any)=>b.x===22&&b.z===20).id;
   const interior=s.buildings.filter((b:any)=>b.x>19&&b.x<26&&(b.z===19||b.z===20));
   const before=s.resources.wood;
+  const ownership=({id,kind,young,female,state,homeX,homeZ}:typeof original.pasture.animals[number])=>({id,kind,young,female,state,homeX,homeZ});
   const check=()=>{
     const c=sim.snapshot(),zones=c.zones.filter(z=>z.pasture),p=zones[0]!.pasture!;
     expect(zones).toHaveLength(1);
-    expect(p.animals.map(({readyAt,...a})=>a)).toEqual(original.pasture.animals.map(({readyAt,...a}:typeof p.animals[number])=>a));
+    expect(p.animals.map(ownership)).toEqual(original.pasture.animals.map(ownership));
     expect(p.gate).toEqual([22,16]);
     expect(c.buildings.some(b=>b.id===privateFence.id)).toBe(true);
     expect(c.buildings.filter(b=>b.kind==='milker'||b.kind==='henNest')).toHaveLength(2);
@@ -160,4 +169,48 @@ it('restores a shared edge from a legacy save, preserves private fixtures, and r
   expect(done.items.filter(i=>i.resource==='building:fence'||i.resource==='building:pastureGate').reduce((n,i)=>n+i.amount,0)
     -s.items.filter((i:any)=>i.resource==='building:fence'||i.resource==='building:pastureGate').reduce((n:number,i:any)=>n+i.amount,0)).toBe(interior.length);
   sim.load(sim.serialize());expect(check().zones.find(z=>z.pasture)?.pasture?.capacity).toBe(45);
+});
+
+it('keeps independently walking and grazing livestock inside the pasture through an open gate and a mid-step reload',()=>{
+  const file=legacyFixture(), world=VoxelWorld.deserialize(file.voxel);
+  const sim=new ColonySimulation(world);sim.load(file.colony);
+  const {zones,buildings}=sim.snapshot(), zone=zones.find(z=>z.pasture)!;
+  const gate=buildings.find(b=>b.kind==='pastureGate')!;
+  const interior=new Set(pastureLayout(zone).interior.map(cell=>cell.join(',')));
+  const fixtures=new Set(buildings.filter(b=>b.complete).map(b=>[b.x,b.z].join(',')));
+  const initial=sim.pastureAnimalPoses();
+  expect(initial.map(a=>[a.x,a.z])).toEqual(zone.pasture!.animals.map(a=>[a.x+.5,a.z+.5]));
+  expect(sim.command({action:'toggleDoor',id:gate.id}).ok).toBe(true);
+  expect(sim.command({action:'speed',value:1}).ok).toBe(true);
+  const cells=new Map(initial.map(a=>[a.id,new Set<string>()]));
+  let staggered=false, grazing=false;
+  let reload:ColonySimulation|undefined;
+  for(let i=0;i<280;i++){
+    sim.tick(.125);
+    const poses=sim.pastureAnimalPoses();
+    expect(poses.map(a=>a.id)).toEqual(initial.map(a=>a.id));
+    for(const a of poses){
+      const cell=[Math.floor(a.x),Math.floor(a.z)].join(',');
+      expect(interior.has(cell)).toBe(true);
+      expect(fixtures.has(cell)).toBe(false);
+      cells.get(a.id)!.add(cell);
+    }
+    expect(sim.blocksVoxel(gate.x,gate.y,gate.z)).toBe(false);
+    staggered ||= poses.some(a=>a.action==='walk') && poses.some(a=>a.action!=='walk');
+    grazing ||= poses.some(a=>a.action==='forage' && a.pitch>.04);
+    if(reload){
+      reload.tick(.125);
+      expect(reload.pastureAnimalPoses()).toEqual(poses);
+    }else if(poses.some(a=>a.action==='walk' && (a.x%1!==.5 || a.z%1!==.5))){
+      expect(sim.command({action:'speed',value:0}).ok).toBe(true);
+      sim.tick(3);expect(sim.pastureAnimalPoses()).toEqual(poses);
+      reload=new ColonySimulation(VoxelWorld.deserialize(file.voxel));reload.load(sim.serialize());
+      expect(reload.pastureAnimalPoses()).toEqual(poses);
+      for(const instance of [sim,reload])expect(instance.command({action:'speed',value:1}).ok).toBe(true);
+    }
+  }
+  expect(staggered).toBe(true);
+  expect(grazing).toBe(true);
+  expect(reload).toBeDefined();
+  expect([...cells.values()].filter(c=>c.size>=3).length).toBeGreaterThanOrEqual(3);
 });

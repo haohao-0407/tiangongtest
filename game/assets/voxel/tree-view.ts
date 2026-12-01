@@ -4,13 +4,16 @@ import { createMeshBuilder } from '@forgeax/engine/geometry';
 import { Materials, MeshFilter, MeshRenderer, ShadowParticipation } from '@forgeax/engine/render';
 import { Name, Transform } from '@forgeax/engine/scene';
 import type { AssetHandle } from '@forgeax/engine/types';
+import type { JobView } from '../colony/contracts.ts';
 import type { VoxelWorld } from './model.ts';
 import type { TreeInstance } from './trees.ts';
 import { buildTreeMesh } from './tree-mesh.ts';
 
 interface Model { handle: AssetHandle<'mesh'>; triangles: number; users: number }
-interface Entry { entity: EntityHandle; model: string; signature: string; selected: boolean }
-const modelKey = (tree: TreeInstance) => `${tree.trunkHeight}:${tree.crownRadius}:${tree.variant}`;
+interface Entry { entity: EntityHandle; model: string; signature: string; material: AssetHandle<'material'> }
+type TreeOrder = Pick<JobView, 'type' | 'targetId'>;
+const noOrders: readonly TreeOrder[] = [];
+const modelKey = (tree: TreeInstance) => `${tree.trunkHeight}:${tree.crownRadius}:${tree.variant}:${tree.shape ?? 'layered'}`;
 const transform = (tree: TreeInstance) => {
   // treeParts rotates x/z counterclockwise, which is a negative rotation about Y.
   const halfAngle = -tree.rotation * Math.PI / 4;
@@ -22,10 +25,13 @@ const transform = (tree: TreeInstance) => {
 export class TreeView {
   private readonly material: AssetHandle<'material'>;
   private readonly selectedMaterial: AssetHandle<'material'>;
+  private readonly chopMaterial: AssetHandle<'material'>;
   private readonly entries = new Map<string, Entry>();
   private readonly models = new Map<string, Model>();
   private lastSource: VoxelWorld | null = null;
   private lastTrees: readonly TreeInstance[] | null = null;
+  private lastOrders: readonly TreeOrder[] | null = null;
+  private plannedTreeIds = new Set<string>();
   private selectedTreeId: string | null = null;
   private revision = 0;
   private disposed = false;
@@ -34,6 +40,8 @@ export class TreeView {
     this.material = assets.create(Materials.standard({ baseColor: [1, 1, 1, 1], roughness: .95, metallic: 0 })).unwrap();
     this.selectedMaterial = assets.create(Materials.standard({ baseColor: [1, .95, .72, 1], roughness: .95, metallic: 0,
       emissive: [.12, .09, .025], emissiveIntensity: .65 })).unwrap();
+    this.chopMaterial = assets.create(Materials.standard({ baseColor: [1, .055, .032, 1], roughness: .95, metallic: 0,
+      emissive: [.28, .012, .006], emissiveIntensity: .75 })).unwrap();
   }
 
   private model(tree: TreeInstance): Model {
@@ -61,20 +69,28 @@ export class TreeView {
     }
   }
 
-  update(source: VoxelWorld, selectedTreeId?: string | null): boolean {
+  update(source: VoxelWorld, selectedTreeId: string | null = null, orders: readonly TreeOrder[] = noOrders): boolean {
     if (this.disposed) return false;
     let changed = source !== this.lastSource;
     if (changed) this.clear();
     this.lastSource = source;
     const trees = source.getTrees();
-    if (!changed && trees === this.lastTrees && (selectedTreeId ?? null) === this.selectedTreeId) return false;
+    let plansChanged = false;
+    if (orders !== this.lastOrders) {
+      const planned = new Set(orders.filter(order => order.type === 'chop').map(order => order.targetId));
+      plansChanged = planned.size !== this.plannedTreeIds.size || [...planned].some(id => !this.plannedTreeIds.has(id));
+      this.lastOrders = orders;
+      if (plansChanged) this.plannedTreeIds = planned;
+    }
+    if (!changed && !plansChanged && trees === this.lastTrees && selectedTreeId === this.selectedTreeId) return false;
     this.lastTrees = trees;
     const present = new Set(trees.map(tree => tree.id));
     this.selectedTreeId = selectedTreeId && present.has(selectedTreeId) ? selectedTreeId : null;
     for (const id of this.entries.keys()) if (!present.has(id)) { this.remove(id); changed = true; }
     for (const tree of trees) {
       const key = modelKey(tree), signature = `${key}:${tree.x}:${tree.y}:${tree.z}:${tree.rotation}`;
-      const selected = tree.id === this.selectedTreeId;
+      const material = this.plannedTreeIds.has(tree.id) ? this.chopMaterial
+        : tree.id === this.selectedTreeId ? this.selectedMaterial : this.material;
       let entry = this.entries.get(tree.id);
       if (entry && entry.model !== key) { this.remove(tree.id); entry = undefined; }
       if (!entry) {
@@ -83,20 +99,20 @@ export class TreeView {
           { component: Name, data: { value: `整树 ${tree.id}` } },
           { component: Transform, data: transform(tree) },
           { component: MeshFilter, data: { assetHandle: model.handle } },
-          { component: MeshRenderer, data: { materials: [selected ? this.selectedMaterial : this.material] } },
+          { component: MeshRenderer, data: { materials: [material] } },
           { component: ShadowParticipation, data: { cast: true, receive: true } },
         ).unwrap();
         model.users++;
-        this.entries.set(tree.id, { entity, model: key, signature, selected });
+        this.entries.set(tree.id, { entity, model: key, signature, material });
         changed = true;
       } else {
         if (entry.signature !== signature) {
           this.world.set(entry.entity, Transform, transform(tree)).unwrap();
           entry.signature = signature; changed = true;
         }
-        if (entry.selected !== selected) {
-          this.world.set(entry.entity, MeshRenderer, { materials: [selected ? this.selectedMaterial : this.material] }).unwrap();
-          entry.selected = selected; changed = true;
+        if (entry.material !== material) {
+          this.world.set(entry.entity, MeshRenderer, { materials: [material] }).unwrap();
+          entry.material = material; changed = true;
         }
       }
     }
@@ -107,7 +123,8 @@ export class TreeView {
 
   read() {
     return { revision: this.revision, instances: this.entries.size, meshes: this.models.size,
-      materials: this.disposed ? 0 : 2, selectedTreeId: this.selectedTreeId,
+      materials: this.disposed ? 0 : 3, selectedTreeId: this.selectedTreeId,
+      markedForChop: [...this.plannedTreeIds].filter(id => this.entries.get(id)?.material === this.chopMaterial),
       triangles: [...this.models.values()].reduce((sum, model) => sum + model.triangles * model.users, 0),
       uniqueTriangles: [...this.models.values()].reduce((sum, model) => sum + model.triangles, 0),
       models: [...this.models].map(([key, model]) => ({ key, instances: model.users, triangles: model.triangles })) };
@@ -117,6 +134,7 @@ export class TreeView {
     for (const id of this.entries.keys()) this.remove(id);
     this.releaseUnusedModels();
     this.lastSource = null; this.lastTrees = null; this.selectedTreeId = null;
+    this.lastOrders = null; this.plannedTreeIds.clear();
   }
 
   dispose(): void {
@@ -124,6 +142,7 @@ export class TreeView {
     this.clear();
     this.assets.release(this.material).unwrap();
     this.assets.release(this.selectedMaterial).unwrap();
+    this.assets.release(this.chopMaterial).unwrap();
     this.disposed = true;
   }
 }

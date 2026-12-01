@@ -1,5 +1,6 @@
 import type { VoxelWorld } from './model.ts';
 import { occupiedLandCells, type PlantLandUse } from './wild-plants.ts';
+import { animalPause, animalRoll, animalSeed, animalWalkSeconds, sampleAnimalActivity, type AnimalActivity } from '../colony/animal-activity.ts';
 
 export const WILD_ANIMAL_KINDS = ['chicken', 'cow', 'sheep', 'pig'] as const;
 export type WildAnimalKind = typeof WILD_ANIMAL_KINDS[number];
@@ -76,11 +77,51 @@ export function visibleWildAnimals(world: VoxelWorld, land: PlantLandUse) {
     !occupied.has(x + z*world.width) && world.wildAnimalGround(x, z) === a.y));
 }
 
-/** The saved colony clock determines the pose, including pauses to graze and turn. */
+type WildActivity = { x: number; z: number; activity: AnimalActivity };
+const routes = new WeakMap<WildAnimal, { interval: number; activities: WildActivity[] }>();
+
+/** Each interval joins two seeded waypoints within the animal's reserved habitat. */
+function wildActivities(a: WildAnimal, interval: number, period: number): WildActivity[] {
+  const seed = animalSeed(stockAnimalId(a)) ^ Math.floor(a.phase * 4294967296);
+  const { left, right, back, front } = habitat(a);
+  const waypoint = (i: number) => ({
+    x: left + Math.floor(animalRoll(seed, i, 1) * (right - left + 1)),
+    z: back + Math.floor(animalRoll(seed, i, 2) * (front - back + 1)),
+    yaw: (2 * animalRoll(seed, i, 3) - 1) * Math.PI,
+  });
+  const from = waypoint(interval), to = waypoint(interval + 1);
+  const roll = (salt: number) => animalRoll(seed, interval, salt);
+  const activities: WildActivity[] = [];
+  const start = (interval - a.phase) * period;
+  const steps = Math.abs(to.x - from.x) + Math.abs(to.z - from.z);
+  const stride = animalWalkSeconds(a.kind, roll(4));
+  const spare = period - stride * steps;
+  let time = start + spare * (.12 + .7 * roll(5));
+  let { x, z, yaw } = from;
+  let heading = yaw + (roll(6) - .5) * 1.8;
+  activities.push({ x, z, activity: { action: animalPause(a.kind, roll(7), true), start, end: time, fromYaw: yaw, yaw: heading } });
+  yaw = heading;
+  for (let i = 0; i < steps; i++) {
+    const useX = x !== to.x && (z === to.z || roll(10 + i) < .5);
+    const tx = x + (useX ? Math.sign(to.x - x) : 0);
+    const tz = z + (useX ? 0 : Math.sign(to.z - z));
+    heading = Math.atan2(tx - x, tz - z);
+    activities.push({ x, z, activity: { action: 'walk', to: [tx, tz], start: time, end: time + stride, fromYaw: yaw, yaw: heading } });
+    x = tx; z = tz; yaw = heading; time += stride;
+  }
+  activities.push({ x, z, activity: { action: animalPause(a.kind, roll(8), true), start: time, end: start + period, fromYaw: yaw, yaw: to.yaw } });
+  return activities;
+}
+
+/** The saved colony clock restores the same position, orientation and activity. */
 export function wildAnimalPose(a: WildAnimal, time: number) {
-  const cycle = (time / (14 + 8*a.phase) + a.phase) % 1;
-  const progress = Math.min(1, cycle / .3, Math.max(0, (.8-cycle) / .3));
-  const turn = Math.min(1, Math.max(0, (cycle-.42)/.08), (1-cycle)/.08);
-  return { x: a.x + .5 + a.dx*progress, y: a.y, z: a.z + .5 + a.dz*progress,
-    yaw: Math.atan2(a.dx, a.dz) + Math.PI*turn };
+  const period = 16 + 5 * a.phase;
+  const interval = Math.floor(time / period + a.phase);
+  let route = routes.get(a);
+  if (route?.interval !== interval) {
+    route = { interval, activities: wildActivities(a, interval, period) };
+    routes.set(a, route);
+  }
+  const { x, z, activity } = route.activities.find(segment => time < segment.activity.end) ?? route.activities.at(-1)!;
+  return sampleAnimalActivity(a.kind, x, a.y, z, activity, time);
 }

@@ -97,10 +97,9 @@ export default async function windowLayout(play) {
     await close();
     await open('plan');
     const plan = await windowBounds(workspace, desktop);
-    assert.ok(Math.abs(plan.x - (desktop.width - plan.width) / 2) <= 1);
+    assert.ok(Math.abs(plan.x + plan.width / 2 - (moved.x + moved.width / 2)) <= 1);
     await dragWindow(900, 500);
     const movedPlan = await windowBounds(workspace, desktop);
-    assert.ok(movedPlan.x > plan.x + 120);
     assert.ok(movedPlan.x + movedPlan.width >= desktop.width - 13);
     await play.page.locator('[data-testid="terrain-sample"]').click();
     await play.waitFor(s => s.terrain.sample, { read: READ });
@@ -121,7 +120,8 @@ export default async function windowLayout(play) {
     await close();
     await resize(desktop);
     await open('work');
-    assert.deepEqual(await windowBounds(workspace, desktop), moved);
+    const reopenedWork = await windowBounds(workspace, desktop);
+    assert.ok(Math.abs(reopenedWork.x + reopenedWork.width - (movedPlan.x + movedPlan.width)) <= 1);
     await close();
   });
 
