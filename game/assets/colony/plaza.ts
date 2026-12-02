@@ -23,9 +23,12 @@ export function plazaObstacle(site:Site,x:number,z:number):boolean {
   const dx=x+.5-site.x-site.w/2, dz=z+.5-site.z-site.d/2;
   const [lx,lz]=[[dx,dz],[dz,-dx],[-dx,-dz],[-dz,dx]][site.rotation]!;
   const side=Math.abs(lx);
+  // 最后一项是完工后立在中轴上的纪念碑（见 ColonyView.plazaSculpture），
+  // 碑身占地约 1.8×1.8、局部 z≈6.9..8.7，居民要绕开、也不能在上面盖房子。
   return Math.hypot(lx,lz)<1.3 || (side>=6.7 && side<=9.45 && Math.abs(lz)<3.2)
     || (side>=6.8 && side<=10 && lz< -5.7 && lz> -8.15)
-    || (side<3.5 && lz< -6.3 && lz> -10);
+    || (side<3.5 && lz< -6.3 && lz> -10)
+    || (side<1.0 && lz>6.8 && lz<8.8);
 }
 
 // The first three marks are the actors' positions in the Blender reference.

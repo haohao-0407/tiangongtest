@@ -259,6 +259,59 @@ export class ColonyView {
     this.world.set(lights[0]!,PointLight,{intensity:86+12*Math.sin(clock*5.7)}).unwrap();
   }
 
+  /**
+   * 广场雕塑：篝火广场完工后，立在舞台对面中轴上的体素纪念碑。
+   *
+   * 为什么用方块拼：这个场景里除了 plaza/buildings 那几个 glb，其余物件
+   * 都是 COLORS 里的纯色方块。雕塑要是塞一个外来模型，风格会立刻跳出来；
+   * 用同样的方块和材质键，它才像是这个广场自己长出来的。
+   *
+   * 位置是量出来的，不是估的。按 campfire-plaza.glb 的顶点分布：
+   *  - 舞台在局部 -Z（z≈-9.9..-6.3），宴席与座椅最远到 z≈3.2，篝火圆心在 z≈0；
+   *  - 入口门楼在 z≈9.5（x±3.23、高 3.48），门楼上方还有一排灯笼（y≈3.4..3.8）；
+   *  - 中轴 z=1.5..9.0 之间除宾客站位外完全空着。
+   * 宾客站位来自 gatheringSpot，中轴上会用到 z=4.5 与 z=6.5 两处，所以碑身放
+   * z=7.8：离 6.5 的宾客 0.4m、离门楼 0.9m，两头都不打架。总高控制在 3.1，
+   * 低于门楼，不会戳进灯笼里。
+   *
+   * 占地（局部 |x|<0.9、z≈6.9..8.7）同时写进了 `plazaObstacle`，居民会绕行，
+   * 也不会有人把建筑盖在碑上。
+   */
+  private plazaSculpture(b:RenderBuilding, clock:number, active:Set<string>){
+    const site={x:b.x,y:b.y+.065,z:b.z,w:b.w!,d:b.d!,rotation:(b.rotation??0) as 0|1|2|3};
+    const turn=-site.rotation*Math.PI/4, rotation:Rotation=[0,Math.sin(turn),0,Math.cos(turn)];
+    // 局部 +Z 偏移：碑立在广场中轴上、篝火正对面、入口门楼之前。
+    const SZ=7.8;
+    const at=(x:number,y:number,z:number)=>plazaPoint(site,x,y,z+SZ);
+    const parts:Part[]=[];
+    const block=(lx:number,ly:number,lz:number,w:number,h:number,d:number,c:string,shadow=true)=>{
+      parts.push({p:at(lx,ly,lz),s:[w,h,d],c,rotation,shadow});
+    };
+    // 三级基座，逐层收窄（最外圈 1.8m，正好落在宾客站位之外）
+    block(0,.11,0,1.80,.22,1.80,'stone');
+    block(0,.31,0,1.44,.18,1.44,'stone');
+    block(0,.46,0,1.10,.12,1.10,'dark');
+    // 碑身 + 金色束带
+    block(0,1.00,0,.72,.96,.72,'cream');
+    block(0,1.53,0,.86,.09,.86,'gold');
+    // 收颈 + 立柱
+    block(0,1.62,0,.44,.10,.44,'gold');
+    block(0,2.03,0,.30,.72,.30,'cream');
+    // 顶部徽记：中心亮块会轻微呼吸，四向短臂拼成一个十字星
+    const pulse=.9+.1*Math.sin(clock*2.2);
+    block(0,2.62,0,.42*pulse,.42*pulse,.42*pulse,'glow:#ffe59a',false);
+    block(.34,2.62,0,.26,.22,.22,'gold',false);
+    block(-.34,2.62,0,.26,.22,.22,'gold',false);
+    block(0,2.62,.34,.22,.22,.26,'gold',false);
+    block(0,2.62,-.34,.22,.22,.26,'gold',false);
+    block(0,2.95,0,.12,.30,.12,'gold',false);
+    // 基座四角的小灯，夜里给入口补一点暖光
+    for(const [sx,sz] of [[1,1],[1,-1],[-1,1],[-1,-1]] as [number,number][]){
+      block(sx*.60,.52,sz*.60,.16,.26,.16,'glow:#ffb649',false);
+    }
+    this.put('广场雕塑/'+b.id,parts,active);
+  }
+
   update(state:ColonyRenderState,time:number){
     const active=new Set<string>();
     if (!state.finale) this.renderClouds(time, active);
@@ -282,6 +335,7 @@ export class ColonyView {
       const parts=this.buildingGeometry(b);
       if (b.kind==='campfirePlaza' && b.complete && b.id!=='placement-preview') {
         this.plazaEffects(b,time,state.finale?.buildingId===b.id ? state.finale : undefined,active);
+        this.plazaSculpture(b,time,active);
       }
       if(state.selectedBuildingId===b.id)parts.push({p:[x,y+.025,z],s:[w+.04,.045,d+.04],c:'selected',shadow:false});
       this.put(`设施/${b.id}`,parts,active,`${b.kind}:${b.complete}:${b.powered}:${b.phase}:${w}:${d}:${h}:${rotation}:${b.doorOpen}:${state.selectedBuildingId===b.id}`);
