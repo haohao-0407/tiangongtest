@@ -176,12 +176,12 @@
 .chest-cell{position:relative;aspect-ratio:1;display:flex;align-items:center;justify-content:center;background:#d9c9a8;border:1px solid #c2ad86;border-radius:3px;overflow:hidden}
 .chest-cell.empty{background:#e2d5b9;border-color:#cfc0a0}
 .chest-cell.covered{background:repeating-linear-gradient(135deg,#d9c9a8 0 4px,#e2d5b9 4px 8px)}
-.shelf-cell-items{width:100%;max-height:100%;overflow:auto;scrollbar-width:thin}
+.shelf-cell-items{width:100%;max-height:100%;overflow:auto}
 .shelf-cell-item{position:relative;display:grid;justify-items:center;align-content:center;min-height:46px;padding:2px 2px 12px}
 .shelf-cell-item+.shelf-cell-item{border-top:1px solid #c2ad86}
 .shelf-cell-item .item-sprite{width:21px;height:21px}
 .shelf-cell-item .cold-mark{bottom:auto;top:1px}
-.shelf-cell-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;line-height:12px}
+.shelf-cell-name{max-width:100%;overflow:hidden;white-space:nowrap;font-size:9px;line-height:12px}
 
 /* 随从面板：左数值右背包，照 Unity 的 FollowerPanelUI。 */
 .fb-wrap{display:flex;gap:16px;align-items:flex-start}

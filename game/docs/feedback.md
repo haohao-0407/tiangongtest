@@ -27,6 +27,7 @@
 - 2026-11-19 / Engine 0.5.0 / Windows UI 资源热更新：修改 `assets/guide.ui.html` 和 `assets/guide.ui.css` 后，两次 `project play --require-ui` 启动均在加载 `ui/guide` 时返回 `asset-package-invalid`，原因是 `publication generation`。`asset inspect` 仍能解析原 GUID。项目撤回这两处资源变动，使用已有 UI 插件挂载破坏进度控件。
   - 2026-11-30 在规划热力图验收中复现。复用工作区构建缓存的独立副本在 `homestead/ui` 加载 `ui/guide` 时报告同一错误。改用全新副本和独立缓存后，`project play --require-ui` 成功进入地图。
   - 2026-11-30 在 UI 特效验收中，只追加 `assets/guide.ui.css` 也复现了错误。新增动效的样式由现有前端组件在挂载时添加，卸载时移除。
+  - 2026-12-04 合入上游 `484cb87` 后，原工作区和新检出的独立工作区都在加载 `ui/guide` 时返回 `asset-package-invalid: publication generation`。正式构建在 `assets/guide.ui.css` 中报告两处 `source-validation-failed`：便携 UI 样式不支持货架的 `scrollbar-width` 和 `text-overflow`。两条声明移至前端组件挂载的浏览器样式后，Pages 正式构建和产物校验通过，`project play scripts/ux-followup-playthrough.mjs --require-ui` 正常进入游戏并完成交互及刷新验证。
 
 - 2026-11-19 / Engine 0.5.0、本地 ForgeAX 插件。在已有静态 Preview 运行时重新构建，构建成功，`forgeax_run_current_game` 和 `forgeax-game preview stop` 均返回 `preview_ownership_unverified: preview_static_digest_mismatch`。状态查询确认原进程的启动身份仍匹配。插件的静态服务回退检查将当前提供的 forgeax-dist.json 摘要与启动时记录的摘要比较，构建更新后两者可能不同。
 
