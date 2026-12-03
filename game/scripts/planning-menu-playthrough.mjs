@@ -1,5 +1,6 @@
 import { enterWorld, reloadWorld, openGameMenu } from './enter-world.mjs';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { tsImport } from 'tsx/esm/api';
 
 const { BLOCK, VoxelWorld } = await tsImport('../assets/voxel/model.ts', import.meta.url);
@@ -14,6 +15,7 @@ export default async function planningMenu(play) {
   const control = id => page.locator(`[data-testid="${id}"]`);
   const wait = predicate => play.waitFor(predicate, { read });
   const capture = async name => assert.ok((await play.screenshot(name)).rendered);
+  const settled = () => wait(s => s.planningGridVisible && s.planningGridMotion.wave === null);
   const open = async () => {
     await openGameMenu(play, 'plan');
     await workspace.waitFor({ state: 'visible' });
@@ -45,28 +47,104 @@ export default async function planningMenu(play) {
   }
   const colony = new ColonySimulation(world);
   colony.command({ action: 'speed', value: 0 });
+  const terrainCells = [];
+  for (let z = 27; z <= 34; z++) for (let x = 31; x <= 39; x++) terrainCells.push([x, z]);
+  assert.equal(colony.command({ action: 'level', target: 8, cells: terrainCells }).ok, true);
   const fixture = JSON.stringify({ version: 2, voxel: world.serialize(), colony: colony.serialize() });
   await page.evaluate(data => window.__wbSend('load', { data }), fixture);
   await page.locator('#quick-save').filter({ hasText: '家园已载入' }).waitFor({ state: 'visible' });
   const initial = await wait(s => s.seed === 'planning-menu' && s.colony.speed === 0);
   assert.ok(initial.colony.zones.some(z => z.kind === 'stockpile'));
   assert.equal(initial.planningGridVisible, false);
+  assert.deepEqual(initial.planningGridMotion, { entries: 0, wave: null });
   await capture('normal-view-no-planning-grid');
 
-  await open();
-  await capture('plan-panel-shows-planning-grid');
+  await play.step('planning-grid-entrance-front-and-landing', async () => {
+    const shot = name => page.screenshot({
+      path: fileURLToPath(new URL(`../artifacts/play/scripts/planning-menu-playthrough/${name}.png`, import.meta.url)),
+    });
+    const submittedFrame = () => page.evaluate(() => document.querySelector('#app')?.forgeaxFrameProgress?.submitted?.frameId ?? 0);
+    const advanceRendered = async seconds => {
+      const frame = await submittedFrame();
+      const state = await play.advance(seconds, { read });
+      await page.waitForFunction(previous => document.querySelector('#app')?.forgeaxFrameProgress?.submitted?.frameId > previous,
+        frame, { polling: 20, timeout: 5000 });
+      return state;
+    };
+    await control('menu-build').click();
+    // Suspend automatic host frames while capturing sub-second checkpoints. Keep
+    // performance.now native so ForgeAX can continue validating its monotonic clock.
+    const resumeFrames = await page.evaluateHandle(() => {
+      const request = window.requestAnimationFrame.bind(window);
+      const cancel = window.cancelAnimationFrame.bind(window);
+      const queued = new Map();
+      let handle = -1;
+      window.requestAnimationFrame = callback => {
+        queued.set(handle, callback);
+        return handle--;
+      };
+      window.cancelAnimationFrame = id => {
+        if (id < 0) queued.delete(id);
+        else cancel(id);
+      };
+      return () => {
+        window.requestAnimationFrame = request;
+        if (!queued.size) window.cancelAnimationFrame = cancel;
+        for (const [id, callback] of queued) request(time => {
+          if (queued.delete(id)) callback(time);
+          if (!queued.size) window.cancelAnimationFrame = cancel;
+        });
+      };
+    });
+    try {
+      const clickAt = async locator => {
+        const box = await locator.boundingBox();
+        assert.ok(box, 'Control is visible');
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      };
+      await clickAt(control('tab-plan'));
+      const entry = await advanceRendered(.05);
+      assert.equal(entry.planningGridMotion.entries, 1);
+      assert.ok(entry.planningGridMotion.wave?.falling > 0 && entry.planningGridMotion.wave.waiting > 0);
+      await shot('planning-grid-entrance');
+
+      // Grab the second checkpoint from a fresh entrance so saving the first PNG
+      // cannot consume any of the time between the two samples.
+      await clickAt(page.locator('#panel-close'));
+      const closed = await advanceRendered(.07);
+      assert.equal(closed.planningGridVisible, false);
+      if (!(await control('tab-plan').isVisible())) await clickAt(control('menu-build'));
+      await clickAt(control('tab-plan'));
+      const front = await advanceRendered(.26);
+      const wave = front.planningGridMotion.wave;
+      assert.equal(front.planningGridMotion.entries, 2);
+      assert.ok(wave?.landed > 0 && wave.falling > 0 && wave.waiting > 0, `Expected a partial landing, got ${JSON.stringify(wave)}`);
+      await shot('planning-grid-wavefront');
+
+      const landed = await advanceRendered(.67);
+      assert.deepEqual(landed.planningGridMotion, { entries: 2, wave: null });
+    } finally {
+      await resumeFrames.evaluate(resume => resume());
+      await resumeFrames.dispose();
+    }
+  });
+  await settled();
+  await capture('planning-grid-landed');
   await control('terrain-size').fill('1');
   await control('terrain-size').press('Tab');
   await wait(s => s.terrain.size === 1);
   await start('tool-level', 'level');
   await play.mouse.move([.51, .48]);
   const aimed = await wait(s => s.hoverCell && s.terrain.preview.cells === 1);
+  assert.deepEqual(aimed.planningGridMotion, { entries: 2, wave: null });
   await capture('planning-on-map-without-panel');
   await page.mouse.down();
   await play.advance(.1, { read });
   await page.keyboard.press('Escape');
   await page.mouse.up();
   await returned();
+  await play.advance(.2, { read });
+  assert.deepEqual((await play.state(read)).planningGridMotion, { entries: 2, wave: null });
   assert.deepEqual((await play.state(read)).colony.terrainPlans, aimed.colony.terrainPlans);
   await capture('escape-returns-without-submitting');
 
@@ -188,6 +266,11 @@ export default async function planningMenu(play) {
   const outside = await wait(s => !s.planningGridVisible);
   assert.deepEqual(outside.colony.terrainPlans, repeated.colony.terrainPlans);
   await capture('stored-plans-hidden-outside-planning');
+  await open();
+  const reopened = await play.state(read);
+  assert.equal(reopened.planningGridMotion.entries, 3);
+  await page.locator('#panel-close').click();
+  await wait(s => !s.planningGridVisible && s.planningGridMotion.wave === null);
 
   await page.keyboard.press('Escape');
   await page.locator('#pause-settings').click();
@@ -196,9 +279,11 @@ export default async function planningMenu(play) {
   await page.locator('#save-status').filter({ hasText: '手动存档已保存到本机' }).waitFor({ state: 'visible' });
   await reloadWorld(play);
   const restored = await wait(s => s.seed === 'planning-menu' && !s.planningGridVisible);
+  assert.deepEqual(restored.planningGridMotion, { entries: 0, wave: null });
   assert.deepEqual(restored.colony.terrainPlans, repeated.colony.terrainPlans);
   assert.deepEqual(restored.colony.zones, placedZones);
   await open();
+  assert.equal((await play.state(read)).planningGridMotion.entries, 1);
   await start('tool-zone-stockpile', 'zone:stockpile');
   await wait(s => s.camera.overhead);
   await capture('height-plans-after-reload');

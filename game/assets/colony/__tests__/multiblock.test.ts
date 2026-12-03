@@ -146,7 +146,7 @@ describe('automatically designated storage shelves',()=>{
     expect(removed.zones).toHaveLength(0);
     expect(removed.warehouseStacks).toHaveLength(0);
     expect(removed.resources.wood).toBe(save.resources.wood);
-    expect(removed.items).toEqual(expect.arrayContaining([expect.objectContaining({resource:'wood',amount:12})]));
+    expect(removed.items).toEqual([expect.objectContaining({resource:'wood',amount:12})]);
   });
 });
 
@@ -171,7 +171,7 @@ describe('one authoritative object across rotated three-dimensional cells',()=>{
     expect(heads.map(p=>[p!.x,p!.z])).toEqual([[20,20],[21,20],[20,21],[20,20]]);
     expect(buildingParts(fixture('bed',20,20,3))[1]).toMatchObject({x:21,z:20,role:'bed-foot'});
   });
-  it.each(['bed','medicalBed','door'] as const)('can collect and place a completed %s dismantled from either cell',(kind:BuildingKind)=>{
+  it.each(['bed','medicalBed','door'] as const)('dismantles all cells of %s and still allows placing old inventory items',(kind:BuildingKind)=>{
     const{sim}=setup(),object=fixture(kind,20,20,1);install(sim,object);
     const before=sim.snapshot().resources,part=buildingParts(object)[1]!;
     expect(sim.blocksVoxel(part.x,part.y,part.z)).toBe(true);
@@ -181,15 +181,14 @@ describe('one authoritative object across rotated three-dimensional cells',()=>{
     expect(sim.blocksVoxel(part.x,part.y,part.z)).toBe(true);
     finishDemolition(sim,object.id);
     expect(sim.snapshot().resources).toEqual(before);
-    expect(sim.snapshot().items).toEqual([expect.objectContaining({resource:`building:${kind}`,amount:1})]);
+    expect(sim.snapshot().items).toHaveLength(0);
     expect(sim.snapshot().buildings).toHaveLength(0);for(const p of buildingParts(object))expect(sim.blocksVoxel(p.x,p.y,p.z)).toBe(false);
     const residentId=sim.snapshot().colonists[0]!.id;
+    const oldInventory=sim.serialize() as any;
+    const slot=oldInventory.colonists[0].bag.findIndex((stack:unknown)=>stack===null);
+    oldInventory.colonists[0].bag[slot]={resource:`building:${kind}`,count:1};
+    sim.load(oldInventory);
     sim.possessColonist(residentId);
-    sim.tick(.75,[19.5,6,20.5]);
-    sim.load(sim.serialize());
-    sim.possessColonist(residentId);
-    const slot=sim.snapshot().playerBag.findIndex(stack=>stack?.resource===`building:${kind}`);
-    expect(slot).toBeGreaterThanOrEqual(0);
     sim.selectBagSlot(slot);
     expect(sim.placeCarriedBuilding(20,20,1,[7,6,7]).ok).toBe(false);
     expect(sim.snapshot().playerBag[slot]?.count).toBe(1);
@@ -197,6 +196,58 @@ describe('one authoritative object across rotated three-dimensional cells',()=>{
     expect(sim.snapshot().playerBag[slot]).toBeNull();
     expect(sim.snapshot().buildings[0]).toMatchObject({kind,complete:true,rotation:1});
     expect(sim.snapshot().resources).toEqual(before);
+  });
+  it('recovers actual construction materials once, after reloading a queued order',()=>{
+    const {sim}=setup();
+    const build=sim.command({action:'build',kind:'bed',x:20,z:20,rotation:1});
+    expect(build.ok).toBe(true);
+    const initial=sim.serialize() as any;
+    const building=initial.buildings.find((b:BuildingView)=>b.id===build.id);
+    // This reservation was made under an older balance and has already been debited.
+    building.reserved={plank:18,cloth:1};
+    sim.load(initial);
+    enableBuilder(sim);
+    sim.tick(40);
+    expect(sim.snapshot().buildings.find(b=>b.id===build.id)).toMatchObject({complete:true,reserved:{},paidCost:{plank:18,cloth:1}});
+    const before=sim.snapshot().resources;
+    const queued=sim.command({action:'clear',id:build.id});
+    expect(queued.ok).toBe(true);
+    expect(sim.command({action:'clear',id:build.id}).ok).toBe(false);
+    expect(sim.snapshot().buildings.find(b=>b.id===build.id)?.pendingDemolition).toBe(true);
+    expect(sim.snapshot().resources).toEqual(before);
+    expect(sim.command({action:'cancel',id:queued.id}).ok).toBe(true);
+    expect(sim.snapshot().buildings.find(b=>b.id===build.id)?.pendingDemolition).toBeUndefined();
+    expect(sim.command({action:'clear',id:build.id}).ok).toBe(true);
+    sim.load(sim.serialize());
+    expect(sim.snapshot().buildings.find(b=>b.id===build.id)?.pendingDemolition).toBe(true);
+    expect(sim.snapshot().resources).toEqual(before);
+    finishDemolition(sim,build.id!);
+    const after={...before,plank:before.plank+14};
+    expect(sim.snapshot().resources).toEqual(after);
+    expect(sim.snapshot().items).toHaveLength(0);
+    sim.load(sim.serialize());
+    expect(sim.command({action:'clear',id:build.id}).ok).toBe(false);
+    sim.tick(20);
+    expect(sim.snapshot().resources).toEqual(after);
+  });
+  it('aggregates completed costs before rounding and consumes them once per building',()=>{
+    const {sim}=setup();
+    const a={...fixture('floor',20,20),paidCost:{wood:1}};
+    const b={...fixture('floor',21,20),paidCost:{wood:1}};
+    const legacy={...fixture('door',22,20),terrainPlanId:'terrain-100'};
+    const save=sim.serialize() as any;
+    save.buildings.push(a,b,legacy);
+    save.terrainPlans.push({id:'terrain-100',target:6,cells:[[22,20]],initialWork:0,remainingCut:0,remainingFill:0,
+      progress:1,state:'completed',buildingId:legacy.id});
+    sim.load(save);
+    const before=sim.snapshot().resources.wood;
+    const recycle=(buildings:readonly BuildingView[]) =>
+      (sim as unknown as {recycleCompletedBuildings(input:readonly BuildingView[]):object}).recycleCompletedBuildings(buildings);
+    expect(recycle([a,b,b,{...legacy,complete:false}])).toEqual({wood:1});
+    sim.load(sim.serialize());
+    expect(recycle([a,b,legacy])).toEqual({wood:2});
+    expect(recycle([a,b,legacy])).toEqual({});
+    expect(sim.snapshot().resources.wood).toBe(before+3);
   });
   it('rejects out-of-map rotations and upper-door obstructions without changing state or inventory',()=>{
     const{sim,world}=setup();
@@ -285,7 +336,7 @@ describe('door state owns collision, routing and shelter',()=>{
     sim.load(saved);
     sim.tick(40);
     expect(job()).toBeUndefined();
-    expect(sim.snapshot().items).toEqual([expect.objectContaining({resource:'building:bed',amount:1})]);
+    expect(sim.snapshot().items).toHaveLength(0);
   });
   it('toggles either door half and changes both collision cells immediately',()=>{
     const{sim}=setup(),door=fixture('door',20,20,2);install(sim,door);

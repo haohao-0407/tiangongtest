@@ -54,6 +54,42 @@ export default async function merchantConversationPlaythrough(play) {
     await page.evaluate(value => { document.documentElement.dataset.forgeaxCaptureReady = value; }, name);
     assert.equal((await play.screenshot(name)).rendered, true);
   };
+  const desktop = page.viewportSize();
+  const compactViewports = [{ width: 390, height: 540 }, { width: 844, height: 390 }];
+  const resize = async viewport => {
+    await page.setViewportSize(viewport);
+    await advance(.1);
+  };
+  const chooseRoom = '[data-testid="guide-choose-room"]';
+  const buySeed = '[data-testid="guide-buy-cabbageSeed"]';
+  const confirmTrade = '[data-testid="guide-confirm"]';
+  const checkPortrait = async (body, controls) => {
+    const issues = await panel.evaluate(async (workspace, { body, controls }) => {
+      const img = workspace.querySelector('.guide-portrait');
+      await img.decode();
+      const image = img.getBoundingClientRect();
+      const figure = img.parentElement.getBoundingClientRect();
+      const content = workspace.querySelector('#panel-content').getBoundingClientRect();
+      const text = workspace.querySelector(body).getBoundingClientRect();
+      const problems = [];
+      if (image.right > text.left || image.height < 100 ||
+        figure.top < content.top - 1 || figure.bottom > content.bottom + 1) {
+        problems.push('portrait: ' + JSON.stringify({ image, figure, content }));
+      }
+      for (const selector of ['#panel-close', ...controls]) {
+        const button = workspace.querySelector(selector);
+        const rect = button.getBoundingClientRect();
+        const limit = selector === '#panel-close' ? workspace.getBoundingClientRect() : content;
+        const hit = workspace.getRootNode().elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        if (rect.left < limit.left - 1 || rect.right > limit.right + 1 ||
+          rect.top < limit.top - 1 || rect.bottom > limit.bottom + 1 || !button.contains(hit)) {
+          problems.push(selector + ': ' + JSON.stringify({ rect, limit }));
+        }
+      }
+      return problems;
+    }, { body, controls });
+    assert.deepEqual(issues, [], 'The full guide portrait and the active controls must fit and remain usable');
+  };
   const project = ({ camera }, x, y, z) => {
     assert.equal(camera.overhead, false);
     const { width, height } = page.viewportSize();
@@ -90,16 +126,35 @@ export default async function merchantConversationPlaythrough(play) {
     assert.equal((await state()).player, null);
     await openMerchant('guide', 'god', /向导 · 安排住所/);
     assert.ok(await panel.getByTestId('guide-choose-room').isVisible());
+    await checkPortrait('.merchant-rooms', [chooseRoom]);
     await capture('god-guide-dialogue');
+    for (const viewport of compactViewports) {
+      await resize(viewport);
+      await checkPortrait('.merchant-rooms', [chooseRoom]);
+      await capture(`guide-dialogue-${viewport.width}x${viewport.height}`);
+    }
     await panel.getByTestId('guide-choose-room').click();
+    await checkPortrait('.merchant-rooms', [`[data-testid="guide-assign-${bedId}"]`]);
     await panel.getByTestId('guide-assign-' + bedId).click();
     await wait(s => s.colony.guideHousing.bedId === bedId && s.colony.guideHousing.status === 'housed');
+    await resize(desktop);
     await panel.getByTestId('guide-buy-cabbageSeed').waitFor({ state: 'visible' });
     assert.equal(await statusBar.isVisible(), false);
     assert.equal(await hotbar.isVisible(), false);
     assert.equal(await homeFlag.isVisible(), false);
     assert.ok(await page.locator('.tool-rail').isVisible());
     await capture('god-guide-session-action');
+    await panel.getByTestId('guide-buy-cabbageSeed').click();
+    await checkPortrait('.guide-store', [buySeed, confirmTrade]);
+    await capture(`guide-trade-${desktop.width}x${desktop.height}`);
+    for (const viewport of compactViewports) {
+      await resize(viewport);
+      await checkPortrait('.guide-store', [buySeed, confirmTrade]);
+      await capture(`guide-trade-${viewport.width}x${viewport.height}`);
+    }
+    await panel.getByTestId('guide-confirm').click();
+    await wait(s => s.colony.jobs.some(j => j.guideSale?.item === 'cabbageSeed' && j.guideSale.side === 'buy'));
+    await resize(desktop);
     await closeMerchant();
     await statusBar.waitFor({ state: 'visible' });
     await homeFlag.waitFor({ state: 'visible' });
@@ -155,6 +210,7 @@ export default async function merchantConversationPlaythrough(play) {
     await wait(s => s.camera.mode === 'god' && s.tool === 'inspect' && s.colony.guideHousing.bedId === bedId
       && s.characters.merchants.some(merchant => merchant.id === 'guide'));
     await openMerchant('guide', 'god', /向导商店/);
+    await checkPortrait('.guide-store', [buySeed]);
     await capture('god-guide-dialogue-after-reload');
   });
 }

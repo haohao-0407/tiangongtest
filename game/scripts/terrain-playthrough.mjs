@@ -164,6 +164,14 @@ export default async function terrainPlaythrough(play) {
       assert.equal(hover.cell[1], height, `${x},${z}: actual ground height must be ${height}`);
     }
   };
+  const cancelTerrainPlan = async (id, plot) => {
+    await openPanel('plan', 'tool-clear');
+    await click('tool-clear');
+    await wait(s => s.tool === 'clear');
+    const { point } = await hoverCell(plot.x, plot.z, plot.height);
+    await play.mouse.click(point);
+    await wait(s => !planBy(s, id));
+  };
   const newTerrainPlan = async (plot, target, { shape = 'brush', size = 1, from = [plot.x, plot.z], to } = {}) => {
     await terrainSettings(target, shape, size);
     const priorIds = new Set((await read()).colony.terrainPlans.map((p) => p.id));
@@ -258,9 +266,7 @@ export default async function terrainPlaythrough(play) {
     const id = await newTerrainPlan(plot, plot.height + 1, { shape: 'rectangle' });
     assert.equal(planBy(await read(), id).remainingFill, 4);
     await capture('terrain-06-paused-rectangle-blueprint');
-    await openPanel('plan', 'tool-level');
-    await click(`terrain-cancel-${id}`);
-    await wait((s) => !planBy(s, id));
+    await cancelTerrainPlan(id, plot);
     await checkHeights(plot, plot.height);
     await capture('terrain-07-cancelled-rectangle-ground-unchanged');
   });
@@ -273,9 +279,7 @@ export default async function terrainPlaythrough(play) {
       from: [plot.x + 1, plot.z + 1], to: [plot.x + 2, plot.z + 1] });
     assert.equal(planBy(await read(), id).remainingFill, 6);
     await capture('terrain-07a-paused-multi-cell-brush-stroke');
-    await openPanel('plan', 'tool-level');
-    await click(`terrain-cancel-${id}`);
-    await wait((s) => !planBy(s, id));
+    await cancelTerrainPlan(id, plot);
     await checkHeights(plot, plot.height);
     await capture('terrain-07b-cancelled-brush-stroke-ground-unchanged');
   });

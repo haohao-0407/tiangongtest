@@ -1,6 +1,7 @@
 import { footprintCells, type Footprint } from './zone-cells.ts';
 import { buildCloudMesh } from './cloud-mesh.ts';
 import { planningHeightColor } from './planning-height.ts';
+import { PlanningGridPoses, type PlanningGridEntrance, type PlanningTilePose } from './planning-grid-entrance.ts';
 import type { World, EntityHandle } from '@forgeax/engine/ecs';
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import { createBoxGeometry } from '@forgeax/engine/geometry';
@@ -24,10 +25,11 @@ import { PointLight } from '@forgeax/engine/render';
 type V3=[number,number,number];
 type Rotation=[number,number,number,number];
 const IDENTITY:Rotation=[0,0,0,1];
-type Part = { material?: AssetHandle<'material'>; light?: { intensity:number; range:number }; p: V3; s: V3; shadow?: boolean; receiveShadow?: boolean; rotation?: Rotation } &
+type Part = { material?: AssetHandle<'material'>; pendingDemolition?: true; light?: { intensity:number; range:number }; p: V3; s: V3; shadow?: boolean; receiveShadow?: boolean; rotation?: Rotation } &
   ({ c: string; mesh?: undefined } | { mesh: AssetHandle<'mesh'>; c?: undefined });
+type PlanningTile = { entity: EntityHandle; transform: number[] };
 type RenderPawn={id:string;name:string;position:V3;health:number;facing?:number;task?:string;job?:string;bag?:readonly PlayerInventorySlot[];bagSelected?:number;carrying?:Partial<Record<string,number>>};
-type RenderBuilding={id:string;kind:string;x:number;y:number;z:number;w?:number;d?:number;h?:number;rotation?:number;connections?:number;doorOpen?:boolean;complete:boolean;progress:number;powered?:boolean;phase?:string;previousBoundary?:BuildingView['previousBoundary']};
+type RenderBuilding={id:string;kind:string;x:number;y:number;z:number;w?:number;d?:number;h?:number;rotation?:number;connections?:number;doorOpen?:boolean;complete:boolean;progress:number;powered?:boolean;phase?:string;previousBoundary?:BuildingView['previousBoundary'];pendingDemolition?:true};
 export type ColonyRenderState={
   merchants?: readonly MerchantHousing[];
   colonists:RenderPawn[]; buildings:RenderBuilding[]; finale?:FinaleView;
@@ -77,6 +79,8 @@ export class ColonyView {
   private clouds?: { seed:string; meshes:AssetHandle<'mesh'>[] };
   private materials=new Map<string,AssetHandle<'material'>>();
   private groups=new Map<string,{signature:string;entities:EntityHandle[];transforms:number[][]}>();
+  private planningTiles = new Map<number, PlanningTile>();
+  private planningPoses = new PlanningGridPoses();
   private residents = new Map<string, CharacterView>();
   private merchants = new Map<MerchantId, CharacterView>();
   private plazaLights=new Map<string,EntityHandle[]>();
@@ -88,6 +92,16 @@ export class ColonyView {
   }
   private material(key:string):AssetHandle<'material'>{
     const existing=this.materials.get(key);if(existing)return existing;
+    if (key.startsWith('demolition:')) {
+      const source = key.slice('demolition:'.length);
+      const original = rgba(source === 'mesh' ? '#ffffff' : COLORS[source] ?? source.replace('glow:', ''));
+      const pink = rgba('#f69d9e');
+      const mix = (channel:number) => original[channel]! * .24 + pink[channel]! * .76;
+      const tinted = Materials.standard({baseColor:[mix(0),mix(1),mix(2),1],roughness:.86,
+        emissive:[1,.32,.34],emissiveIntensity:.28});
+      const handle = this.assets.create(tinted).unwrap();
+      this.materials.set(key,handle);return handle;
+    }
     const heat=key.startsWith('height:');
     const translucent=heat||['blueprint','zoneStock','selected'].includes(key);
     const c:[number,number,number,number]=key==='cloudHigh'?[.93,.95,.97,1]:rgba(heat?key.slice(7):COLORS[key]??key);
@@ -99,14 +113,21 @@ export class ColonyView {
     const value=translucent?Materials.unlit(c,{queue:RenderQueue.Transparent,renderState:{depthWriteEnabled:false,cullMode:'none',blend:{color:{srcFactor:'src-alpha',dstFactor:'one-minus-src-alpha',operation:'add'},alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha',operation:'add'}}}}):Materials.standard({baseColor:c,roughness:.86,metallic:key==='steel'?.3:0});
     const handle=this.assets.create(value).unwrap();this.materials.set(key,handle);return handle;
   }
+  private partMaterials(p:Part):AssetHandle<'material'>[]{
+    if (!p.pendingDemolition) return p.mesh===undefined ? [this.material(p.c)] : p.material===undefined ? [] : [p.material];
+    const tinted = this.material(`demolition:${p.c ?? 'mesh'}`);
+    // Mesh slots without an explicit override keep their authored material.
+    const slots = p.mesh===undefined ? 1 : this.assets.read(p.mesh).unwrap().materialSlots.length;
+    return Array.from({length:Math.max(1,slots)},()=>tinted);
+  }
   private put(key:string,parts:Part[],active?:Set<string>,signature='',rotation=IDENTITY){
     active?.add(key);let group=this.groups.get(key);
-    const sig=signature||parts.map(p=>p.mesh??p.c).join('|');
+    const sig=signature||parts.map(p=>`${p.pendingDemolition?'demolition:':''}${p.mesh??p.c}`).join('|');
     if(group&&(group.signature!==sig||group.entities.length!==parts.length)){for(const e of group.entities)this.world.despawn(e).unwrap();this.groups.delete(key);group=undefined;}
     if(!group){
       group={signature:sig,transforms:parts.map(p=>[...p.p,...p.s,...(p.rotation??rotation)]),entities:parts.map((p,i)=>this.world.spawn(
         {component:Name,data:{value:`${key}/${i}`}},{component:Transform,data:{pos:p.p,scale:p.s,quat:p.rotation??rotation}},
-        {component:MeshFilter,data:{assetHandle:p.mesh??this.cube}},{component:MeshRenderer,data:{materials:p.mesh===undefined?[this.material(p.c)]:p.material!==undefined ? [p.material] : []}},
+        {component:MeshFilter,data:{assetHandle:p.mesh??this.cube}},{component:MeshRenderer,data:{materials:this.partMaterials(p)}},
         {component:ShadowParticipation,data:{cast:p.shadow!==false,receive:p.receiveShadow!==false}},
         ...(p.light ? [{component:PointLight,data:{color:[1,.57,.24],...p.light}}] : []),
       ).unwrap())};this.groups.set(key,group);
@@ -508,18 +529,20 @@ export class ColonyView {
       }
       const parts=this.buildingGeometry(b,1,fenceConnections);
       parts.push(...stepPosts);
+      if (b.pendingDemolition) for (const part of parts) part.pendingDemolition=true;
       if (b.kind==='campfirePlaza' && b.complete && b.id!=='placement-preview') {
         this.plazaEffects(b,time,state.finale?.buildingId===b.id ? state.finale : undefined,active);
       }
       if(state.selectedBuildingId===b.id)parts.push({p:[x,y+.025,z],s:[w+.04,.045,d+.04],c:'selected',shadow:false});
       this.put(`设施/${b.id}`,parts,active);
     }
-    const plannedCells = new Set<string>();
+    this.planningTiles.clear();
+    const plannedCells = new Set<number>();
     const terrain = this.terrain();
     for(const zone of state.showPlanningGrid ? state.zones : []){
       const parts:Part[]=[];
       for(const [x,z] of footprintCells(zone)){
-        const key=`${x},${z}`;
+        const key=x+z*terrain.width;
         if(plannedCells.has(key))continue;
         plannedCells.add(key);
         const y=terrain.terrainHeight(x,z);
@@ -528,7 +551,16 @@ export class ColonyView {
         const color=planningHeightColor(zone.kind,y-(zone.anchorHeight??zone.y));
         parts.push({p:[x+.5,y+lift+.026,z+.5],s:[.94,.045,.94],c:'height:'+color.hex,shadow:false});
       }
-      this.put(`区域/${zone.id}`,parts,active);
+      const key = `区域/${zone.id}`;
+      this.put(key,parts,active);
+      const group = this.groups.get(key)!;
+      group.transforms.forEach((transform, index) => {
+        const cell = Math.floor(transform[0]!) + Math.floor(transform[2]!) * terrain.width;
+        const tile = { entity: group.entities[index]!, transform };
+        this.planningTiles.set(cell, tile);
+        const pose = this.planningPoses.get(cell);
+        if (pose) this.movePlanningTile(tile, pose);
+      });
     }
     // 2.5D 卡片接管之后，方块只画翻好的土，植株交给 CropCards
     this.cropCards.update(state.crops);
@@ -595,6 +627,23 @@ export class ColonyView {
       }
     }
     for(const [key,g]of this.groups)if(!active.has(key)){for(const e of g.entities)this.world.despawn(e).unwrap();this.groups.delete(key);}
+  }
+  addPlanningTiles(entrance: PlanningGridEntrance, cells?: ReadonlySet<number>) {
+    for (const key of cells ?? this.planningTiles.keys()) {
+      const tile = this.planningTiles.get(key);
+      if (!tile) continue;
+      const [x, y, z] = tile.transform;
+      this.planningPoses.add(entrance, key, x, y, z, pose => {
+        const current = this.planningTiles.get(key);
+        if (current) this.movePlanningTile(current, pose);
+      });
+    }
+  }
+  private movePlanningTile({ entity, transform }: PlanningTile, pose: PlanningTilePose | null) {
+    const [x, y, z, w, h, d] = transform;
+    const [dx, dy, dz, scale] = pose ?? [0, 0, 0, 1];
+    const visibleScale = Math.max(.0001, scale);
+    this.world.set(entity, Transform, { pos: [x + dx, y + dy, z + dz], scale: [w * visibleScale, h * visibleScale, d * visibleScale] }).unwrap();
   }
   dispose(){
     for (const actor of this.merchants.values()) actor.dispose();

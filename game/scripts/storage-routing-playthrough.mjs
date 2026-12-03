@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {tsImport} from 'tsx/esm/api';
 import {createFacadeTerrainFixture} from './facade-playthrough.mjs';
+import {enterWorld, openGameMenu, reloadWorld} from './enter-world.mjs';
 
 export default async function storageRouting(play) {
   const {VoxelWorld}=await tsImport('../assets/voxel/model.ts', import.meta.url);
@@ -24,23 +25,24 @@ export default async function storageRouting(play) {
     for(const j of Object.keys(c.priorities)) c.priorities[j]=(j==='haul'&&i===1)?1:0;
   });
   sim.load(save);
+  assert.equal(sim.command({action:'storageClass',id:'food-corner',value:'food'}).ok,true);
   const read='voxel.world', key='homestead.colony.v2', out='artifacts/storage-routing/';
   mkdirSync(out,{recursive:true});
+  await enterWorld(play);
   await play.waitFor(s=>s.colony?.colonists.length,{read});
   await play.page.evaluate(({key,data})=>localStorage.setItem(key,JSON.stringify(data)),{key,data:{version:2,voxel:world.serialize(),colony:sim.serialize()}});
-  await play.reload();
-  await play.waitFor(s=>s.colony?.speed===0 && s.colony.resources.milk===125,{read});
+  await reloadWorld(play);
+  const restored=await play.waitFor(s=>s.colony?.speed===0 && s.colony.resources.milk===125,{read});
   const btn=id=>play.page.locator('[data-testid="'+id+'"]');
-  await btn('menu-plan').click();
-  const food=btn('storage-class-food-corner'), general=btn('storage-class-general-corner');
-  assert.equal(await food.inputValue(),'general');
-  await food.selectOption('food');
-  await play.waitFor(s=>s.colony.zones.find(z=>z.id==='food-corner')?.storageClass==='food',{read});
-  assert.equal(await general.inputValue(),'general');
-  await food.scrollIntoViewIfNeeded();
-  await play.page.screenshot({path:out+'01-classification.png',timeout:20000});
+  assert.equal(restored.colony.zones.find(z=>z.id==='food-corner')?.storageClass,'food');
+  assert.equal(restored.colony.zones.find(z=>z.id==='general-corner')?.storageClass??'general','general');
+  await openGameMenu(play,'plan');
+  const contents=play.page.locator('#panel-content');
+  assert.doesNotMatch(await contents.innerText(),/仓储用途|地面仓储 \d+ 片/);
+  assert.equal(await contents.locator('[data-testid^="storage-class-"]').count(),0);
+  await play.page.screenshot({path:out+'01-planning-panel.png',timeout:20000});
   await play.page.locator('#panel-close').click();
-  await btn('speed-1').evaluate(b=>b.click());
+  await btn('speed-1').click();
   const record=[];
   for(let i=0;i<160;i++){
     const {colony:c}=await play.advance(.5,{read,stepSeconds:.1});
@@ -58,7 +60,7 @@ export default async function storageRouting(play) {
   }
   assert.equal(record.at(-1)?.total,133);
   assert.ok(record.some(p=>p.total===125&&p.held===3)&&record.some(p=>p.total===128));
-  await btn('speed-0').evaluate(b=>b.click());
+  await btn('speed-0').click();
   await btn('menu-warehouse').click();
   await play.page.screenshot({path:out+'02-warehouse.png',timeout:20000});
   writeFileSync(out+'inventory.json',JSON.stringify(record,null,2));

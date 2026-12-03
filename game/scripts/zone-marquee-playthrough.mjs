@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {tsImport} from 'tsx/esm/api';
 import {createFacadeTerrainFixture} from './facade-playthrough.mjs';
+import {enterWorld, openGameMenu} from './enter-world.mjs';
 
 export default async function zones(play){
   const {VoxelWorld}=await tsImport('../assets/voxel/model.ts',import.meta.url);
@@ -27,8 +28,9 @@ export default async function zones(play){
   const click=id=>page.locator('[data-testid="'+id+'"]').click();
   const snap=async name=>{await page.screenshot({path:dir+'/'+name+'.png'});};
   const choose=async kind=>{
-    if(!await page.locator('#workspace').isVisible()) await click('menu-plan');
+    if(!await page.locator('#workspace').isVisible()) await openGameMenu(play,'plan');
     await click(kind==='chop'||kind==='clear'?'tool-'+kind:'tool-zone-'+kind);
+    if(kind==='farm') await click('farm-crop-cabbage');
     await wait(s=>s.tool===(kind==='chop'||kind==='clear'?kind:'zone:'+kind));
     await page.locator('#workspace').waitFor({state:'hidden'});
     if(kind!=='clear') {
@@ -37,10 +39,14 @@ export default async function zones(play){
     }
   };
   const key='homestead.colony.v2';
+  const openWorldSettings=async()=>{
+    await play.keyboard.press('Escape');await page.locator('#pause-settings').click();
+    await page.locator('#options-world').click();
+  };
+  await enterWorld(play);
   await wait(s=>s.colony?.colonists.length);
   const load=async file=>{
-    await page.evaluate(([key,file])=>localStorage.setItem(key+'.manual',JSON.stringify(file)),[key,file]);
-    await page.locator('#load').evaluate(b=>b.click());
+    await page.evaluate(file=>window.__wbSend('load',{data:JSON.stringify(file)}),file);
   };
   await load({version:2,voxel:world.serialize(),colony:save});
   const initial=await wait(s=>s.seed===world.seed && s.colony.speed===0);
@@ -101,11 +107,14 @@ export default async function zones(play){
   const single=await wait(s=>s.colony.zones.length===4);assert.equal(single.colony.zones.at(-1).cells.length,1);
   await page.keyboard.press('Escape');await restoreAngle();
   await page.locator('#panel-close').click();
-  await play.keyboard.press('Escape');await page.locator('#pause-settings').click();
-  await page.locator('#options-world').click();
+  await openWorldSettings();
   await page.locator('#save').click();
   await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key+'.manual')||'null')?.colony.zones.length===4,key);
-  await page.locator('#load').evaluate(b=>b.click());
+  await page.locator('#load').click();await click('ui-confirm-action-0');
+  await page.locator('#save-status').filter({hasText:'家园已载入'}).waitFor();
+  await page.locator('#settings-close').click();
+  await page.locator('#options-back').click();await page.locator('#pause-resume').click();
+  await click('speed-0');
   const restored=await wait(s=>s.colony.zones.length===4);
   assert.deepEqual(restored.colony.zones,single.colony.zones);
   await choose('farm');await snap('06-reloaded-zones');
@@ -137,7 +146,7 @@ export default async function zones(play){
   }
   await page.keyboard.press('Escape');await restoreAngle();
   await page.locator('#panel-close').click();await snap('07-clear-ripe-farm-tile');
-  await page.locator('#save').evaluate(b=>b.click());
+  await openWorldSettings();await page.locator('#save').click();
   await page.waitForFunction(([key,id])=>!JSON.parse(localStorage.getItem(key+'.manual')).colony.crops.some(c=>c.id===id),[key,ripe.id]);
   const finalSave=await page.evaluate(key=>JSON.parse(localStorage.getItem(key+'.manual')),key);
   await load(file);await wait(s=>s.colony.crops.some(p=>p.id===ripe.id));

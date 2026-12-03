@@ -28,6 +28,17 @@ export function pastureHarvest(animal:HerdAnimal, time:number) {
   return HARVEST[animal.kind];
 }
 export const stockVolume=(a:Pick<HerdAnimal,'kind'|'young'>)=>STOCK_VOLUME[a.kind]*(a.young ? .5 : 1);
+export const pastureUsed=(pen:Pasture)=>pen.animals.reduce((sum,animal)=>sum+stockVolume(animal),0);
+
+export function pastureDropStatus(ready:boolean, capacity:number, used:number, volume:number, hasLanding=true) {
+  if(!ready)return 'building';
+  if(used>=capacity)return 'full';
+  if(capacity-used<volume)return 'too-small';
+  if(!hasLanding)return 'occupied';
+  return 'available';
+}
+
+export type PastureDropStatus = ReturnType<typeof pastureDropStatus>;
 const shifts:ZoneCell[]=[[1,0],[-1,0],[0,1],[0,-1]];
 const cellKey=([x,z]:ZoneCell)=>x+','+z;
 

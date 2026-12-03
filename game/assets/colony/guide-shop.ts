@@ -10,7 +10,7 @@ export const GUIDE_SHELF = [
 ] as const;
 export const GUIDE_RECYCLE_ITEMS = RESOURCE_TYPES.filter(item=>RESOURCE_PRICES[item]!==undefined);
 export type TradeSide = 'buy' | 'recycle';
-type Stock = Pick<ColonySnapshot, 'warehouseStacks' | 'guideHousing' | 'day'>;
+type Stock = Pick<ColonySnapshot, 'warehouseStacks' | 'guideHousing' | 'day'> & Partial<Pick<ColonySnapshot,'chests'>>;
 
 const lowestShelfPrice = new Map<Resource, number>();
 for (const {item,buy} of [...GUIDE_SHELF,...Object.values(SPECIALISTS).flatMap(s=>s.shelf)]) {
@@ -29,8 +29,13 @@ export function merchantOrder(stock:Stock & Partial<Pick<ColonySnapshot,'special
   if (specialist && side==='recycle' && !preferred && !event) throw new Error('这位商人当前不收购此商品');
   const baseRecycle = RESOURCE_PRICES[item];
   if (baseRecycle === undefined || side === 'buy' && !listing) throw new Error('此商品不在交易清单内');
-  const qualified = side === 'buy' ? 0 : stock.warehouseStacks.reduce((sum, stack) =>
-    sum + (stack.resource === item ? premiumCount(stack, stock.day) : 0), 0);
+  let qualified = 0;
+  if (side==='recycle') {
+    for (const stack of stock.warehouseStacks) if (stack.resource===item) qualified += premiumCount(stack,stock.day);
+    for (const chest of stock.chests ?? []) if (chest.storageClass) {
+      for (const stack of chest.slots) if (stack?.resource===item) qualified += premiumCount(stack,stock.day);
+    }
+  }
   const marketFactor = side==='buy' ? 1 : event ? SPECIALIST_MARKET_RULES.requestFactor : preferred ? SPECIALIST_MARKET_RULES.preferredFactor : 1;
   return {...quoteGuideTrade({ side, baseBuy: (side==='buy' ? listing?.buy : lowestShelfPrice.get(item)) ?? null, baseRecycle, count,
     premiumCount: Math.min(count, qualified), housing: merchant?.housing ?? stock.guideHousing, marketFactor }),marketFactor,eventId:event?.id??null};
