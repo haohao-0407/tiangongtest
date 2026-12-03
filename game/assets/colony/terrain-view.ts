@@ -6,9 +6,10 @@ import { Name, Transform } from '@forgeax/engine/scene';
 import { RenderQueue, type AssetHandle } from '@forgeax/engine/types';
 import { CHUNK_SIZE, type VoxelWorld } from '../voxel/model.ts';
 import { planningHeightColor } from './planning-height.ts';
+import { PlanningGridPoses, type PlanningGridEntrance, type PlanningTilePose } from './planning-grid-entrance.ts';
 
 type Plan = { id: string; target: number; anchorHeight?: number; cells: [number, number][]; state: string; progress: number };
-type Layer = { entity: EntityHandle; mesh: AssetHandle<'mesh'>; signature: string };
+type Layer = { entity: EntityHandle; mesh: AssetHandle<'mesh'>; signature: string; positions: Float32Array; animated?: Float32Array; indices: Map<number, number> };
 type Cell = { x: number; z: number; index: number; target: number; anchorHeight: number; actual: number };
 type Selection = { target: number; anchorHeight: number; coordinates: Int32Array };
 type Group = { kind: 'plans' | 'preview'; chunks: Map<number, Cell[]>; revision: number };
@@ -17,6 +18,8 @@ type Group = { kind: 'plans' | 'preview'; chunks: Map<number, Cell[]>; revision:
 export class TerrainPlanView {
   private material: AssetHandle<'material'>;
   private layers = new Map<string, Layer>();
+  private movingLayers = new Set<Layer>();
+  private planningPoses = new PlanningGridPoses();
   private plans: Group = { kind: 'plans', chunks: new Map(), revision: -1 };
   private brush: Group = { kind: 'preview', chunks: new Map(), revision: -1 };
   private planSelections: Selection[] = [];
@@ -43,6 +46,43 @@ export class TerrainPlanView {
       this.setChunks(this.plans, this.groupCells(this.planSelections, terrain));
     }
     this.refresh(this.plans, terrain, changed);
+  }
+  addPlanningTiles(entrance: PlanningGridEntrance, selection?: ReadonlySet<number>): void {
+    for (const [chunk, cells] of this.plans.chunks) {
+      const key = `plans:${chunk}`;
+      const layer = this.layers.get(key);
+      if (!layer) continue;
+      for (let i = 0; i < cells.length; i++) {
+        const { x, z, index } = cells[i]!;
+        if (selection && !selection.has(index)) continue;
+        const y = layer.positions[i * 12 + 1]!;
+        const cx = x + .5, cz = z + .5;
+        this.planningPoses.add(entrance, index, cx, y, cz, pose => {
+          const current = this.layers.get(key);
+          if (current) this.movePlanningTile(current, index, cx, cz, pose);
+        });
+      }
+    }
+  }
+  private movePlanningTile(layer: Layer, cell: number, cx: number, cz: number, pose: PlanningTilePose | null) {
+    const index = layer.indices.get(cell);
+    if (index === undefined) return;
+    const base = layer.positions, animated = layer.animated ??= base.slice();
+    const [dx, dy, dz, scale] = pose ?? [0, 0, 0, 1];
+    for (const first of [index * 12, (index + layer.indices.size) * 12]) {
+      for (let vertex = first; vertex < first + 12; vertex += 3) {
+        animated[vertex] = cx + (base[vertex]! - cx) * scale + dx;
+        animated[vertex + 1] = base[vertex + 1]! + dy;
+        animated[vertex + 2] = cz + (base[vertex + 2]! - cz) * scale + dz;
+      }
+    }
+    this.movingLayers.add(layer);
+  }
+  flushPlanningTiles(): void {
+    for (const {mesh, animated} of this.movingLayers) {
+      this.assets.writeRange(mesh, { attribute: 'position', first: 0, values: animated! }).unwrap();
+    }
+    this.movingLayers.clear();
   }
   preview(cells: readonly [number, number][], target: number, anchorHeight: number): void {
     const terrain = this.prepareTerrain();
@@ -170,8 +210,16 @@ export class TerrainPlanView {
       writeTile(i + cells.length, x, y + .004, z, [.65, .1, .9, .35], marker);
     }
     const mesh = createMeshBuilder({ attributes: { position, normal, color, uv }, indices }).build().unwrap();
+    // Keep a rest pose independent of any in-place mesh attribute updates.
+    const positions = kind === 'plans' ? position.slice() : position;
+    const tileIndices = new Map<number, number>();
+    if (kind === 'plans') cells.forEach((cell, i) => tileIndices.set(cell.index, i));
     const old = this.layers.get(key);
-    if (old) { this.assets.replace(old.mesh, mesh).unwrap(); old.signature = signature; }
+    if (old) {
+      this.movingLayers.delete(old);
+      this.assets.replace(old.mesh, mesh).unwrap();
+      this.layers.set(key, { entity: old.entity, mesh: old.mesh, signature, positions, indices: tileIndices });
+    }
     else {
       const handle = this.assets.create(mesh).unwrap();
       const entity = this.world.spawn(
@@ -180,11 +228,19 @@ export class TerrainPlanView {
         { component: MeshRenderer, data: { materials: [this.material] } },
         { component: ShadowParticipation, data: { cast: false, receive: false } },
       ).unwrap();
-      this.layers.set(key, { entity, mesh: handle, signature });
+      this.layers.set(key, { entity, mesh: handle, signature, positions, indices: tileIndices });
+    }
+    if (kind === 'plans') {
+      const layer = this.layers.get(key)!;
+      for (const {x, z, index} of cells) {
+        const pose = this.planningPoses.get(index);
+        if (pose) this.movePlanningTile(layer, index, x + .5, z + .5, pose);
+      }
     }
   }
   private remove(key: string): void {
     const layer = this.layers.get(key); if (!layer) return;
+    this.movingLayers.delete(layer);
     this.world.despawn(layer.entity).unwrap(); this.assets.release(layer.mesh).unwrap(); this.layers.delete(key);
   }
   dispose(): void { this.clear(); this.assets.release(this.material).unwrap(); }

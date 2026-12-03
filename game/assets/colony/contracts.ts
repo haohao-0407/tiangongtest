@@ -75,9 +75,10 @@ export type InventoryLocation =
   | { kind: 'warehouse' }
   | { kind: 'player'; id?: string; slot?: number }
   | { kind: 'chest'; id: string; slot: number }
+  | { kind: 'shelf'; id: string; slot: number }
   | { kind: 'follower'; id: string; slot?: number }
   | { kind: 'cargo'; id: string };
-export interface ChestView { id: string; x: number; z: number; slots: PlayerInventorySlot[] }
+export interface ChestView { id: string; x: number; z: number; slots: PlayerInventorySlot[]; storageClass?: StorageClass }
 export const RESOURCE_NAMES: Record<Resource,string> = {
   wood:'木材',stone:'石材',steel:'钢铁',food:'生食',meal:'熟食',medicine:'药品',cloth:'布料',silver:'银币',components:'零件',dirt:'泥土',
   pigIron:'生铁',plank:'木板',stoneBrick:'石砖',
@@ -262,7 +263,7 @@ export interface ColonyCommand {action:string;value?:unknown;kind?:string;x?:num
 export interface CommandResult {ok:boolean;message:string;id?:string}
 export type MerchantId = 'guide' | import('./specialist-catalog.ts').SpecialistId;
 export interface ColonyCommand { merchantId?: MerchantId }
-export interface ColonyCommand { anchorHeight?: number }
+export interface ColonyCommand { anchorHeight?: number; animalId?: string }
 export type MerchantHousing = Omit<import('./guide-housing.ts').GuideHousing,'npcId'> & {npcId:MerchantId};
 export interface SpecialistMerchantView {
   id: import('./specialist-catalog.ts').SpecialistId;
@@ -280,6 +281,11 @@ export interface SpecialistMarketView {
 export type MapToolMenu = 'build' | 'plan' | 'residents';
 export interface ColonistView {id:string;name:string;traits:string[];skills:Record<JobType,number>;priorities:Record<JobType,number>;schedule:Schedule;position:Position;health:number;hunger:number;rest:number;recreation:number;mood:number;disease:number;task:string;jobId:string|null;color:Position;carrying:Partial<Resources>;bag:PlayerInventorySlot[];bagSelected:number;stamina:number;facing:number;comfort:number}
 export interface BuildingView {id:string;kind:BuildingKind;x:number;y:number;z:number;w:number;h:number;d:number;rotation:BuildingRotation;doorOpen?:boolean;phase:'preparingTerrain'|'readyToBuild'|'constructing'|'completed';terrainPlanId?:string;blockedReason?:string;complete:boolean;progress:number;reserved:Partial<Resources>;powered:boolean;comfort:number;roomId:number|null;storage?:PlayerInventorySlot[]}
+export interface BuildingView {
+  /** Materials consumed by the standing structure. An empty record has no recoverable cost. */
+  paidCost?: Partial<Resources>;
+  pendingDemolition?: true;
+}
 export interface TerrainPlanView {id:string;target:number;anchorHeight?:number;cells:[number,number][];remainingCut:number;remainingFill:number;progress:number;state:'queued'|'working'|'blocked'|'completed';blockedReason?:string;buildingId?:string}
 export interface ZoneView {id:string;kind:'farm'|'stockpile'|'pasture';pasture?:Pasture;x:number;y:number;z:number;w:number;d:number;crop:CropKind;shelfId?:string;anchorHeight?:number;cells?:[number,number][]}
 export type WarehouseSlot = {x:number;z:number;slot:number;shelfId?:string};
@@ -293,7 +299,7 @@ export interface GuideSale {
   eventId?:string;
   side:'buy'|'recycle'; pickupAt?:Position;
   item:Resource; count:number; premium:number; total:number; delivered:number; paid:number; inTransit:number;
-  lots:{x:number; z:number; count:number; shelfId?:string; overflow?:boolean; premium?:number}[];
+  lots:{x:number; z:number; count:number; shelfId?:string; chestId?:string; overflow?:boolean; premium?:number}[];
   transitPremium?:number;
 }
 export interface JobView { guideSale?:GuideSale }

@@ -32,7 +32,16 @@ export default async function chestDemolition(play) {
   const { VoxelWorld }=await tsImport('../assets/voxel/model.ts',import.meta.url);
   const { ColonySimulation }=await tsImport('../assets/colony/simulation.ts',import.meta.url);
   const world=new VoxelWorld((await read()).seed);
-  const fixture=new ColonySimulation(world).serialize();
+  const simulation=new ColonySimulation(world);
+  const initial=simulation.serialize();
+  const starter=initial.buildings.find(building => building.kind==='chest');
+  initial.buildings=initial.buildings.filter(building => building.id!==starter.id);
+  simulation.load(initial);
+  const purchase=simulation.command({action:'place-chest',x:starter.x,z:starter.z});
+  assert.equal(purchase.ok,true,purchase.message);
+  const fixture=simulation.serialize();
+  // Keep the old paid-chest identity, with no new cost field, to exercise migration.
+  delete fixture.buildings.find(building => building.id===purchase.id).paidCost;
   const residentId=fixture.colonists[0].id;
   fixture.colonists[0].position=[125.5,6,125.5];
   // Keep one builder available and keep the player near the chest for the pickup check.
@@ -46,10 +55,21 @@ export default async function chestDemolition(play) {
 
   await openGameMenu(play, 'sandbox');
   await returnToMap(play);
+  await page.mouse.move(640,360);
+  for(let i=0;i<4;i++){
+    await page.mouse.wheel(0,-360);
+    await advance(.05);
+  }
   const god = await advance();
   assert.equal(god.colony.speed, 0);
   const chest = god.colony.buildings.find(building => building.kind === 'chest');
   assert.ok(chest);
+  const standing = state => state.colony.buildings.find(building => building.id === chest.id);
+  const frame = async name => {
+    await page.mouse.move(640,160);
+    await advance(.05);
+    assert.equal((await play.screenshot(name)).rendered,true);
+  };
   await aim(god, chest);
   await page.mouse.click(...project(god,[chest.x+.5,chest.y+.55,chest.z+.5]),{button:'right'});
   assert.equal((await advance()).selectedBuildingId, chest.id);
@@ -64,18 +84,31 @@ export default async function chestDemolition(play) {
   await page.locator('#workspace').waitFor({ state: 'hidden' });
   const planning = await advance();
   assert.equal(planning.tool, 'clear');
+  await frame('clear-chest-original');
   await aim(planning, chest);
   await page.mouse.click(...project(planning,[chest.x+.5,chest.y+.55,chest.z+.5]));
-  assert.equal(order(await advance()).state, 'queued');
+  const fromPlan = await advance();
+  assert.equal(order(fromPlan).state, 'queued');
+  assert.equal(standing(fromPlan).pendingDemolition,true);
+  assert.deepEqual(fromPlan.colony.resources,planning.colony.resources);
+  await frame('clear-chest-pending-red');
   await returnToMap(play);
+  const switched = await advance();
+  assert.equal(switched.tool,'inspect');
+  assert.equal(standing(switched).pendingDemolition,true);
+  await frame('clear-chest-red-after-tool-switch');
   await aim(await advance(), chest);
   await page.mouse.click(...project(await advance(),[chest.x+.5,chest.y+.55,chest.z+.5]),{button:'right'});
   await cancel.click();
-  assert.equal(order(await advance()), undefined);
+  const cancelled=await advance();
+  assert.equal(order(cancelled), undefined);
+  assert.equal(standing(cancelled).pendingDemolition,undefined);
+  assert.deepEqual(cancelled.colony.resources,planning.colony.resources);
   assert.ok(await publish.isVisible());
   await play.screenshot('chest-structure-inspector');
   await page.locator('#inspector-close').click();
   await returnToMap(play);
+  await frame('clear-chest-colour-restored');
 
   const character = await possessResident(play,residentId);
   assert.equal(character.camera.mode, 'character');
@@ -122,7 +155,10 @@ export default async function chestDemolition(play) {
   await reloadWorld(play);
   const restored = await play.waitFor(s => s.colony.speed === 0 && !!order(s), {read:READ,timeoutMs:10000});
   assert.equal(order(restored).id, order(queued).id);
+  assert.equal(standing(restored).pendingDemolition,true);
+  assert.deepEqual(restored.colony.resources,queued.colony.resources);
   assert.equal(restored.colony.chests.find(box => box.id === chest.id).slots[0].resource, 'hammer');
+  await frame('clear-chest-red-after-reload');
   await aim(restored, chest);
   await page.mouse.click(...project(restored,[chest.x+.5,chest.y+.55,chest.z+.5]),{button:'right'});
   await advance();
@@ -132,7 +168,8 @@ export default async function chestDemolition(play) {
   const job=order(working);
   assert.ok(job && job.progress > 0 && job.progress < job.work);
   assert.equal(job.assignedTo, fixture.colonists[1].id);
-  assert.ok(working.colony.buildings.some(b => b.id === chest.id));
+  assert.equal(standing(working).pendingDemolition,true);
+  assert.equal(working.colony.resources.wood,restored.colony.resources.wood);
   assert.match(await activity.textContent(), /负责拆除/);
   await play.screenshot('chest-demolition-resident-working');
   let demolished=working;
@@ -141,23 +178,21 @@ export default async function chestDemolition(play) {
   assert.equal(demolished.colony.buildings.some(building => building.id === chest.id), false);
   assert.equal(demolished.colony.chests.some(box => box.id === chest.id), false);
   assert.deepEqual(demolished.colony.items.filter(item => item.resource === 'hammer').map(item => [item.amount, item.x, item.z]), [[1, chest.x, chest.z]]);
-  assert.deepEqual(demolished.colony.items.filter(item => item.resource === 'building:chest').map(item => [item.amount, item.x, item.z]), [[1, chest.x, chest.z]]);
+  assert.ok(!demolished.colony.items.some(item => item.resource === 'building:chest'));
+  assert.equal(demolished.colony.resources.wood,restored.colony.resources.wood+3);
   assert.ok(demolished.colony.events.some(event => event.text.includes(fixture.colonists[1].name+'拆除了木箱')));
   await play.screenshot('chest-contents-spilled');
-  await possessResident(play,residentId);
-  const collected = await advance(.9);
-  const carried = collected.player.bag.findIndex(item => item?.resource === 'building:chest');
-  assert.ok(carried >= 0, '拆下的箱体应能捡进快捷栏');
-  await page.keyboard.press(`Digit${carried + 1}`);
-  await advance();
-  await play.screenshot('chest-item-in-hotbar');
+  await page.getByTestId('speed-0').evaluate(button=>button.click());
+  await page.waitForFunction(id => {
+    const saved=JSON.parse(localStorage.getItem('homestead.colony.v2') ?? 'null')?.colony;
+    return saved?.speed===0 && !saved.buildings.some(building => building.id===id);
+  },chest.id,{timeout:10000});
+  await reloadWorld(play);
+  const finishedAfterLoad=await play.waitFor(s => s.colony.speed===0 && !standing(s),{read:READ,timeoutMs:10000});
+  assert.deepEqual(finishedAfterLoad.colony.resources,demolished.colony.resources);
+  assert.equal(order(finishedAfterLoad),undefined);
+  assert.equal(finishedAfterLoad.colony.items.filter(item => item.resource==='hammer').length,1);
+  await frame('clear-chest-refund-unchanged-after-reload');
 
-  await page.mouse.click(...project(await read(),[chest.x+.5,chest.y+.005,chest.z+.5]));
-  const placed = await advance(.6);
-  assert.equal(placed.player.bag[carried], null);
-  assert.ok(placed.colony.buildings.some(building => building.kind === 'chest' && building.complete && building.x === chest.x && building.z === chest.z));
-  assert.ok(placed.colony.chests[0].slots.every(slot => slot === null));
-  await play.screenshot('chest-placed-again-empty');
-
-  return { demolished:chest.id, worker:job.assignedTo };
+  return { demolished:chest.id, worker:job.assignedTo, refunded:{wood:3} };
 }

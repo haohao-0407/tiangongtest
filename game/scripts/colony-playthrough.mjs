@@ -63,6 +63,7 @@ export default async function colonyPlaythrough(play) {
   const chooseTool = async (menu, id, expected) => {
     await click(`menu-${menu}`);
     await click(id);
+    if (expected === 'zone:farm') await click('farm-crop-cabbage');
     await wait((state) => state.tool === expected);
     await closePanel();
   };
@@ -204,8 +205,14 @@ export default async function colonyPlaythrough(play) {
   await play.step('mouse-designates-farm-and-stockpile-zones', async () => {
     for (const kind of ['farm', 'stockpile']) {
       await chooseTool('plan', `tool-zone-${kind}`, `zone:${kind}`);
+      await wait(s => s.camera.overhead);
       const plot = await findPlot([3, 3]), before = plot.state.colony.zones.length;
-      await play.mouse.click(plot.point);
+      const { camera: { distance, target } } = plot.state;
+      const { width, height } = play.page.viewportSize();
+      const span = 2 * distance * Math.tan(Math.PI / 8);
+      const [x, , z] = plot.cell;
+      const end = [.5 + (x + 2.5 - target[0]) * height / (span * width), .5 + (z + 2.5 - target[2]) / span];
+      await play.mouse.drag(plot.point, end, { button: 'left' });
       const state = await wait((s) => s.colony.zones.length === before + 1);
       const zone = state.colony.zones.find((z) => z.kind === kind && z.x === plot.cell[0] && z.z === plot.cell[2]);
       assert.ok(zone);

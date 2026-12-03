@@ -202,24 +202,22 @@ export default async function cropVarieties(play) {
 
   await play.step('在规划中选择番茄并用鼠标划出农田', async () => {
     await openGameMenu(play, 'plan');
-    for (const kind of CROP_KINDS) assert.ok(await control(`crop-${kind}`).isEnabled());
-    assert.equal(await control('crop-rice').count(), 0);
-    assert.match(await control('crop-blueberry').getAttribute('title'), /播种消耗 1 颗蓝莓/);
-    await capture('farm-planning-without-rice');
-    await control('crop-tomato').click();
-    await wait(s => s.crop === 'tomato');
     await control('tool-zone-farm').click();
-    await wait(s => s.tool === 'zone:farm');
+    const picker = control('farm-crop-dialog');
+    await picker.waitFor({ state: 'visible' });
+    assert.equal(await picker.locator('.crop-picker-grid button').count(), CROP_KINDS.length);
+    for (const kind of CROP_KINDS) assert.ok(await control(`farm-crop-${kind}`).isEnabled());
+    assert.match(await control('farm-crop-blueberry').getAttribute('title'), /播种消耗 1 颗蓝莓/);
+    await capture('farm-planning-without-rice');
+    await control('farm-crop-tomato').click();
+    await wait(s => s.crop === 'tomato' && s.tool === 'zone:farm' && s.camera.overhead);
     const close = page.locator('#panel-close');
     if (await close.isVisible()) await close.click();
 
-    const { camera: { eye, target } } = await read();
-    const forward = unit(target.map((n, i) => n - eye[i]));
-    const right = unit(cross(forward, [0, 1, 0])), up = cross(right, forward);
-    const location = [129.5, 6.02, 134.5], relative = location.map((n, i) => n - eye[i]);
-    const halfHeight = dot(relative, forward) * Math.tan(Math.PI / 8);
+    const { camera: { target, distance } } = await read();
+    const span = 2 * distance * Math.tan(Math.PI / 8);
     const { width, height } = page.viewportSize();
-    const aim = [.5 + dot(relative, right) * height / (2 * halfHeight * width), .5 - dot(relative, up) / (2 * halfHeight)];
+    const aim = [.5 + (129.5 - target[0]) * height / (span * width), .5 + (134.5 - target[2]) / span];
     await play.mouse.move(aim);
     await wait(s => s.hoverCell?.[0] === 129 && s.hoverCell?.[2] === 134);
     await play.mouse.click(aim);

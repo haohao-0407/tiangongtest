@@ -12,9 +12,11 @@
   padding:15px 17px;display:flex;flex-direction:column;z-index:10
 }
 .workspace[data-panel="plan"]{--window-width:720px;--window-height:500px}
+@media(min-width:980px){.workspace[data-panel="plan"]{--window-width:clamp(420px,36vw,480px)}}
 .workspace[data-panel="build"],.workspace[data-panel="work"]{--window-width:760px;--window-height:500px}
 .workspace[data-panel="warehouse"]{--window-width:700px;--window-height:500px}
-.workspace[data-panel="chest"]{--window-width:432px;--window-height:440px}
+.workspace[data-panel="chest"]{--storage-cell:64px;--window-width:422px;--window-height:490px}
+.workspace[data-panel="chest"][data-storage-kind="shelf"]{--window-width:353px;--window-height:600px}
 .workspace[data-panel="followerBag"]{--window-width:440px;--window-height:380px}
 .workspace[data-panel="follower"],.workspace[data-panel="logs"]{--window-width:480px;--window-height:420px}
 .workspace[data-panel="production"]{--window-width:540px}
@@ -154,12 +156,32 @@
 .vital-bar.stamina i{background:#a8bd58}
 .vital-gold{margin-left:auto;min-width:64px;padding:3px 10px;text-align:right;font-size:12px;color:#000;background:#5c4526;border:1px solid #7a5f36;border-radius:2px}
 
-/* 木箱的五列独立储物格。 */
-.chest-grid{display:grid;grid-template-columns:repeat(5,minmax(0,64px));justify-content:center;gap:5px;padding:9px;background:#e9dfc8;border:1px solid #cbbb98;border-radius:5px}
-@media(max-height:550px){.chest-grid{grid-template-columns:repeat(5,minmax(0,52px))}}
+/* 木箱有五列。储物架每排对应一个四子格分区。 */
+.workspace[data-panel="chest"]>.panel-heading>div{flex:0 0 auto}
+.workspace[data-panel="chest"]>.panel-heading>.close{margin-left:auto}
+.storage-type{display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;cursor:pointer}
+.storage-type[hidden]{display:none}
+.storage-type>span{white-space:nowrap}
+.storage-type-select{min-width:0;max-width:100%;padding:5px 7px;font:inherit;color:#282419;background:#f8f4e8;border:1px solid #b8aa8d;border-radius:4px;cursor:pointer}
+.workspace[data-panel="chest"] .wh-tools{flex-wrap:wrap}
+.workspace[data-panel="chest"] .wh-search{min-width:110px}
+.chest-grid{display:grid;grid-template-columns:repeat(5,minmax(0,var(--storage-cell)));justify-content:center;gap:5px;padding:9px;background:#e9dfc8;border:1px solid #cbbb98;border-radius:5px}
+.chest-grid[data-shelf-id]{grid-template-columns:repeat(4,minmax(0,var(--storage-cell)))}
+@media(max-height:550px){
+  .workspace[data-panel="chest"]{--storage-cell:52px;--window-width:362px}
+  .workspace[data-panel="chest"][data-storage-kind="shelf"]{--window-width:305px}
+}
+@media(max-width:340px){.storage-type{align-items:flex-start;flex-direction:column;gap:3px}}
 
 .chest-cell{position:relative;aspect-ratio:1;display:flex;align-items:center;justify-content:center;background:#d9c9a8;border:1px solid #c2ad86;border-radius:3px;overflow:hidden}
 .chest-cell.empty{background:#e2d5b9;border-color:#cfc0a0}
+.chest-cell.covered{background:repeating-linear-gradient(135deg,#d9c9a8 0 4px,#e2d5b9 4px 8px)}
+.shelf-cell-items{width:100%;max-height:100%;overflow:auto;scrollbar-width:thin}
+.shelf-cell-item{position:relative;display:grid;justify-items:center;align-content:center;min-height:46px;padding:2px 2px 12px}
+.shelf-cell-item+.shelf-cell-item{border-top:1px solid #c2ad86}
+.shelf-cell-item .item-sprite{width:21px;height:21px}
+.shelf-cell-item .cold-mark{bottom:auto;top:1px}
+.shelf-cell-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;line-height:12px}
 
 /* 随从面板：左数值右背包，照 Unity 的 FollowerPanelUI。 */
 .fb-wrap{display:flex;gap:16px;align-items:flex-start}
@@ -231,12 +253,21 @@
 
 .controlled-resident{display:block;color:#000;text-shadow:none;font-size:12px;padding-bottom:3px}
 
-.crop-options{flex-wrap:wrap}
+.crop-picker-overlay{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;padding:16px;border:0;color:#000;background:#14271c45}
+.crop-picker-overlay[open]{display:grid;place-items:center}
+.crop-picker{width:360px;max-width:100%;max-height:100%;min-height:0;padding:14px;overflow:auto}
+.crop-picker .panel-heading{margin-bottom:10px}
+.crop-picker .close{min-width:30px}
+.crop-picker-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.crop-picker-grid button{min-width:0;min-height:44px;padding:4px;overflow-wrap:anywhere}
+.crop-picker-lock{display:block;font-size:10px;line-height:1.2}
+.crop-picker-grid button:disabled{opacity:.62}
+.crop-picker-footer{display:flex;justify-content:flex-end;margin-top:10px}
 
 .panel-tabs{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px}.panel-tabs[hidden]{display:none}.panel-tabs button{padding:5px 8px}.panel-tabs button[aria-current="page"]{background:#e0eace;border-color:#aebf93}.ui-confirm{z-index:40}.ui-confirm button img,.close .rail-icon{width:18px;height:18px;object-fit:contain;vertical-align:middle}.ui-confirm button img{margin-right:5px}.workspace .panel-heading .close{min-width:30px}
 .top-actions #view-toggle,.top-actions #open-pause{width:auto;padding-inline:6px}.item-source-detail{margin-top:8px}.research-row:focus{outline:2px solid #79945d}@media(max-width:520px){.tool-rail button{flex-direction:column;gap:2px;padding:4px;min-width:44px;font-size:10px}.tool-rail .rail-icon{width:18px;height:18px}}
 
-.workspace[data-panel="chest"]{--window-width:620px}.chest-containers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.chest-containers h3{margin-bottom:6px}.selected-build{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.selected-build p{margin:0}.tool-rail button{min-height:44px}@media(max-width:480px){.chest-containers{grid-template-columns:1fr}.top-actions #view-toggle,.top-actions #open-pause{font-size:11px;white-space:nowrap}}
+.chest-containers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.chest-containers h3{margin-bottom:6px}.selected-build{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.selected-build p{margin:0}.tool-rail button{min-height:44px}@media(max-width:480px){.chest-containers{grid-template-columns:1fr}.top-actions #view-toggle,.top-actions #open-pause{font-size:11px;white-space:nowrap}}
 
 .resource .huan-resource-icon{width:16px;height:16px;object-fit:contain}.selected-build{background:#faf7ec;padding:5px}
 
@@ -313,8 +344,10 @@
 .shell[data-view-mode="god"]:has(#workspace[data-panel="guide"]:not([hidden])) .housing-map{display:none}
 .guide-layout{display:grid;grid-template-columns:minmax(130px,27%) minmax(0,1fr);gap:16px}
 .guide-figure{display:flex;flex-direction:column;align-self:start;border-radius:6px;overflow:hidden;background:#282b27}
-.guide-portrait{display:block;width:100%;height:clamp(170px,36vh,308px);object-fit:contain;background:#070807}
+.guide-figure--portrait{background:#e8ebdf;border:1px solid #c7ceba}
+.guide-portrait{display:block;width:100%;height:auto;max-height:clamp(180px,54vh,396px);padding:7px 7px 0;object-fit:contain}
 .guide-home{display:grid;gap:3px;padding:10px 12px;color:#f4dfad}.guide-home span,.guide-recycle small,.guide-summary span{font-size:11px}
+.guide-figure--portrait .guide-home{background:#dce3d2;color:#354437;border-top:1px solid #c7ceba}
 .guide-store,.guide-orders{display:grid;gap:9px;align-content:start}
 .guide-heading,.guide-pages,.guide-stepper,.guide-checkout,.guide-chip,.guide-choices{display:flex;align-items:center;gap:6px}
 .guide-heading h3,.guide-recycle h3{margin:0;font-size:15px;color:#354437}
@@ -334,7 +367,33 @@
 .guide-summary,.guide-order{display:grid;gap:3px}.guide-summary{margin-right:auto}.guide-stepper b{min-width:32px;text-align:center}
 .guide-confirm{background:#365b43;color:#fff7df;padding:6px 9px}.guide-confirm:disabled{opacity:.65}.guide-detail{width:100%;font-size:12px;color:#504c3c}
 .guide-order,.guide-complete{padding:6px 9px;background:#f8f6ec;border-left:3px solid #9aaa7e;font-size:11px}.guide-complete{color:#435e41}
-@media(max-width:600px){.guide-layout{grid-template-columns:minmax(70px,21%) minmax(0,1fr);gap:6px}.guide-balance{padding:3px}.guide-heading{flex-wrap:wrap}.guide-recycle{padding:6px}.guide-portrait{height:180px}}
+@media(max-width:600px){
+  .guide-layout{grid-template-columns:minmax(70px,21%) minmax(0,1fr);gap:6px}
+  .guide-balance{padding:3px}.guide-heading{flex-wrap:wrap}.guide-recycle{padding:6px}
+  .guide-layout--portrait{grid-template-columns:clamp(80px,31%,134px) minmax(0,1fr);gap:8px}
+  .guide-portrait{padding:5px 4px 0}
+  .guide-figure--portrait .guide-home{padding:6px;overflow-wrap:anywhere}
+}
+@media(max-width:600px),(max-height:500px){
+  .workspace[data-panel="guide"]:has(.guide-layout--portrait){padding-block:8px}
+  .workspace[data-panel="guide"]:has(.guide-layout--portrait)>.panel-heading{margin-bottom:6px}
+  .guide-layout--portrait .guide-store{gap:6px}
+  .guide-layout--portrait .guide-sku{padding-block:4px}
+  .guide-layout--portrait .guide-product{width:34px;height:34px}
+  .guide-layout--portrait .guide-recycle{padding:6px}
+  .guide-layout--portrait .guide-choices{max-height:34px;margin-top:4px}
+}
+@media(max-height:500px){
+  .guide-portrait{max-height:clamp(92px,calc(100vh - 246px),260px)}
+  .guide-figure--portrait .guide-home{padding-block:5px}
+}
+@media(min-width:601px) and (max-height:500px){
+  .guide-figure--portrait{display:grid;grid-template-columns:minmax(0,47%) minmax(0,1fr)}
+  .guide-portrait{max-height:clamp(92px,calc(100vh - 206px),260px);padding:5px 4px}
+  .guide-figure--portrait .guide-home{align-content:center;padding:8px;border-top:0;border-left:1px solid #c7ceba;overflow-wrap:anywhere}
+  .guide-layout--portrait .guide-store{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+  .guide-layout--portrait :is(.guide-heading,.guide-checkout,.guide-orders){grid-column:1/-1}
+}
 
 .market-date{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:6;white-space:nowrap;box-shadow:0 2px 8px #233a2926;color:#344b38;background:#faf7ecf5;font-weight:600}
 .market-date::after{content:"集市日历";margin-left:8px;padding-left:8px;border-left:1px solid #9ea98d;font-size:10px;color:#627154}

@@ -703,6 +703,7 @@ describe('resident needs and civilian production',()=>{
     const building=sim.snapshot().buildings.find(b=>b.id===chest.id)!;
     expect(sim.buildingAtVoxel(chest.x,building.y,chest.z)?.kind).toBe('chest');
     const before=new Set(sim.snapshot().items.map(item=>item.id));
+    const stock=sim.snapshot().resources;
     onlyJob(sim,'construct');
     const result=sim.command({action:'demolish',id:chest.id});
     expect(result.ok).toBe(true);
@@ -712,8 +713,9 @@ describe('resident needs and civilian production',()=>{
     const after=sim.snapshot();
     expect(after.chests).toEqual([]);
     expect(after.buildings.some(b=>b.id===chest.id)).toBe(false);
+    expect(after.resources).toEqual(stock);
     expect(after.items.filter(i=>!before.has(i.id)).map(({resource,amount})=>({resource,amount}))).toEqual([
-      {resource:'wood',amount:10},{resource:'stone',amount:4},{resource:HAMMER,amount:1},{resource:'building:chest',amount:1},
+      {resource:'wood',amount:10},{resource:'stone',amount:4},{resource:HAMMER,amount:1},
     ]);
     const foot:[number,number,number]=[chest.x+.5,building.y,chest.z+.5];
     sim.possessColonist(chooseFirst(sim));

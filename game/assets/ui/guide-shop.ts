@@ -40,6 +40,8 @@ export function createGuideShop(doc:Document, portraitUrl:string, icon:(item:Res
       const specialist=merchantId==='guide'?null:SPECIALISTS[merchantId];
       const layout=el('div','guide-layout'), figure=el('div','guide-figure');
       if (merchantId==='guide') {
+        layout.classList.add('guide-layout--portrait');
+        figure.classList.add('guide-figure--portrait');
         const img=el('img','guide-portrait');
         img.src=portraitUrl; img.alt='向导'; figure.append(img);
       } else {

@@ -39,7 +39,8 @@ export default async function multiblockPlaythrough(play) {
     assert.ok(await control(probe).isVisible(), `${menu}: missing player control ${probe}`);
   };
   const speed = async (value) => {
-    await click(`speed-${value}`);
+    if (value===0) await control('speed-0').evaluate(button=>button.click());
+    else await play.keyboard.press(value===1 ? 'Digit1' : value===3 ? 'Digit2' : 'Digit3');
     return wait((state) => state.colony.speed === value);
   };
   const chooseTool = async (menu, id, expected) => {
@@ -276,27 +277,34 @@ export default async function multiblockPlaythrough(play) {
     await selectPart(bed.id, otherCell);
     await capture('multiblock-10-bed-selected-through-second-cell');
     await click('building-demolish');
-    await wait(s => buildingBy(s,bed.id) && s.colony.jobs.some(j => j.type === 'demolish' && j.targetId === bed.id));
+    await wait(s => buildingBy(s,bed.id)?.pendingDemolition && s.colony.jobs.some(j => j.type === 'demolish' && j.targetId === bed.id));
+    await clearMapUi();
+    await capture('clear-rotated-bed-pending-red');
     await speed(6);
     const after = await advanceUntil(s => !buildingBy(s, bed.id));
     await speed(0);
-    assert.equal(after.colony.items.filter(item => item.resource === 'building:bed' && item.x === bed.x && item.z === bed.z).length, 1);
+    assert.ok(!after.colony.items.some(item => item.resource === 'building:bed'));
+    assert.equal(after.colony.resources.plank,state.colony.resources.plank+Math.floor(bed.paidCost.plank*.8));
+    assert.equal(after.colony.resources.cloth,state.colony.resources.cloth+Math.floor(bed.paidCost.cloth*.8));
     assert.ok(!after.colony.jobs.some((j) => j.targetId === bed.id));
     await inspect();
     assert.ok(await hoverGround(bed.x, bed.z, bed.y));
     assert.ok(await hoverGround(otherCell[0], otherCell[2], bed.y));
     await capture('multiblock-11-whole-bed-demolished-both-cells-clear');
   });
-  await play.step('door-upper-half-demolishes-both-parts-and-drops-one-door', async () => {
-    const door = buildingBy(await read(), doorId);
+  await play.step('door-upper-half-demolishes-both-parts-and-recovers-wood', async () => {
+    const before = await read(), door = buildingBy(before, doorId);
     await chooseTool('plan', 'tool-clear', 'clear');
     const hover = await hoverPart(door.id, [door.x, door.y + 1, door.z]);
     await play.mouse.click(hover.point);
-    await wait(s => buildingBy(s,door.id) && s.colony.jobs.some(j => j.type === 'demolish' && j.targetId === door.id));
+    await wait(s => buildingBy(s,door.id)?.pendingDemolition && s.colony.jobs.some(j => j.type === 'demolish' && j.targetId === door.id));
+    await inspect();
+    await capture('clear-upper-door-pending-red');
     await speed(6);
     const after = await advanceUntil(s => !buildingBy(s, door.id));
     await speed(0);
-    assert.equal(after.colony.items.filter(item => item.resource === 'building:door' && item.x === door.x && item.z === door.z).length, 1);
+    assert.ok(!after.colony.items.some(item => item.resource === 'building:door'));
+    assert.equal(after.colony.resources.wood,before.colony.resources.wood+Math.floor(door.paidCost.wood*.8));
     assert.ok(!after.colony.jobs.some((job) => job.targetId === door.id));
     await inspect();
     assert.ok(await hoverGround(door.x, door.z, door.y), 'Removing the upper half must remove the entire door.');
@@ -317,6 +325,6 @@ export default async function multiblockPlaythrough(play) {
   });
   return { requirements: ['four-bed-rotations', 'button-and-keyboard-rotation', 'two-cell-bed-blueprints', 'two-high-door-blueprint',
     'resident-construction', 'upper-door-part-selection', 'door-open-close', 'map-door-interaction', 'save-load-reload-rotation-parts-open-state',
-    'second-bed-cell-selection', 'whole-bed-demolition', 'whole-door-demolition-from-upper-half', 'single-facility-drop', 'rotation-toolbar-two-viewports'],
+    'second-bed-cell-selection', 'whole-bed-demolition', 'whole-door-demolition-from-upper-half', 'materials-recycled-once', 'rotation-toolbar-two-viewports'],
   beds, doorId, remainingBeds: (await read()).colony.buildings.filter((b) => beds.includes(b.id)).length };
 }
