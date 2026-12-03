@@ -89,7 +89,8 @@ export function mountZoneMarquee(shell:HTMLElement, send:(action:string,data:Rec
       anchorHeight=height;
       const invalid=next.filter(face=>face.blocked).length;
       selectionHint=tool==='chop' ? `已选 ${next.length} 棵树 · 松开左键安排伐木` :
-        invalid ? `已选 ${next.length} 格 · ${invalid} 格禁止规划` : pastureHint??`已选 ${next.length} 格 · 松开左键提交`;
+        invalid ? `已选 ${next.length} 格 · ${invalid} 格禁止规划 · 整次不会提交` :
+          `已选 ${next.length} 格 · ${pastureHint??'松开左键提交'}`;
       if(height!==undefined)selectionHint+=` · 起点标高 ${height}`;
       draw();
     },

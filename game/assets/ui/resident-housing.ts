@@ -1,6 +1,7 @@
 import type { ColonySnapshot, MerchantId, Position } from '../colony/contracts.ts';
 import { SPECIALISTS, housingToolResident } from '../colony/specialist-catalog.ts';
 import { mapProjection } from '../voxel/zone-selection.ts';
+import { arrivalHint, merchantLocator } from './market-calendar.ts';
 
 export type HousingCamera = {eye:Position; target:Position; distance:number; overhead:boolean; mode?:'god'|'character'};
 const colors:Record<MerchantId,string>={guide:'#527643',chef:'#9b572e',tailor:'#775782',cheesemaker:'#876b28',blacksmith:'#4c687b'};
@@ -14,9 +15,10 @@ function address(c:ColonySnapshot,id:MerchantId){
   return flag?`住所 (${Math.floor(flag[0])}, ${Math.floor(flag[2])})`:'原住所';
 }
 
-export function residentWindow(doc:Document, refresh:()=>void, arrange:(id:MerchantId)=>void){
+export function residentWindow(doc:Document, refresh:()=>void, arrange:(id:MerchantId)=>void, locate:(id:MerchantId)=>void, canUseMap:()=>boolean){
   let selected:MerchantId='guide';
   return (c:ColonySnapshot,root:HTMLElement)=>{
+    const onMap = canUseMap();
     for(const id of ['guide',...c.specialistMarket.merchants.map(m=>m.id)] as MerchantId[]){
       const h=home(c,id),row=doc.createElement('button');
       row.className='resident-entry';row.dataset.tenant=id;row.disabled=!h;
@@ -24,14 +26,27 @@ export function residentWindow(doc:Document, refresh:()=>void, arrange:(id:Merch
       const badge=doc.createElement('span'),title=doc.createElement('strong'),status=doc.createElement('span');
       badge.className='resident-swatch';badge.style.background=colors[id];badge.textContent='⚑';
       title.textContent=name(id);
-      status.textContent=!h?'未到镇':h.status==='camp'?'已到镇 · 待安排':'已入住 · '+address(c,id);
-      row.append(badge,title,status);row.onclick=()=>{selected=id;refresh();};root.append(row);
+      const merchant = c.specialistMarket.merchants.find(m=>m.id===id);
+      status.textContent=!h?merchant?.status==='scheduled'?'等待来镇':'未到镇':h.status==='camp'?'已到镇 · 待安排':'已入住 · '+address(c,id);
+      row.append(badge,title,status);row.onclick=()=>{selected=id;refresh();};
+      const entry=doc.createElement('div');entry.className='resident-list-item';entry.append(row);
+      if (h && onMap) entry.append(merchantLocator(doc,id,locate,'resident'));
+      else if (!h && merchant) {
+        const hint=doc.createElement('p');hint.className='resident-arrival-hint';hint.textContent=arrivalHint(merchant);
+        entry.append(hint);
+      }
+      root.append(entry);
     }
     const actions=doc.createElement('div'),summary=doc.createElement('span'),button=doc.createElement('button');
     actions.className='resident-actions';button.className='primary';button.textContent='安排入住';
-    button.disabled=!home(c,selected);button.onclick=()=>arrange(selected);
-    summary.textContent=`可分配住房 ${c.specialistMarket.availableRooms.length} 间`;
-    actions.append(summary,button);root.append(actions);
+    button.disabled=!onMap||!home(c,selected);button.onclick=()=>arrange(selected);
+    summary.textContent=`可分配住房 ${c.specialistMarket.availableRooms.length} 间`+(onMap?'':' · 切回上帝视角可在地图安排');
+    actions.append(summary,button);root.prepend(actions);
+    if (!c.specialistMarket.availableRooms.length) {
+      const hint=doc.createElement('p');hint.className='panel-note';
+      hint.textContent='还没有合格空房。用围墙围出房间，摆好床和餐桌，并确保门内外都能通行。';
+      actions.after(hint);
+    }
   };
 }
 

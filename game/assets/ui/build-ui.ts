@@ -4,7 +4,9 @@ import { installOpeningMotion, revealWorld } from './opening-motion.ts';
 import { STOCK_NAMES, stockVolume } from '../colony/pasture.ts';
 import { mountZoneMarquee } from './zone-marquee.ts';
 import { renderMarketCalendar } from './market-calendar.ts';
-import { materialHud } from './task-materials.ts';
+import { materialHud, renderMaterialDetails } from './task-materials.ts';
+import { taskMaterials } from '../colony/task-materials.ts';
+import { planningHeightColor } from '../colony/planning-height.ts';
 import { createGuideShop } from './guide-shop.ts';
 import { residentMap, residentWindow, type HousingCamera } from './resident-housing.ts';
 import type { MerchantId } from '../colony/contracts.ts';
@@ -13,7 +15,7 @@ import { markLoadTimeline, type GameHost } from '@forgeax/engine/app';
 import { mountUi, type UiAsset, type UiInstance } from '@forgeax/engine/ui';
 import {
   BUILDING_DEFS, HAMMER, AXE, PICKAXE, JOB_NAMES, JOB_TYPES, PLAYER_DELIVERY_TARGET, PLAYER_SLOTS, SHELF_BAYS, STORAGE_QUARTERS,
-  coldEffect, premiumCount, coldSaleValue, RESOURCE_PRICES, CROP_DEFS, CROP_KINDS, CROP_SEEDS, CROP_TYPES, DEFAULT_CROP, DISH_TYPES, RESEARCH_DEFS, RESOURCE_NAMES, RESOURCE_TYPES, SCHEDULES, buildingItemKind, cropPlantingItem, cropForPlantingItem, inventorySpace, isCropSeed, isResource, isSupplyType, itemName, workPercent,
+  coldEffect, premiumCount, coldSaleValue, RESOURCE_PRICES, CROP_DEFS, CROP_KINDS, CROP_SEEDS, CROP_TYPES, DEFAULT_CROP, DISH_TYPES, RESEARCH_DEFS, RESOURCE_NAMES, RESOURCE_TYPES, SCHEDULES, buildingItemKind, cropPlantingItem, cropForPlantingItem, inventorySpace, isCropKind, isCropSeed, isResource, isSupplyType, itemName, workPercent,
   type ColonyCommand, type ColonySnapshot, type CropSeed, type CropType, type DishType, type ColonistView, type InventoryItem, type InventoryLocation, type PlayerInventorySlot, type Resource, type SupplyType, type MapToolMenu,
 } from '../colony/contracts.ts';
 import { buildingDimensions, buildingSealsRoom, connectionLabel, isManualDoor } from '../colony/buildings.ts';
@@ -161,6 +163,28 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     .extraction-label output{font-weight:700;font-variant-numeric:tabular-nums}
     .extraction-order input{width:100%;margin:0;accent-color:#467450;cursor:pointer}
     .extraction-order button{justify-self:start}
+    .material-details ul{list-style:none;padding:0;margin:6px 0 0;display:grid;gap:6px}
+    .material-details li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;padding:8px 10px;
+      border:1px solid var(--fx-homestead-line);border-radius:8px;background:#fffdf7}
+    .material-details li>strong{display:flex;align-items:center;gap:5px}
+    .material-details li>b{font-variant-numeric:tabular-nums}
+    .material-details li>span{grid-column:1/-1}
+    .material-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:5px}
+    .material-actions button{font-size:11px}
+    .planning-legend{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-bottom:6px;padding:7px 9px;
+      border:1px solid var(--fx-homestead-line);border-radius:8px;background:#fffdf7}
+    .plan-legend-key{display:inline-flex;align-items:center;gap:4px;font-size:11px}
+    .plan-legend-key i{display:grid;place-items:center;width:13px;height:13px;border:1px solid #28332246;border-radius:3px;font-style:normal}
+    .plan-legend-key.blocked i{background:#e4564dbb;color:#171010;font-weight:bold}
+    .selection-summary .panel-note{margin:2px 0}
+    .map-tool-return{flex:0 0 auto;padding:4px 7px;line-height:1.2;white-space:nowrap}
+    .market-ledger-entry + .market-ledger-entry{border-top:1px solid var(--fx-homestead-line);margin-top:6px;padding-top:6px}
+    .market-ledger-entry p,.resident-arrival-hint{font-size:11px}
+    .shell .resident-list-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 6px;margin-bottom:5px}
+    .shell .resident-list-item .resident-entry{min-width:0;margin:0;grid-column:1/-1}
+    .shell .resident-list-item:has(.merchant-locate) .resident-entry{grid-column:1}
+    .resident-arrival-hint{grid-column:1/-1;padding:0 6px 3px}
+    .merchant-locate{flex:0 0 auto;font-size:11px;white-space:nowrap}
   `));
   const help=get('help');
   const helpRows=[...help.querySelectorAll('.help-row')];
@@ -199,7 +223,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   const portrait = ui.resourceUrl('ui/guide-portrait.png');
   if (!portrait.ok) { ui.dispose(); throw portrait.error; }
   const guideShop = createGuideShop(doc, portrait.value, itemIcon, ()=>renderPanel(true), colonyCommand);
-  const updateMaterials = materialHud(shadow.querySelector<HTMLElement>('.shell')!, itemIcon);
+  const updateMaterials = materialHud(worldUi, itemIcon, () => jumpTo('logs', '#material-details-title'));
   get('vital-gold').before(itemIcon('silver', 'coin-icon'));
   get('vital-gold').parentElement!.title = '银币';
   const saySave = (text: string) => { get('save-status').textContent = text; get('quick-save').textContent = text; };
@@ -233,6 +257,11 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   const empty = (text: string) => make('p', 'empty-message', text);
   const clockText = (hour: number) => `${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.floor((hour % 1) * 60)).padStart(2, '0')}`;
   const costText = (cost: Partial<Record<Resource, number>>) => Object.entries(cost).map(([r, amount]) => `${RESOURCE_NAMES[r as Resource]} ${amount}`).join(' · ');
+  const buildShortage = (def: typeof BUILDING_DEFS[keyof typeof BUILDING_DEFS], c: ColonySnapshot) =>
+    costText(Object.fromEntries(Object.entries(def.cost).flatMap(([key, n]) => {
+      const missing = n - c.resources[key as Resource];
+      return missing > 0 ? [[key, missing]] : [];
+    })));
   const terrainControls = make('div', 'terrain-controls');
   const terrainFields = make('div', 'terrain-fields');
   const numberField = (labelText: string, id: string, value: number) => {
@@ -256,8 +285,9 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   const buildControls = make('div', 'building-controls');
   const buildOrientation = make('strong'); buildOrientation.dataset.testid = 'build-orientation';
   const buildFootprint = make('span'); buildFootprint.dataset.testid = 'build-footprint';
+  const buildReadiness = make('span'); buildReadiness.dataset.testid = 'build-readiness';
   const rotateBuild = withArt(button('旋转 90° · R', 'build-rotate'), '05_refresh'); rotateBuild.dataset.voxelAction = 'rotateBuild';
-  const buildSummary = make('div', 'building-summary'); buildSummary.append(buildOrientation, buildFootprint);
+  const buildSummary = make('div', 'building-summary'); buildSummary.append(buildOrientation, buildFootprint, buildReadiness);
   buildControls.append(buildSummary, rotateBuild);
   const orientationText = (rotation = 0) => `${rotation * 90}°`;
   function syncBuildControls() {
@@ -267,6 +297,13 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     buildOrientation.textContent = `${def?.name ?? '建筑'} · 朝向 ${orientationText(rotation)}` +
       (kind && state?.previewConnection ? ' · '+connectionLabel(kind,state.previewConnection.connections) : '');
     buildFootprint.textContent = dimensions ? `占地 ${dimensions.w} × ${dimensions.d} 格 · 高 ${dimensions.h} 格` : '选择建筑后可旋转放置';
+    const colony = state?.colony;
+    const shortage = def && colony ? buildShortage(def, colony) : '';
+    buildReadiness.hidden = !def;
+    buildReadiness.textContent = [
+      state?.buildHeight == null ? '地基采用落点标高' : `地基标高 ${state.buildHeight}`,
+      shortage ? `缺 ${shortage}，下蓝图后等待补料` : '材料齐备',
+    ].join(' · ');
     rotateBuild.disabled = !def;
     const floating = get('build-toolbar'), inBuild = panel === 'build' && !get('workspace').hidden;
     floating.hidden = inBuild || !def || (state?.camera?.mode ?? 'god') !== 'god' || !!panel || !get('settings').hidden || !get('help').hidden || !get('inspector').hidden;
@@ -379,6 +416,13 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   workspaceResize.observe(workspaceDock);
   releases.push(() => workspaceResize.disconnect());
 
+  const mapReturn = button('', 'map-tool-return');
+  mapReturn.className = 'map-tool-return';
+  mapReturn.dataset.interactive = '';
+  mapReturn.title = '结束当前地图操作 · Esc';
+  mapReturn.hidden = true;
+  mapReturn.onclick = () => send('cancel-map-tool');
+  get('quick-save').before(mapReturn);
   for (const el of shadow.querySelectorAll<HTMLElement>('[data-interactive]')) {
     on(el, 'pointerenter', () => send('hover', { value: true }));
     on(el, 'pointerleave', syncHover);
@@ -402,7 +446,12 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
         : tool === 'place-chest' ? `木箱 · 左键放置${placementHint}` : hints[tool] ?? '点击地图执行当前规划';
     if(tool==='build:extractionStation')get('tool-hint').textContent=state?.depositHint??'采集站 · 在石料点或铁矿点选择一格';
     if(tool.startsWith('house:'))get('tool-hint').textContent='左键插旗 · 右键或 Esc 取消';
-    if (mapToolSession?.menu === 'plan' && tool !== 'inspect') get('tool-hint').append(' · 右键或 Esc 返回规划面板');
+    const returnMenu = tool === 'inspect' ? null : mapToolSession?.menu;
+    mapReturn.hidden = !returnMenu;
+    if (returnMenu) {
+      if (returnMenu === 'plan') get('tool-hint').append(' · 右键或 Esc 返回规划面板');
+      mapReturn.textContent = '返回' + {build:'建造',plan:'规划',residents:'住户'}[returnMenu];
+    }
     syncTerrainControls();
   };
   const chooseTool = (tool: string, menu?: MapToolMenu) => {
@@ -468,7 +517,19 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     guideShop.open(id);
     openPanel('guide',false);
   }
-  const renderResidents=residentWindow(doc,()=>renderPanel(true),id=>startMapTool('residents','house:'+id));
+  function jumpTo(next: string, selector: string) {
+    openPanel(next, false);
+    const content = get('panel-content');
+    const target = content.querySelector<HTMLElement>(selector);
+    if (target) content.scrollTop += target.getBoundingClientRect().top - content.getBoundingClientRect().top - 6;
+    if (target && !target.matches(':disabled')) target.focus({preventScroll:true});
+  }
+  function locateMerchant(id: MerchantId) {
+    openPanel('', false);
+    send('focus-merchant', { id });
+  }
+  const godView = () => state?.camera?.mode !== 'character';
+  const renderResidents=residentWindow(doc,()=>renderPanel(true),id=>startMapTool('residents','house:'+id),locateMerchant,godView);
 
   function syncPanelNavigation() {
     const group = PANEL_GROUPS.find(g => g.pages.some(([id]) => id === panel));
@@ -496,7 +557,16 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       const place = withArt(button('进入放置', 'enter-building-placement', undefined, 'primary'), '09_confirm');
       place.disabled = !!selection.research && !c.research.completed.includes(selection.research);
       place.addEventListener('click', () => { startMapTool('build', selection.id === 'chest' ? 'place-chest' : 'build:' + selection.id); });
-      selected.append(note('已选中：' + selection.name), place); root.append(selected);
+      const {w,d,h} = buildingDimensions(selection.id, selection.id === 'chest' ? 0 : state?.buildRotation ?? 0);
+      const shortage = buildShortage(selection,c);
+      const summary = make('div','selection-summary');
+      summary.append(make('strong','',selection.name),
+        note(`占地 ${w} × ${d} 格 · 高 ${h} 格 · ${selection.id === 'chest' ? '落点标高 · 即时放置' : state?.buildHeight == null ? '自动地基' : '地基标高 '+state.buildHeight}`),
+        note(costText(selection.cost) || '无需材料'));
+      if (place.disabled) summary.append(note(`需研究：${RESEARCH_DEFS[selection.research!].name}`));
+      else if (shortage) summary.append(make('p','thought bad',
+        `缺 ${shortage} · ${selection.id === 'chest' ? '补齐后才能放置' : '可先放蓝图，补齐后施工'}`));
+      selected.append(summary, place); root.append(selected);
     }
     const actions = make('div', 'building-tool-actions');
     actions.append(withArt(toolButton('查看物体', 'inspect', 'tool-inspect'), '06_target'), toolButton('↔ 开关门', 'interact', 'tool-interact'), toolButton('⌫ 清除', 'clear', 'tool-clear', 'danger'));
@@ -569,7 +639,17 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     }
   }
   function renderPlan(c: ColonySnapshot, root: HTMLElement) {
-    root.append(note('按下处的标高为原色，低处更深，高处更浅。红叉表示禁止规划。松开左键提交后可继续规划，按右键或 Esc 返回此面板。'));
+    const legend = make('div', 'planning-legend');
+    legend.dataset.testid = 'planning-legend';
+    legend.append(make('strong','','框选图例'));
+    for (const [delta, label] of [[-2,'较低'],[0,'起点标高'],[2,'较高']] as const) {
+      const key = make('span','plan-legend-key',label), swatch = make('i');
+      swatch.style.backgroundColor = planningHeightColor('farm',delta).hex;
+      key.prepend(swatch); legend.append(key);
+    }
+    const blocked = make('span','plan-legend-key blocked','禁止规划');
+    blocked.prepend(make('i','','×')); legend.append(blocked);
+    root.append(legend,note('以农田颜色为例。农田、仓储或牧场框选含红叉时，整次不会提交。'));
     root.append(terrainControls); syncTerrainControls();
     const grid = make('div', 'planning-tools');
     const entries = [
@@ -725,6 +805,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       const list = make('div', 'row-list');
       for (const recipe of RECIPES.filter(recipe => recipe.job === category)) {
         const row = make('div', 'production-row'), main = make('div', 'row-main');
+        row.dataset.testid = `recipe-${recipe.output}`; row.tabIndex = -1;
         const name = RESOURCE_NAMES[recipe.output];
         const locked = recipe.requires && !c.research.completed.includes(recipe.requires);
         const unavailable = !recipe.station || !stationKinds.has(recipe.station);
@@ -787,7 +868,30 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const todo = make('section', 'detail-section');
     todo.append(make('h3', '', '待办'));
     for (const [name, done] of homeGoals(c)) todo.append(make('p', 'goal' + (done ? ' done' : ''), (done ? '已完成 · ' : '待完成 · ') + name));
-    root.append(todo, make('h3', '', '家园日记'));
+    root.append(todo);
+    renderMaterialDetails(root,c,itemIcon,(item,hasLoose,needsSupply)=>{
+      if (!godView()) return;
+      const actions = [];
+      if (hasLoose) actions.push({label:'定位地面物资',run:()=>{
+        openPanel('',false); send('focus-pile',{resource:item,sharedOnly:true});
+      }});
+      if (!needsSupply) return actions;
+      if (recipeFor(item)?.station) {
+        actions.push({label:'查看配方',run:()=>jumpTo('production',`[data-testid="recipe-${item}"]`)});
+      } else if (item === 'wood' || isCropKind(item) || item === 'egg' || item === 'milk' || item === 'wool') {
+        const tool = item === 'wood' ? 'tool-chop' : isCropKind(item) ? 'tool-zone-farm' : 'tool-zone-pasture';
+        actions.push({label:'查看规划',run:()=>jumpTo('plan',`[data-testid="${tool}"]`)});
+      } else if (isCropSeed(item)) {
+        actions.push({label:'定位向导',run:()=>locateMerchant('guide')});
+      } else if ((item === 'stone' || item === 'pigIron') && !c.buildings.some(b=>b.kind==='extractionStation' && b.mining?.resource===item
+          && b.mining.remaining>0 && !c.jobs.some(j=>j.type==='demolish' && j.targetId===b.id))) {
+        actions.push({label:'查看采集站',run:()=>{
+          selectedBuild='extractionStation';buildCategory='production';jumpTo('build','.selected-build');
+        }});
+      }
+      return actions;
+    });
+    root.append(make('h3', '', '家园日记'));
     root.append(note(`工作完成 ${c.metrics.jobsCompleted} · 建成 ${c.metrics.built} · 收获 ${c.metrics.harvested} · 搬运 ${c.metrics.hauled} · 烹饪 ${c.metrics.cooked} · 治疗 ${c.metrics.treated}`));
     if (!c.events.length) { root.append(empty('家园的故事刚刚开始。')); return; }
     for (const event of [...c.events].reverse().slice(0, 35)) { const row = make('div', `event${event.type === 'health' ? ' warn' : ''}`); row.append(make('span', 'event-time', `第 ${event.day} 天 ${clockText(event.hour)}`), make('span', '', event.text)); root.append(row); }
@@ -1481,10 +1585,11 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const c = state.colony;
     const follower = panel === 'followerBag' ? c?.colonists.find(p => p.id === followerPanelId) : undefined;
     const stamp = JSON.stringify(panel === 'guide' ? [panel,c?.resources,c?.day,c?.guideHousing.status,c?.guideHousing.quality,c?.specialistMarket.availableRooms,c?.specialistMarket.events,c?.specialistMarket.merchants.map(m=>[m.id,m.housing?.status,m.housing?.quality]),c?.warehouseStacks.map(s=>s.premium),c?.jobs.filter(j=>j.guideSale),c?.events[0],c?.events.at(-1)]
-      : panel === 'residents' ? [panel,c?.guideHousing.roomId,c?.specialistMarket.flags,c?.specialistMarket.availableRooms.length,
-          c?.specialistMarket.merchants.map(m=>[m.status,m.housing?.roomId])]
-      : panel === 'calendar' ? [panel, c?.day, c?.guideHousing.status, c?.specialistMarket.events,
+      : panel === 'residents' ? [panel,state.camera?.mode,c?.guideHousing.status,c?.guideHousing.roomId,c?.specialistMarket.flags,c?.specialistMarket.availableRooms.length,
+          c?.specialistMarket.merchants.map(m=>[m.id,m.status,m.sold,m.arrivalDay,m.housing?.status,m.housing?.roomId])]
+      : panel === 'calendar' ? [panel,state.camera?.mode,c?.day,c?.guideHousing.status,c?.specialistMarket.events,
         c?.specialistMarket.merchants.map(m => [m.id, m.sold, m.status, m.arrivalDay, m.housing?.status])]
+      : panel === 'logs' ? [panel,state.camera?.mode,c && [homeGoals(c),taskMaterials(c),c.metrics,c.events.at(-1)?.id]]
       : panel === 'chest' ? [panel, c?.day, c?.chests.find(chest => chest.id === chestPanelId), state.player?.bag,
         c?.jobs.find(job=>job.type==='demolish'&&job.targetId===chestPanelId)?.id]
       : panel === 'followerBag' ? [panel, c?.day, follower && [follower.id, follower.name, follower.task, follower.jobId,
@@ -1503,7 +1608,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     if (!c) { root.append(empty('正在等待居民与世界数据…')); return; }
     if (panel === 'calendar') {
       get('panel-title').textContent = '集市日历';
-      renderMarketCalendar(c, root);
+      renderMarketCalendar(c,root,godView()?locateMerchant:undefined,()=>openPanel('residents',false));
       root.scrollTop = scrollTop;
       return;
     }

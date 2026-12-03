@@ -644,8 +644,17 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           }
 
           if (c.action === 'toggle-view') toggleView(true);
+          if (c.action === 'focus-merchant') {
+            const merchant = townMerchants(colonyState).find(m => m.npcId === c.id);
+            if (viewMode === 'god' && merchant) {
+              focusTarget = colony.merchantPosition(merchant.npcId);
+              const name = merchant.npcId === 'guide' ? '向导' : SPECIALISTS[merchant.npcId].name;
+              status = `已定位${name} · 右键${merchant.status === 'housed' ? '交易' : '安排住所'}`;
+            } else status = viewMode !== 'god' ? '切回上帝视角后可定位商人' : '商人尚未到镇';
+            refreshState = true;
+          }
           if (c.action === 'focus-chest' || c.action === 'focus-pile') {
-            const site = c.action === 'focus-chest' ? colonyState.chests.find(chest => chest.id === c.id) : colonyState.items.find(item => item.resource === c.resource && item.amount > 0);
+            const site = c.action === 'focus-chest' ? colonyState.chests.find(chest => chest.id === c.id) : colonyState.items.find(item => item.resource === c.resource && item.amount > 0 && (!c.sharedOnly || !item.playerOnly));
             if (site && viewMode === 'god') {
               focusTarget = [site.x + 0.5, target[1], site.z + 0.5]; status = c.action === 'focus-chest' ? '镜头已对准木箱' : '镜头已对准地面物资';
             } else status = '在上帝视角定位现存物资';

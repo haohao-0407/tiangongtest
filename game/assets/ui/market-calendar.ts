@@ -1,7 +1,25 @@
-import { RESOURCE_NAMES, type ColonySnapshot } from '../colony/contracts.ts';
+import { RESOURCE_NAMES, type ColonySnapshot, type MerchantId, type SpecialistMerchantView } from '../colony/contracts.ts';
 import { SPECIALISTS, SPECIALIST_MARKET_RULES as rules } from '../colony/specialist-catalog.ts';
 
-export function renderMarketCalendar(c: ColonySnapshot, root: HTMLElement) {
+export function arrivalHint(merchant: SpecialistMerchantView) {
+  const def = SPECIALISTS[merchant.id];
+  if (merchant.status === 'scheduled' && merchant.arrivalDay != null) return `预计第 ${merchant.arrivalDay} 天来镇`;
+  const items = def.unlockItems.map(item=>RESOURCE_NAMES[item]).join('、');
+  return `交货 ${merchant.sold} / ${def.unlockQuantity} 件 · 向已入住的向导出售${items}，以实际交货计`;
+}
+
+export function merchantLocator(doc: Document, id: MerchantId, locate: (id: MerchantId) => void, scope: 'market' | 'resident') {
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'merchant-locate';
+  button.dataset.testid = `${scope}-locate-${id}`;
+  button.textContent = '地图定位';
+  button.setAttribute('aria-label', '地图定位' + (id === 'guide' ? '向导' : SPECIALISTS[id].name));
+  button.onclick = () => locate(id);
+  return button;
+}
+
+export function renderMarketCalendar(c: ColonySnapshot, root: HTMLElement, locate: ((id: MerchantId) => void) | undefined, showResidents: () => void) {
   const doc = root.ownerDocument;
   function add(parent: HTMLElement, tag: string, className: string, text?: string) {
     const el = doc.createElement(tag);
@@ -38,21 +56,32 @@ export function renderMarketCalendar(c: ColonySnapshot, root: HTMLElement) {
     add(heading, 'span', 'market-stage', stage);
     add(card, 'p', '', `${def.name}收购${RESOURCE_NAMES[e.item]} · 基础回收价 ×${rules.requestFactor} · 剩余 ${e.remaining} / ${e.limit} 份`);
     add(card, 'small', '', `第 ${e.announcedDay} 天公布 · 第 ${e.startDay} 天至第 ${e.endDay} 天`);
-    if (!ended && merchants.find(m => m.id === e.merchantId)?.housing?.status !== 'housed')
+    if (!ended && merchants.find(m => m.id === e.merchantId)?.housing?.status !== 'housed') {
       add(card, 'small', '', '住所待安排，暂时无法接单');
+      const open = doc.createElement('button');
+      open.type = 'button'; open.textContent = '查看住户'; open.onclick = showResidents;
+      card.append(open);
+    }
   }
   add(root, 'h3', 'market-heading', '来镇消息');
   const homes = add(root, 'div', 'market-homes');
-  add(homes, 'p', '', `向导 · 开局已来镇 · ${c.guideHousing.status === 'housed' ? '已安家' : '待安排住所'}`);
-  for (const m of merchants.filter(m => m.status !== 'locked' && m.arrivalDay !== null && m.arrivalDay <= c.day)) {
-    add(homes, 'p', '', `${SPECIALISTS[m.id].name} · 第 ${m.arrivalDay} 天搬来 · ${m.housing?.status === 'housed' ? '已安家' : '待安排住所'}`);
+  add(root, 'p', 'panel-note', locate ? '定位后可右键商人。安家后可交易，未安家可安排住房。' : '靠近商人后右键交谈，切回上帝视角可在地图定位。');
+  const addHome = (id: MerchantId, title: string) => {
+    const row = add(homes, 'div', 'market-line');
+    add(row, 'span', '', title);
+    if (locate) row.append(merchantLocator(doc,id,locate,'market'));
+  };
+  addHome('guide', `向导 · 开局已来镇 · ${c.guideHousing.status === 'housed' ? '已安家' : '待安排住所'}`);
+  for (const m of merchants.filter(m => m.status === 'arrived' && m.housing)) {
+    addHome(m.id, `${SPECIALISTS[m.id].name} · 第 ${m.arrivalDay} 天搬来 · ${m.housing?.status === 'housed' ? '已安家' : '待安排住所'}`);
   }
   add(root, 'h3', 'market-heading', '我的交货记录');
   const ledger = add(root, 'div', 'market-ledger');
   for (const m of merchants) {
     const def = SPECIALISTS[m.id];
-    const entry = add(ledger, 'div', 'market-line');
-    add(entry, 'span', '', def.unlockItems.map(item => RESOURCE_NAMES[item]).join('、'));
-    add(entry, 'strong', '', `${m.sold} / ${def.unlockQuantity} 件`);
+    const entry = add(ledger, 'div', 'market-ledger-entry');
+    entry.dataset.merchantProgress = m.id;
+    add(entry, 'strong', '', def.name);
+    add(entry, 'p', '', m.status==='arrived' ? `已来镇 · 已交货 ${m.sold} 件` : arrivalHint(m));
   }
 }
