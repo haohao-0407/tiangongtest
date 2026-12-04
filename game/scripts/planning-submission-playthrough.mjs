@@ -65,8 +65,9 @@ export default async function planningSubmission(play) {
     if (activate) await activate();
     else await control(id ?? 'tool-' + tool.replace(':', '-')).click();
     await panel.waitFor({ state: 'hidden' });
+    const overhead = tool.startsWith('zone:') || tool === 'chop';
     const { camera } = await wait(s => s.tool === tool && s.planningGridVisible
-      && s.camera.overhead === (tool !== 'level') && (s.camera.eye[0] === s.camera.target[0]) === s.camera.overhead);
+      && s.camera.overhead === overhead && (s.camera.eye[0] === s.camera.target[0]) === overhead);
     const { width, height } = page.viewportSize();
     const tanHalfFov = Math.tan(Math.PI / 8);
     const span = 2 * camera.distance * tanHalfFov;
@@ -382,5 +383,36 @@ export default async function planningSubmission(play) {
     await page.locator('#panel-close').click();
     await wait(s => !s.planningGridVisible);
     assert.ok((await play.screenshot('planning-submission-after-reload')).rendered);
+  });
+
+  await play.step('番茄单格提交与地图清除整地', async () => {
+    const point = await select('zone:farm', undefined, async () => {
+      await control('tool-zone-farm').click();
+      await control('farm-crop-tomato').click();
+    });
+    await freezeFrames(async () => {
+      await play.mouse.click(point(15.5, 28.5));
+      const placed = await advance(.07);
+      checkWave(placed, 1, 'farm', 1);
+      const plot = placed.colony.zones.find(zone => zone.kind === 'farm' && zone.x === 15 && zone.z === 28);
+      assert.deepEqual([plot?.crop, plot?.cells], ['tomato', [[15, 28]]]);
+      await shot('farm-tomato-single-cell');
+      await advance(.25);
+    });
+    await toPlan();
+    const clear = await select('clear', 'tool-clear');
+    const pointToClear = clear(25.5, 11.5);
+    await play.mouse.move(pointToClear);
+    const before = await wait(s => s.hoverCell?.[0] === 25 && s.hoverCell?.[2] === 11);
+    const plan = before.colony.terrainPlans.find(p => p.state !== 'completed' && p.cells.some(([x, z]) => x === 25 && z === 11));
+    assert.ok(plan);
+    await play.mouse.click(pointToClear);
+    const cancelled = await wait(s => !s.colony.terrainPlans.some(p => p.id === plan.id));
+    assert.equal(cancelled.hoverCell?.[1], before.hoverCell[1]);
+    await shot('terrain-cancel-via-map-clear');
+    await toPlan();
+    await page.locator('#panel-close').click();
+    await wait(s => !s.planningGridVisible);
+    await page.locator('canvas.rail-motion').first().waitFor({ state: 'detached' });
   });
 }

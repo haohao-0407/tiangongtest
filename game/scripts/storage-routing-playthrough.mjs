@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {tsImport} from 'tsx/esm/api';
 import {createFacadeTerrainFixture} from './facade-playthrough.mjs';
-import {enterWorld, openGameMenu, reloadWorld} from './enter-world.mjs';
+import {enterWorld, openGameMenu, reloadWorld, setGameSpeed} from './enter-world.mjs';
 
 export default async function storageRouting(play) {
   const {VoxelWorld}=await tsImport('../assets/voxel/model.ts', import.meta.url);
@@ -33,7 +33,6 @@ export default async function storageRouting(play) {
   await play.page.evaluate(({key,data})=>localStorage.setItem(key,JSON.stringify(data)),{key,data:{version:2,voxel:world.serialize(),colony:sim.serialize()}});
   await reloadWorld(play);
   const restored=await play.waitFor(s=>s.colony?.speed===0 && s.colony.resources.milk===125,{read});
-  const btn=id=>play.page.locator('[data-testid="'+id+'"]');
   assert.equal(restored.colony.zones.find(z=>z.id==='food-corner')?.storageClass,'food');
   assert.equal(restored.colony.zones.find(z=>z.id==='general-corner')?.storageClass??'general','general');
   await openGameMenu(play,'plan');
@@ -42,7 +41,7 @@ export default async function storageRouting(play) {
   assert.equal(await contents.locator('[data-testid^="storage-class-"]').count(),0);
   await play.page.screenshot({path:out+'01-planning-panel.png',timeout:20000});
   await play.page.locator('#panel-close').click();
-  await btn('speed-1').click();
+  await setGameSpeed(play,1);
   const record=[];
   for(let i=0;i<160;i++){
     const {colony:c}=await play.advance(.5,{read,stepSeconds:.1});
@@ -60,8 +59,8 @@ export default async function storageRouting(play) {
   }
   assert.equal(record.at(-1)?.total,133);
   assert.ok(record.some(p=>p.total===125&&p.held===3)&&record.some(p=>p.total===128));
-  await btn('speed-0').click();
-  await btn('menu-warehouse').click();
+  await setGameSpeed(play,0);
+  await openGameMenu(play,'warehouse');
   await play.page.screenshot({path:out+'02-warehouse.png',timeout:20000});
   writeFileSync(out+'inventory.json',JSON.stringify(record,null,2));
 }

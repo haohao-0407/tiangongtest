@@ -1323,7 +1323,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
         else if (kind==='shelf' && (!stacks.length || matched.length)) {
           setInventoryTarget(cell,location);
           if (matched.length) {
-            const contents = make('div','shelf-cell-items');
+            const contents = make('div',matched.length>1 ? 'shelf-cell-items multiple' : 'shelf-cell-items');
             for (const stack of matched) {
               const item = make('div','shelf-cell-item');
               bindInventoryCell(item,stack,location,location);

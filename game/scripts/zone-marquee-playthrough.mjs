@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {tsImport} from 'tsx/esm/api';
 import {createFacadeTerrainFixture} from './facade-playthrough.mjs';
-import {enterWorld, openGameMenu} from './enter-world.mjs';
+import {enterWorld, openGameMenu, setGameSpeed} from './enter-world.mjs';
 
 export default async function zones(play){
   const {VoxelWorld}=await tsImport('../assets/voxel/model.ts',import.meta.url);
@@ -114,7 +114,8 @@ export default async function zones(play){
   await page.locator('#save-status').filter({hasText:'家园已载入'}).waitFor();
   await page.locator('#settings-close').click();
   await page.locator('#options-back').click();await page.locator('#pause-resume').click();
-  await click('speed-0');
+  await wait(s=>s.colony.speed===1);
+  await setGameSpeed(play,0);
   const restored=await wait(s=>s.colony.zones.length===4);
   assert.deepEqual(restored.colony.zones,single.colony.zones);
   await choose('farm');await snap('06-reloaded-zones');

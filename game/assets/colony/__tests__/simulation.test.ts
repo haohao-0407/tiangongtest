@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BLOCK, VoxelWorld } from '../../voxel/model.ts';
 import { BUILDING_DEFS, coldEffect, coldSaleValue, premiumCount, ColonySimulation, CROP_KINDS, CROP_SEEDS, DAY_SECONDS, HAMMER, JOB_TYPES, PLAYER_DELIVERY_TARGET, RESOURCE_TYPES, SUPPLY_TYPES, TOOL_KINDS } from '../simulation.ts';
+import type { ColonySnapshot } from '../contracts.ts';
 
 function setup(seed='colony-test') {
   const world = VoxelWorld.deserialize(JSON.stringify({ version: 1, generatorVersion: 1, seed, size: [48,24,48], edits: [] }));
@@ -77,6 +78,64 @@ describe('peaceful colony and fixed-step persistence',()=>{
     expect(restored.snapshot().resources.milk).toBe(0);
     expect(restored.snapshot().resources.egg).toBe(10);
     expect(restored.snapshot().chests[0]!.slots[0]).toEqual({ resource: 'milk', count: 10 });
+  });
+  it('reclassifies a chest in place and debits the actual slots when stock is taken',()=>{
+    const {sim}=setup();
+    const save=raw(sim) as Pick<ColonySnapshot,'buildings'|'resources'|'warehouseStacks'>;
+    const chest=save.buildings.find(b=>b.kind==='chest')!;
+    chest.storage![0]={resource:'milk',count:8,premium:{day:1,count:2}};
+    save.warehouseStacks=save.warehouseStacks.filter(stack=>stack.resource!=='milk');
+    save.resources.milk=0;
+    sim.load(save);
+    chooseFirst(sim);
+    const set=(value:string)=>sim.command({action:'storageClass',id:chest.id,value});
+    const slot=()=>sim.snapshot().chests.find(box=>box.id===chest.id)!.slots[0];
+    expect(sim.snapshot().chests[0]!.storageClass).toBeUndefined();
+    expect(set('food').ok).toBe(true);
+    expect(set('materials').ok).toBe(true);
+    expect(sim.snapshot().resources.milk).toBe(8);
+    expect(slot()).toEqual(chest.storage![0]);
+    expect(sim.transferInventory({kind:'warehouse'},{kind:'player',slot:8},'milk',3).ok).toBe(true);
+    expect(slot()).toEqual({resource:'milk',count:5});
+    expect(sim.snapshot().playerBag[8]).toMatchObject({resource:'milk',count:3,premium:{day:1,count:2}});
+    expect(set('independent').ok).toBe(true);
+    expect(sim.snapshot().resources.milk).toBe(0);
+    expect(slot()).toEqual({resource:'milk',count:5});
+    expect(set('general').ok).toBe(true);
+    sim.load(sim.serialize());
+    expect(sim.snapshot().chests[0]!.storageClass).toBe('general');
+    expect(sim.snapshot().resources.milk).toBe(5);
+    const broken=raw(sim); broken.resources.milk=4;
+    expect(()=>sim.load(broken)).toThrow();
+    expect(slot()).toEqual({resource:'milk',count:5});
+  });
+  it('moves items to and from an exact shelf slot without changing other stacks in the same bay',()=>{
+    const {sim}=setup();
+    const save=raw(sim) as Pick<ColonySnapshot,'buildings'|'resources'|'warehouseStacks'>;
+    const shelf=save.buildings.find(b=>b.kind==='shelf')!;
+    save.warehouseStacks=[
+      {shelfId:shelf.id,x:shelf.x,z:shelf.z,slot:0,resource:'cornSeed',count:30},
+      {shelfId:shelf.id,x:shelf.x,z:shelf.z,slot:0,resource:'wheatSeed',count:2},
+    ];
+    save.resources.cornSeed=30;
+    save.resources.wheatSeed=2;
+    sim.load(save);
+    chooseFirst(sim);
+    const from={kind:'shelf',id:shelf.id,slot:0} as const;
+    const bag={kind:'player',slot:8} as const;
+    const count=(item:string)=>sim.snapshot().warehouseStacks.find(s=>s.shelfId===shelf.id && s.resource===item)?.count;
+    expect(sim.command({action:'storageClass',id:shelf.id,value:'independent'}).ok).toBe(false);
+    expect(sim.transferInventory(from,bag,'wheatSeed',2).ok).toBe(true);
+    expect(sim.snapshot().resources.wheatSeed).toBe(0);
+    expect(count('cornSeed')).toBe(30);
+    expect(count('wheatSeed')).toBeUndefined();
+    expect(sim.transferInventory(bag,from,'wheatSeed',2).ok).toBe(true);
+    expect(sim.snapshot().resources.wheatSeed).toBe(2);
+    expect(sim.transferInventory({kind:'warehouse'},from,'wheatSeed',1).ok).toBe(false);
+    expect(sim.transferInventory({kind:'warehouse'},{...from,slot:1},'wood',1).ok).toBe(false);
+    sim.load(sim.serialize());
+    expect(count('cornSeed')).toBe(30);
+    expect(count('wheatSeed')).toBe(2);
   });
   it('pauses every simulation quantity and saves an exact restartable state',()=>{
     const{sim,world}=setup();run(sim,12.5);sim.command({action:'speed',value:0});
@@ -723,6 +782,24 @@ describe('resident needs and civilian production',()=>{
     expect(sim.snapshot().playerBag.some(slot=>slot?.resource===HAMMER)).toBe(false);
     sim.tick(.5,foot);
     expect(sim.snapshot().playerBag).toContainEqual({resource:HAMMER,count:1});
+  });
+  it('removes classified chest contents from the warehouse exactly once when demolished',()=>{
+    const {sim}=setup();
+    const chest=sim.snapshot().chests[0]!;
+    const slot={kind:'chest',id:chest.id,slot:0} as const;
+    expect(sim.transferInventory({kind:'warehouse'},slot,'milk',6).ok).toBe(true);
+    expect(sim.snapshot().resources.milk).toBe(4);
+    expect(sim.command({action:'storageClass',id:chest.id,value:'food'}).ok).toBe(true);
+    onlyJob(sim,'construct');
+    expect(sim.command({action:'demolish',id:chest.id}).ok).toBe(true);
+    sim.load(sim.serialize());
+    for (let i=0;i<240 && sim.snapshot().chests.length;i++) sim.tick(.25);
+    expect(sim.snapshot().chests).toEqual([]);
+    expect(sim.snapshot().resources.milk).toBe(4);
+    expect(sim.snapshot().items.filter(item=>item.resource==='milk')).toMatchObject([{amount:6,x:chest.x,z:chest.z}]);
+    sim.load(sim.serialize());
+    expect(sim.snapshot().resources.milk).toBe(4);
+    expect(sim.snapshot().items.filter(item=>item.resource==='milk').reduce((sum,item)=>sum+item.amount,0)).toBe(6);
   });
   it('shares one chop progress between the player and residents',()=>{
     const{sim,world}=setup();onlyJob(sim,'chop');

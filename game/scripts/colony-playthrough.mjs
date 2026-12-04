@@ -1,4 +1,4 @@
-import { enterWorld, reloadWorld, clickGameControl } from './enter-world.mjs';
+import { enterWorld, reloadWorld, clickGameControl, setGameSpeed } from './enter-world.mjs';
 import { returnToMap } from './return-to-map.mjs';
 import { stockConstructionFixture } from './construction-supplies.mjs';
 // Official owner-browser acceptance. Construction supplies are loaded with the test save.
@@ -35,7 +35,7 @@ export default async function colonyPlaythrough(play) {
     assert.equal(await panel.isVisible(), open, 'Settings panel must follow its player toggle.');
   };
   const speed = async (value) => {
-    await click(`speed-${value}`);
+    await setGameSpeed(play, value);
     return wait((state) => state.colony?.speed === value);
   };
   const advance = (seconds) => play.advance(seconds, { read: READ, stepSeconds: 0.05 });

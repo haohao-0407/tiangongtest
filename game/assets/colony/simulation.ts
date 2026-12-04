@@ -461,7 +461,8 @@ export class ColonySimulation {
     if (isBuilding && (from.kind === 'warehouse' || to.kind === 'warehouse')) return {ok:false,message:'设施物品可放进木箱或随从背包'};
     if (from.kind === 'warehouse' && to.kind === 'warehouse') return unavailable;
     if (from.kind === 'shelf' && to.kind === 'shelf' && from.id === to.id && from.slot === to.slot) return {ok:false,message:''};
-    const sourceShelf = from.kind === 'shelf' ? this.s.warehouseStacks.find(stack => stack.shelfId===from.id && stack.slot===from.slot && stack.resource===resource) : undefined;
+    const sourceShelf = from.kind === 'shelf' && typeof from.id==='string'
+      ? this.s.warehouseStacks.find(stack => stack.shelfId===from.id && stack.slot===from.slot && stack.resource===resource) : undefined;
     const countedSource = isResource(resource) && (sourceShelf || from.kind === 'chest' && this.warehouseChests().some(box=>box.id===from.id));
     if (countedSource && to.kind === 'warehouse') return {ok:false,message:'物资已在仓库中'};
     const sourceSlots = this.inventorySlots(from);
@@ -3957,7 +3958,6 @@ export class ColonySimulation {
       }
     }
     const occupied=new Set<string>();
-    for (const b of s.buildings) if (b.storageClass !== undefined && (b.kind !== 'shelf' || !isStorageClass(b.storageClass))) fail();
     for (const z of s.zones) if (z.storageClass !== undefined && (z.kind !== 'stockpile' || !isStorageClass(z.storageClass))) fail();
     for (const z of s.zones) if (z.anchorHeight !== undefined && !integer(z.anchorHeight,1,this.world.height)) fail();
     for(const b of s.buildings){

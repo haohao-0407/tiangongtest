@@ -20,7 +20,6 @@ export const PANEL_MOTION_STYLE = `
 .shell :is(.colony-sidebar,.colonist-list){scrollbar-width:thin;scrollbar-color:#a3aa91 transparent}
 /* Browser-only properties stay out of the engine's portable UI stylesheet. */
 .shell .shelf-cell-items{scrollbar-width:thin}
-.shell .shelf-cell-name{text-overflow:ellipsis}
 /* Keep the inspector thumb in its own gutter, inside the panel's rounded ends. */
 .shell #inspector{overflow-x:hidden;scrollbar-gutter:stable}
 @supports selector(::-webkit-scrollbar){

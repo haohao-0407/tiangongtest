@@ -1,4 +1,4 @@
-import { enterWorld, reloadWorld, clickGameControl } from './enter-world.mjs';
+import { enterWorld, reloadWorld, clickGameControl, setGameSpeed } from './enter-world.mjs';
 // Official owner-browser acceptance. Construction supplies are loaded with the test save.
 // pnpm exec forgeax project play scripts/terrain-playthrough.mjs --require-ui --json
 // Keep the default 1280x720,1280x600 viewports: the final gate checks both layouts.
@@ -42,7 +42,7 @@ export default async function terrainPlaythrough(play) {
     assert.ok(await control(probe).isVisible(), `${menu}: expected player control ${probe}`);
   };
   const speed = async (value) => {
-    await click(`speed-${value}`);
+    await setGameSpeed(play, value);
     return wait((state) => state.colony.speed === value);
   };
   const advanceUntil = async (predicate, { seconds = 60, chunk = 0.5, onSample } = {}) => {
