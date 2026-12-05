@@ -14,7 +14,7 @@ const SPECS = {
 };
 const INDEPENDENT_FENCE = 'playthrough-independent-fence';
 
-async function fixture() {
+async function fixture(releaseOnly) {
   const { VoxelWorld, BLOCK } = await tsImport('../assets/voxel/model.ts', import.meta.url);
   const { ColonySimulation } = await tsImport('../assets/colony/simulation.ts', import.meta.url);
   const width = 48, height = 24, depth = 48;
@@ -22,7 +22,8 @@ async function fixture() {
   const terrain = JSON.parse(base.serialize());
   terrain.trees = [];
   for (let y = 1; y < height; y++) for (let z = 17; z < 33; z++) for (let x = 15; x < 36; x++) {
-    const block = y >= GROUND ? BLOCK.Air : y === GROUND - 1 ? BLOCK.Grass : BLOCK.Dirt;
+    const pool = releaseOnly && x === 23 && z === 31 && y === GROUND;
+    const block = pool ? BLOCK.Water : y >= GROUND ? BLOCK.Air : y === GROUND - 1 ? BLOCK.Grass : BLOCK.Dirt;
     if (base.get(x, y, z) !== block) terrain.edits.push([x + width * (z + depth * y), block]);
   }
   const world = VoxelWorld.deserialize(JSON.stringify(terrain));
@@ -37,10 +38,15 @@ async function fixture() {
     const result = sim.command({ action: 'designate', kind: 'pasture', x, z, w, d });
     assert.ok(result.ok, result.message);
   }
+  if (releaseOnly) {
+    const planned = sim.command({ action: 'build', kind: 'wall', x: 26, z: 31, target: GROUND });
+    assert.ok(planned.ok, planned.message);
+  }
   const colony = sim.serialize();
   const [x, z, w, d] = SPECS.building;
   let mixed = 0;
   for (const building of colony.buildings) {
+    if (releaseOnly && building.kind === 'wall') continue;
     if (building.x >= x && building.x < x+w && building.z >= z && building.z < z+d) {
       if (mixed++ === 0) Object.assign(building, { reserved: { wood: 1 }, phase: 'constructing', progress: .25 });
       if (mixed !== 2 && mixed !== 3) continue;
@@ -53,12 +59,13 @@ async function fixture() {
 }
 
 /** @param {import('@forgeax/engine/devkit').PlayContext} play */
-export default async function pastureGrab(play) {
+export default async function pastureGrab(play, releaseOnly = false) {
+  releaseOnly = releaseOnly === true;
   const { mapProjection } = await tsImport('../assets/voxel/zone-selection.ts', import.meta.url);
   const { pastureUsed } = await tsImport('../assets/colony/pasture.ts', import.meta.url);
   const { BUILDING_DEFS } = await tsImport('../assets/colony/contracts.ts', import.meta.url);
   const { page } = play, { width, height } = page.viewportSize();
-  const file = await fixture();
+  const file = await fixture(releaseOnly);
   const read = () => play.state(READ);
   async function wait(predicate, timeoutMs = 12000) {
     for(let attempt=0;;attempt++) {
@@ -111,6 +118,8 @@ export default async function pastureGrab(play) {
 
   const bodyHeight = animal => ({ cow: .92, pig: .57, sheep: .68, chicken: .32 }[animal.kind] * (animal.young ? .62 : 1));
 
+  const cursor = () => page.locator('canvas').first().evaluate(canvas => getComputedStyle(canvas).cursor);
+
   async function grab(id, expected = 'wild') {
     const animal = pose(await read(), id);
     assert.equal(animal?.state, expected);
@@ -120,9 +129,11 @@ export default async function pastureGrab(play) {
     for (const [dx, dy, dz] of [[0, 0, 0], [0, -.1, 0], [0, .12, 0], [.1, 0, 0], [0, 0, .14], [0, 0, -.14]]) {
       await worldMove(animal.x+dx, animal.y+body+dy, animal.z+dz);
       await advance();
+      if (releaseOnly && await cursor() !== 'grab') continue;
       await page.mouse.down();
       const state = await advance();
       if (state.animalGrab?.id === id) {
+        if (releaseOnly) assert.equal(await cursor(), 'grabbing');
         assert.equal(pose(state, id).state, 'held');
         assert.ok(pose(state, id).y > animal.y + .65, 'pressing the animal lifts its visible model');
         return animal;
@@ -170,18 +181,148 @@ export default async function pastureGrab(play) {
   const sheep = initial.animalPoses.find(a => a.kind === 'sheep').id;
   const pig = initial.animalPoses.find(a => a.kind === 'pig' && !a.young).id;
   const chick = initial.animalPoses.find(a => a.kind === 'chicken' && a.young).id;
-  // Use the normal orbit control to see the one-tile floor over its perimeter.
-  for(let i=0;i<4&&(await read()).camera.pitch<=1.05;i++) {
-    await pixelMove([.68, .34]);
-    await advance();
-    await page.mouse.down({ button: 'middle' });
-    await advance();
-    await page.mouse.move(width*.68, height*.52, { steps: 6 });
-    await advance();
-    await page.mouse.up({ button: 'middle' });
-    await advance();
+  async function exposePastureFloor() {
+    // Use the normal orbit control to see the one-tile floor over its perimeter.
+    for(let i=0;i<4&&(await read()).camera.pitch<=1.05;i++) {
+      await pixelMove([.68, .34]);
+      await advance();
+      await page.mouse.down({ button: 'middle' });
+      await advance();
+      await page.mouse.move(width*.68, height*.52, { steps: 6 });
+      await advance();
+      await page.mouse.up({ button: 'middle' });
+      await advance();
+    }
+    assert.ok((await read()).camera.pitch>1.05,'orbit input exposes the smallest pasture floor');
   }
-  assert.ok((await read()).camera.pitch>1.05,'orbit input exposes the smallest pasture floor');
+  await exposePastureFloor();
+
+  if (releaseOnly === true) {
+    const chickId = chick;
+    await grab(chickId);
+    await frame(25, 26, 24);
+    await reject(chickId, 'animal-release-01-wild-reject', [25.5, GROUND, 31.5], '牧场内部');
+    await grab(chickId);
+    await frame(25, 26, 24);
+    const original = pen(await deposit(chickId, 'large', 23, 27), 'large').pasture.animals[0];
+    const sourceOnly = s => {
+      assert.deepEqual(pen(s, 'large').pasture.animals, [original]);
+      assert.equal(pose(s, chickId).state, 'home');
+      assert.equal(s.animalPoses.filter(a => a.id === chickId).length, 1);
+    };
+    const dropAt = async (point, name) => {
+      await worldMove(...point);
+      const held = await advance();
+      assert.equal(held.animalGrab?.id, chickId);
+      assert.equal(held.animalGrab.releaseLanding, null);
+      await page.mouse.up();
+      const state = await advance();
+      assert.equal(state.animalGrab, null);
+      assert.match(state.status, /牧场内部|占用/);
+      sourceOnly(state);
+      assert.notEqual(await cursor(), 'grabbing');
+      await capture('animal-release-02-' + name);
+    };
+    await play.step('reject-fence-gate-water-wall-resident-and-void', async () => {
+      const [gx, gz] = pen(await read(), 'large').pasture.gate;
+      for (const [name, point] of [
+        ['fence', [23.5, GROUND + .55, 29.5]],
+        ['gate', [gx + .5, GROUND + .6, gz + .5]],
+        ['water', [23.5, GROUND + 1, 31.5]],
+        ['blueprint', [26.5, GROUND + .01, 31.5]],
+        ['resident', [23.5, GROUND + .01, 22.5]],
+      ]) {
+        await grab(chickId, 'home');
+        await frame(25, 26, 24);
+        await dropAt(point, name);
+      }
+      await grab(chickId, 'home');
+      await frame(1, 25, 28);
+      await dropAt([-.9, GROUND, 25], 'void');
+    });
+    await play.step('cancel-with-escape-build-tool-and-pointer-exit', async () => {
+      for (const [name, action] of [
+        ['escape', () => page.keyboard.press('Escape')],
+        ['tool', () => page.keyboard.press('KeyB')],
+        ['pointer', () => page.mouse.move(width * .5, -8)],
+      ]) {
+        await grab(chickId, 'home');
+        await action();
+        const state = await wait(s => !s.animalGrab);
+        sourceOnly(state);
+        await page.mouse.up();
+        await advance();
+        assert.notEqual(await cursor(), 'grabbing');
+        await capture('animal-release-03-' + name);
+        if (name === 'tool') {
+          assert.notEqual(await cursor(), 'grab');
+          await page.keyboard.press('Escape');
+          await wait(s => s.tool === 'inspect');
+        }
+      }
+    });
+    const [x, y, z] = [25, GROUND, 31];
+    await play.step('release-the-same-animal-and-free-half-a-capacity-unit', async () => {
+      const aimRelease = async () => {
+        await grab(chickId, 'home');
+        await frame(25, 29, 24);
+        await worldMove(x + .5, y + .01, z + .5);
+        return wait(s => s.animalGrab?.releaseLanding?.join(',') === [x, y, z].join(','));
+      };
+      const held = await aimRelease();
+      assert.ok(pose(held, chickId).y > y + .65);
+      assert.equal(await cursor(), 'grabbing');
+      await capture('animal-release-04-follow-and-landing-marker');
+      if (!(await read()).animalGrab) { await page.mouse.up(); await aimRelease(); }
+      await page.mouse.up();
+      const landed = await advance(.35);
+      const animal = pose(landed, chickId);
+      assert.match(landed.status, /放归野外/);
+      assert.deepEqual([animal.id, animal.kind, animal.young, animal.female], [original.id, original.kind, original.young, original.female]);
+      assert.deepEqual([animal.state, animal.released, animal.x, animal.y, animal.z], ['wild', true, x + .5, y, z + .5]);
+      assert.equal(pen(landed, 'large').pasture.animals.length, 0);
+      assert.equal(pastureUsed(pen(landed, 'large').pasture), 0);
+      assert.equal(landed.animalPoses.filter(a => a.id === chickId).length, 1);
+      await capture('animal-release-04-landing-and-empty-pasture');
+    });
+    await play.step('save-reload-roam-and-return-the-same-juvenile-to-a-second-pasture', async () => {
+      await page.locator('#main-settings').click();
+      await page.locator('#options-world').click();
+      await page.locator('#save').click();
+      await page.waitForFunction(([key, id]) => JSON.parse(localStorage.getItem(key + '.manual') ?? 'null')
+        ?.colony.releasedAnimals?.some(animal => animal.id === id), [SAVE, chickId]);
+      await reloadWorld(play);
+      await readyInput();
+      const loaded = await wait(s => s.seed === SEED && pose(s, chickId)?.released);
+      assert.deepEqual([pose(loaded, chickId).x, pose(loaded, chickId).z], [x + .5, z + .5]);
+      assert.equal(loaded.animalPoses.filter(a => a.id === chickId).length, 1);
+      await exposePastureFloor();
+      await pixelMove([.55, .5]);
+      await frame(4, 24, 45);
+      assert.equal(pose(await read(), chickId).released, true);
+      await frame(25, 28, 23);
+      await capture('animal-release-05-return-after-camera-and-reload');
+      await page.getByTestId('speed-3').evaluate(button => button.click());
+      let moving;
+      for (let i = 0; i < 30; i++) {
+        moving = pose(await advance(.35), chickId);
+        if (Math.hypot(moving.x - x - .5, moving.z - z - .5) > .2) break;
+      }
+      assert.ok(Math.hypot(moving.x - x - .5, moving.z - z - .5) > .2, 'released animal moves away from its landing center');
+      await page.getByTestId('speed-0').evaluate(button => button.click());
+      await wait(s => s.colony.speed === 0);
+      await capture('animal-release-06-active-around-landing');
+      await grab(chickId);
+      await frame(26, 24, 24);
+      const returned = await deposit(chickId, 'small', 28, 20);
+      const recaptured = pen(returned, 'small').pasture.animals[0];
+      assert.deepEqual([recaptured.id, recaptured.kind, recaptured.young, recaptured.female, recaptured.readyAt],
+        [original.id, original.kind, original.young, original.female, original.readyAt]);
+      assert.equal(pastureUsed(pen(returned, 'small').pasture), .5);
+      await capture('animal-release-07-recaptured-in-second-pasture');
+    });
+    return;
+  }
 
   await play.step('resident-order-still-reserves-capacity', async () => {
     const animal = pose(initial, orderedCow);

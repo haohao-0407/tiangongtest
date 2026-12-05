@@ -8,7 +8,8 @@ import { planMarketEvents, reserveMarketQuota, releaseMarketQuota, type MarketEv
 import { GUIDE_HOUSING_RULES, housingTerms, type GuideHousing } from './guide-housing.ts';
 import { pastureUnion, pastureLayout, pastureHarvest, choosePastureGate, pastureUsed, pastureDropStatus, stockVolume, STOCK_VOLUME, STOCK_NAMES, type StockKind, type HerdAnimal } from './pasture.ts';
 import { animalPause, animalPauseSeconds, animalRoll, animalSeed, animalWalkSeconds, animalYaw, sampleAnimalActivity, type AnimalPose } from './animal-activity.ts';
-import { visibleWildAnimals, stockAnimalId, wildAnimalPose, type WildAnimal } from '../voxel/wild-animals.ts';
+import { visibleWildAnimals, stockAnimalId, wildAnimalPose, wildHabitatContains, type WildAnimal, type WildAnimalRefuge } from '../voxel/wild-animals.ts';
+import { advanceReleasedAnimal, releasedAnimalPose, releasedRest, type ReleasedAnimal } from './released-animal.ts';
 import { MINING_RULES } from '../voxel/surface-ore.ts';
 import { BLOCK, BLOCKS, depositResource, VoxelWorld } from '../voxel/model.ts';
 import type { TreeInstance } from '../voxel/trees.ts';
@@ -37,6 +38,7 @@ export * from './contracts.ts';
 const STEP = 0.25;
 const DOOR_CLOSE_DELAY = .75;
 const CARDINAL_STEPS = [[1,0],[-1,0],[0,1],[0,-1]] as const;
+const ANIMAL_PLACEMENT_MESSAGE = '此处有动物，请先移开';
 export const DAY_SECONDS = 360;
 const SPEEDS = [0, 1, 3, 6];
 const STARTER_SEED_PACKS = 9;
@@ -86,8 +88,13 @@ type Finale = {buildingId:string; phase:FinalePhase; elapsed:number; startTime:n
 type Building = BuildingView & {doorCloseAt?:number};
 type StorageSlot = WarehouseSlot | {chest:BuildingView; slot:number};
 type StockSite = {x:number; z:number; shelfId?:string; chestId?:string};
-type HerdAnimalPose = AnimalPose & Pick<HerdAnimal, 'id' | 'kind' | 'state' | 'young'>;
+type HerdAnimalPose = AnimalPose & Pick<HerdAnimal, 'id' | 'kind' | 'state' | 'young' | 'female'>;
+type WildAnimalPose = AnimalPose & Pick<HerdAnimal, 'id' | 'kind' | 'young' | 'female'> & {
+  state: 'wild'; scale: number; released: boolean;
+};
 type SavedState = {
+  naturalAnimalRefuges?: Record<string,WildAnimalRefuge>;
+  releasedAnimals: ReleasedAnimal[];
   depositRemaining:Record<number,number>;
   specialistMarket: MarketSave;
   guideBedId?: string | null;
@@ -104,8 +111,8 @@ type SavedState = {
 
 const specialistIds=Object.keys(SPECIALISTS) as SpecialistId[];
 const merchantName=(id:MerchantId='guide')=>id==='guide'?'向导':SPECIALISTS[id].name;
-type Walker = {position:Position; path:Position[]};
-type MerchantWalk = Walker & {retryAt:number};
+type MerchantWalk = {position:Position; path:Position[]; retryAt:number; yielding?:{residentId:string; resume?:Position}};
+type Walker = Colonist | MerchantWalk;
 type MarketSave={
   progress:Record<SpecialistId,{sold:number;arrivalDay:number|null;bedId:string|null}>;
   walks:Partial<Record<MerchantId,MerchantWalk>>;
@@ -129,6 +136,7 @@ function recordGoods(market:MarketSave,item:Resource,count:number,day:number) {
 
 /** All quantities and work reservations have one owner; no runtime/browser API is needed. */
 export class ColonySimulation {
+  private naturalHabitat?: { revision: number; source: readonly WildAnimal[]; animals: readonly WildAnimal[] };
   private readonly processionPaths = new Map<string,Position[]>();
   private controlled: Colonist | null = null;
   get simulationTime(): number { return this.s.time + this.s.accumulator; }
@@ -250,7 +258,7 @@ export class ColonySimulation {
     let seed = 2166136261;
     for (const ch of world.seed) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619);
     this.s = {
-      depositRemaining:{},specialistMarket:emptyMarket(),
+      depositRemaining:{},specialistMarket:emptyMarket(),releasedAnimals:[],
       version: 3, type: 'peaceful-colony', worldSeed: world.seed, time: DAY_SECONDS / 3, accumulator: 0,
       rng: seed >>> 0 || 1, nextId: 1, speed: 1, decision: 0, lastDay: 1, spoilage: 0,
       resources: {
@@ -364,8 +372,11 @@ export class ColonySimulation {
     if(this.s.zones.some(zone=>zone.pasture&&containsCell(zone,x,zz)))return {ok:false,message:'牧场内请使用畜产采集设施。'};
     const cost = BUILDING_DEFS.chest.cost;
     if (!this.afford(cost)) return { ok: false, message: '仓库里的建箱材料不足' };
+    const moveAnimals=this.planBuildingAnimalMoves([[x,zz]]);
+    if(!moveAnimals)return {ok:false,message:ANIMAL_PLACEMENT_MESSAGE};
     const id = this.id('chest');
     const chest = this.chestBuilding({ id, x, z: zz, slots: emptySlots(CHEST_SLOTS) }, {x,y,z:zz});
+    moveAnimals();
     this.take(cost);
     chest.paidCost = {...cost};
     this.s.buildings.push(chest);
@@ -656,6 +667,7 @@ export class ColonySimulation {
       this.refreshJobs();
     }
     this.updatePastureAnimals();
+    this.updateReleasedAnimals();
     this.updatePlayerConstruction(dt);
     for (const c of this.s.colonists) {
       if (this.s.finale) break;
@@ -775,6 +787,7 @@ export class ColonySimulation {
   }
   private footprint(b:Pick<BuildingView,'x'|'z'|'w'|'d'>):[number,number][]{const cells:[number,number][]=[];for(let z=b.z;z<b.z+b.d;z++)for(let x=b.x;x<b.x+b.w;x++)cells.push([x,z]);return cells;}
   private rebuildBuildings():void {
+    this.naturalHabitat=undefined;
     this.buildingAt.clear();this.buildingVoxels.clear();this.blockedCells.clear();
     this.automaticDoors=[];this.manualDoors=[];
     for(const b of this.s.buildings){
@@ -803,6 +816,7 @@ export class ColonySimulation {
   }
 
   placeCarriedBuilding(x:number,z:number,rotation:BuildingRotation,position:Position):CommandResult {
+    this.syncWorld();
     const resident=this.controlled;
     if(!resident)return {ok:false,message:"请先附身村民"};
     const index=resident.bagSelected, stack=resident.bag[index];
@@ -819,9 +833,13 @@ export class ColonySimulation {
       reserved:{},paidCost:{},powered:false,comfort:0,roomId:null,...(isManualDoor(kind)?{doorOpen:false}:{}),...(def.storageSlots?{storage:emptySlots(def.storageSlots)}:{})};
     if(deposit?.resource==='stone')building.miningOrder=0;
     if(!this.withinBuildReach(position,building))return {ok:false,message:'请靠近空地后放置'};
-    if(def.blocking&&this.occupiedByActor(building))return {ok:false,message:'放置位置有人，请换一格'};
-    if(this.footprint(building).some(([cx,cz])=>this.earthwork.has(this.cellKey(cx,cz))))return {ok:false,message:'请先完成或取消此处的整地规划'};
+    if(def.blocking&&this.occupiedByActor(building,0,this.people()))return {ok:false,message:'放置位置有人，请换一格'};
+    const cells=this.footprint(building);
+    if(cells.some(([cx,cz])=>this.earthwork.has(this.cellKey(cx,cz))))return {ok:false,message:'请先完成或取消此处的整地规划'};
+    const moveAnimals=this.planBuildingAnimalMoves(cells);
+    if(!moveAnimals)return {ok:false,message:ANIMAL_PLACEMENT_MESSAGE};
     building.id=this.id('building');
+    moveAnimals();
     this.s.buildings.push(building);
     resident.bag[index]=stack.count>1?{resource:stack.resource,count:stack.count-1}:null;
     this.invalidateBuildingNavigation();this.moveObstructedGroundStorage();this.updatePower(0);this.refreshJobs();
@@ -879,10 +897,13 @@ export class ColonySimulation {
       if(depositResource(block))throw new Error('资源点占据建筑空间，请选择其他位置。');
       if(![BLOCK.Air,BLOCK.Water,BLOCK.Leaves,BLOCK.Grass,BLOCK.Dirt,BLOCK.Stone,BLOCK.Sand].includes(block as never))throw new Error('物体体积内有方块障碍，请先清理。');
     }
+    const moveAnimals=this.planBuildingAnimalMoves(cells);
+    if(!moveAnimals)throw new Error(ANIMAL_PLACEMENT_MESSAGE);
     const building: BuildingView = {id:this.id('building'),kind:def.id,x,y,z:zz,w,h,d,rotation:rotationValue,...(isManualDoor(def.id)?{doorOpen:false}:{}),phase:'preparingTerrain',complete:false,progress:0,reserved:{},powered:false,comfort:0,roomId:null};
     if(deposit?.resource==='stone')building.miningOrder=0;
     this.s.buildings.push(building);this.rebuildBuildings();
-    const plan=this.createLevelPlan(cells,y,building.id);building.terrainPlanId=plan.id;this.refreshJobs();
+    const plan=this.createLevelPlan(cells,y,building.id);building.terrainPlanId=plan.id;
+    moveAnimals();this.refreshJobs();
     this.event('info', `已规划${def.name}，地基整平后再施工。`);
     return {ok:true,message:`${def.name}蓝图已下达`,id:building.id};
   }
@@ -1381,13 +1402,127 @@ export class ColonySimulation {
     if(kind==='milker'||kind==='henNest'||kind==='shearingStand'){
       if(!pen?.pasture)return '采集设施需要建在牧场内。';
       const free=this.pastureSpace(pen);
-      if(this.pastureCellOccupancy(pen.pasture.animals).has(this.cellKey(x,z))||!free.some(([cx,cz])=>cx===x&&cz===z)||
+      if(!free.some(([cx,cz])=>cx===x&&cz===z)||
         free.length-1<pastureUsed(pen.pasture))return '此处不能建造或会挤占动物所需容量。';
     }else{
       const dims=buildingDimensions(kind,rotation);
       if(this.footprint({x,z,...dims}).some(([cx,cz])=>this.s.zones.some(zone=>zone.pasture&&containsCell(zone,cx,cz))))return '牧场内请使用畜产采集设施。';
     }
     return null;
+  }
+
+  private planBuildingAnimalMoves(cells:readonly ZoneCell[], pastureArea?:Footprint): (()=>void) | null {
+    const footprint=new Set(cells.map(cell=>this.cellKey(...cell)));
+    const covered=([x,z]:ZoneCell)=>footprint.has(this.cellKey(x,z));
+    const poses=this.animalPoses();
+    const time=this.simulationTime;
+    const cellOf=(pose:{x:number;z:number}):ZoneCell=>[Math.floor(pose.x),Math.floor(pose.z)];
+    const taken=new Map<number,Set<string>>();
+    const reserve=(cell:ZoneCell,id:string)=>{
+      const key=this.cellKey(...cell);
+      let occupants=taken.get(key);
+      if(!occupants)taken.set(key,occupants=new Set());
+      occupants.add(id);
+    };
+    for(const pose of poses)reserve(cellOf(pose),pose.id);
+    for(const zone of this.s.zones)for(const animal of zone.pasture?.animals??[]){
+      reserve([animal.x,animal.z],animal.id);
+      if(animal.state!=='home')reserve([animal.homeX,animal.homeZ],animal.id);
+      if(animal.activity?.action==='walk')reserve(animal.activity.to,animal.id);
+    }
+    for(const animal of this.s.releasedAnimals){
+      if(this.penFor(animal.id))continue;
+      reserve([animal.x,animal.z],animal.id);
+      if(animal.activity.action==='walk')reserve(animal.activity.to,animal.id);
+    }
+    const moves:(()=>void)[]=[];
+    const destination=(origin:ZoneCell,y:number,id:string,legal:(x:number,z:number)=>boolean,
+      blocked:(cell:ZoneCell)=>boolean=covered):ZoneCell|undefined=>{
+      const queue=[origin], seen=new Set([this.cellKey(...origin)]);
+      // Before placement the animal can leave through the footprint, but never
+      // jump over an existing obstacle to reach an otherwise empty cell.
+      for(const [x,z] of queue)for(const [dx,dz] of CARDINAL_STEPS){
+        const next:ZoneCell=[x+dx,z+dz], key=this.cellKey(...next);
+        const occupants=taken.get(key);
+        if(seen.has(key)||occupants&&(occupants.size>1||!occupants.has(id))||
+          !legal(...next)||this.residentAt([next[0]+.5,y,next[1]+.5]))continue;
+        seen.add(key);
+        if(!blocked(next)){reserve(next,id);return next;}
+        queue.push(next);
+      }
+    };
+    for(const pose of poses){
+      if(pose.state==='wild')continue;
+      const entry=this.penFor(pose.id);
+      if(!entry)continue;
+      const {animal,zone}=entry;
+      const current=cellOf(pose);
+      const home:ZoneCell=[animal.homeX,animal.homeZ];
+      const reserved=covered([animal.x,animal.z])||(animal.state!=='home'&&covered(home))||
+        (animal.activity?.action==='walk'&&covered(animal.activity.to));
+      if(!covered(current)&&!reserved)continue;
+      const {pocket}=pastureLayout(zone), y=this.groundY(...current);
+      const open=(x:number,z:number,height:number)=>height>=1&&this.groundY(x,z)===height&&
+        !this.buildingAt.has(this.cellKey(x,z))&&!this.earthwork.has(this.cellKey(x,z));
+      const inPen=(x:number,z:number,height:number)=>pocket.has([x,z].join(','))&&open(x,z,height);
+      const next=covered(current)?destination(current,y,pose.id,(x,z)=>
+        (animal.state==='home'?inPen:open)(x,z,y)):current;
+      if(!next)return null;
+      if(animal.state!=='home'){
+        const job=this.s.jobs.find(job=>job.type==='herd'&&job.targetId===animal.id);
+        if(!job)return null;
+        const homeY=this.groundY(...home);
+        const nextHome=covered(home)?destination(home,homeY,pose.id,(x,z)=>inPen(x,z,homeY)):home;
+        if(!nextHome)return null;
+        moves.push(()=>{
+          const handler=this.s.colonists.find(person=>person.id===job.assignedTo);
+          if(handler?.jobId===job.id)this.releasePerson(handler);
+          const [x,z]=next;
+          animal.state='ordered';
+          Object.assign(animal,{x,z,pickup:{x:x+.5,z:z+.5,yaw:pose.yaw}});
+          [animal.homeX,animal.homeZ]=nextHome;
+          Object.assign(job,{x,y,z});
+        });
+        continue;
+      }
+      moves.push(()=>{
+        [animal.x,animal.z]=next;
+        if(covered(home))[animal.homeX,animal.homeZ]=next;
+        delete animal.activity;
+      });
+    }
+    const natural=new Map(this.naturalAnimals().map(animal=>[stockAnimalId(animal),animal]));
+    const released=new Map(this.s.releasedAnimals.map(animal=>[animal.id,animal]));
+    const coveredRelease=(cell:ZoneCell)=>covered(cell)||!!pastureArea&&containsCell(pastureArea,...cell);
+    for(const pose of poses){
+      if(pose.state!=='wild')continue;
+      const {id}=pose, origin=cellOf(pose);
+      if(pose.released){
+        const animal=released.get(id)!;
+        if(!coveredRelease(origin)&&!coveredRelease([animal.x,animal.z])&&
+          (animal.activity.action!=='walk'||!coveredRelease(animal.activity.to)))continue;
+        const next=coveredRelease(origin)?destination(origin,animal.y,id,
+          (x,z)=>this.releaseGround(x,z)===animal.y,coveredRelease):origin;
+        if(!next)return null;
+        const [x,z]=next;
+        moves.push(()=>Object.assign(animal,{x,z,anchor:next,activity:releasedRest(time,pose.yaw)}));
+        continue;
+      }
+      const animal=natural.get(id)!;
+      if(!cells.some(cell=>wildHabitatContains(animal,...cell)))continue;
+      const y=animal.y;
+      const legal=(x:number,z:number)=>this.world.wildAnimalGround(x,z)===y&&
+        !this.buildingAt.has(this.cellKey(x,z))&&!this.earthwork.has(this.cellKey(x,z))&&
+        !this.s.zones.some(zone=>zone.pasture&&containsCell(zone,x,z)&&!containsCell(zone,...origin));
+      const next=covered(origin)?destination(origin,y,id,legal):origin;
+      if(!next)return null;
+      const [x,z]=next;
+      moves.push(()=>{
+        (this.s.naturalAnimalRefuges??={})[id]={x,y,z,since:time};
+        this.naturalHabitat=undefined;
+      });
+    }
+    return ()=>{for(const move of moves)move();};
   }
 
   private isPastureBoundary(b:BuildingView):boolean {
@@ -1446,16 +1581,60 @@ export class ColonySimulation {
     return this.placePastureAnimal(id,position,true);
   }
 
+  private pastureAt(x: number, z: number) {
+    return this.s.zones.find(zone => zone.pasture && containsCell(zone, x, z));
+  }
+
+  private releaseGround(x: number, z: number): number {
+    const y = this.groundY(x, z);
+    if (y < 1 || !this.walkable(x, z) || this.world.surfaceHeight(x, z) !== y - 1 ||
+        this.world.treeAtColumn(x, z) || this.buildingAt.has(this.cellKey(x, z)) ||
+        this.earthwork.has(this.cellKey(x, z)) || this.s.zones.some(zone => containsCell(zone, x, z)) ||
+        this.s.crops.some(crop => crop.x === x && crop.z === z)) return -1;
+    return y;
+  }
+
+  /** Ground-only preview and commit share the same release rules. */
+  canReleasePastureAnimal(id: string, [x, y, z]: Position): boolean {
+    this.syncWorld();
+    if (this.s.finale || this.penFor(id)?.animal.state !== 'home' || ![x, y, z].every(Number.isInteger) ||
+        y < 1 || this.releaseGround(x, z) !== y) return false;
+    const coversCell = (px: number, pz: number) => Math.floor(px) === x && Math.floor(pz) === z;
+    return !this.people().some(({ position: [px, py, pz] }) => coversCell(px, pz) && Math.abs(py - y) < 1) &&
+      !this.s.items.some(item => item.x === x && item.z === z) &&
+      !this.s.warehouseStacks.some(stack => stack.x === x && stack.z === z) &&
+      !this.animalPoses().some(a => a.id !== id && coversCell(a.x, a.z) && Math.abs(a.y - y) < 1) &&
+      !this.s.releasedAnimals.some(a => a.id !== id && a.activity.action === 'walk' &&
+        a.activity.to[0] === x && a.activity.to[1] === z);
+  }
+
+  private removePastureAnimal(source: NonNullable<ReturnType<ColonySimulation['penFor']>>) {
+    const animals = source.zone.pasture!.animals;
+    animals.splice(animals.indexOf(source.animal), 1);
+    for (const job of [...this.s.jobs]) {
+      if ((job.type === 'herd' || job.type === 'husbandry') && job.targetId === source.animal.id) this.removeJob(job, true);
+    }
+  }
+
   private placePastureAnimal(id:string,[x,y,z]:Position,moving:boolean):CommandResult {
     this.syncWorld();
     const source=this.penFor(id);
     if(this.s.finale||(moving?source?.animal.state!=='home':!!source))return {ok:false,message:'这只动物已无法抓取。'};
-    const invalidGround={ok:false,message:'请松手在牧场内部的空地上。'};
-    if(![x,y,z].every(Number.isInteger)||y!==this.groundY(x,z))return invalidGround;
-    const zone=this.s.zones.find(area=>area.pasture&&pastureLayout(area).pocket.has([x,z].join(',')));
+    const invalidGround={ok:false,message:moving?'请选择牧场内部或野外未被占用的空地。':'请松手在牧场内部的空地上。'};
+    if(![x,y,z].every(Number.isInteger)||y<1||y!==this.groundY(x,z))return invalidGround;
+    const zone=this.pastureAt(x,z);
+    if(!zone&&source){
+      if(!this.canReleasePastureAnimal(id,[x,y,z]))return invalidGround;
+      const {kind,young,female,readyAt}=source.animal;
+      const yaw=this.pastureAnimalPoses().find(a=>a.id===id)?.yaw??0;
+      this.removePastureAnimal(source);
+      this.s.releasedAnimals.push({id,kind,young,female,readyAt,anchor:[x,z],x,y,z,activity:releasedRest(this.s.time,yaw)});
+      return {ok:true,message:'已将'+STOCK_NAMES[kind]+'放归野外。'};
+    }
     const pen=zone?.pasture;
-    if(!zone||!pen||!this.walkable(x,z)||this.buildingAt.has(this.cellKey(x,z)))return invalidGround;
-    const wild=source?undefined:visibleWildAnimals(this.world,this.s).find(animal=>stockAnimalId(animal)===id);
+    if(!zone||!pen||!pastureLayout(zone).pocket.has([x,z].join(','))||
+      !this.walkable(x,z)||this.buildingAt.has(this.cellKey(x,z)))return invalidGround;
+    const wild=source?undefined:this.wildAnimalPoses().find(animal=>animal.id===id);
     const animal=source?.animal??(wild&&this.newHerdAnimal(wild,x,z));
     if(!animal)return {ok:false,message:'找不到这只野生动物。'};
     const target=this.pastureDropTarget(zone,animal);
@@ -1467,10 +1646,8 @@ export class ColonySimulation {
       delete animal.activity;
       [animal.x,animal.z]=[x,z];
       if(source.zone!==zone){
-        const previous=source.zone.pasture!;
-        previous.animals.splice(previous.animals.indexOf(animal),1);
+        this.removePastureAnimal(source);
         pen.animals.push(animal);
-        for(const job of [...this.s.jobs])if(job.type==='husbandry'&&job.targetId===id)this.removeJob(job,true);
       }
     }else{
       this.settleHerdAnimal(animal);
@@ -1553,7 +1730,7 @@ export class ColonySimulation {
         else homeCells.set(cell, [animal.id]);
       }
       for (const a of zone.pasture.animals) {
-        const { id, kind, state, young, activity, pickup } = a;
+        const { id, kind, state, young, female, activity, pickup } = a;
         const ground = this.groundY(a.x, a.z);
         const y = ground >= 1 ? ground : this.world.terrainHeight(a.x, a.z);
         const active = activity && (activity.action !== 'walk' || this.walkable(...activity.to) &&
@@ -1566,10 +1743,56 @@ export class ColonySimulation {
           pose.x += .22 * Math.cos(angle);
           pose.z += .22 * Math.sin(angle);
         }
-        poses.push({ id, kind, state, young, ...pose });
+        poses.push({ id, kind, state, young, female, ...pose });
       }
     }
     return poses;
+  }
+
+  private naturalAnimals() {
+    const revision = this.world.revision;
+    const source = this.world.getWildAnimals();
+    if (this.naturalHabitat?.revision !== revision || this.naturalHabitat.source !== source) {
+      this.naturalHabitat = { revision, source, animals: visibleWildAnimals(this.world, this.s, this.s.naturalAnimalRefuges) };
+    }
+    return this.naturalHabitat.animals;
+  }
+
+  /** Shared overworld positions for interaction, rendering and resident pickup. */
+  wildAnimalPoses(): WildAnimalPose[] {
+    const claimed = new Set(this.s.zones.flatMap(zone => zone.pasture?.animals.map(animal => animal.id) ?? []));
+    for (const animal of this.s.releasedAnimals) claimed.add(animal.id);
+    const time = this.simulationTime;
+    const poses: WildAnimalPose[] = [];
+    for (const animal of this.naturalAnimals()) {
+      const id = stockAnimalId(animal);
+      if (claimed.has(id)) continue;
+      poses.push({ ...wildAnimalPose(animal, time), id, kind: animal.kind, state: 'wild',
+        young: animal.phase < .16, female: animal.phase < .82, scale: animal.scale, released: false });
+    }
+    for (const animal of this.s.releasedAnimals) {
+      if (this.penFor(animal.id)) continue;
+      const { id, kind, young, female, activity } = animal;
+      const walk = activity.action === 'walk' && this.releaseGround(...activity.to) === animal.y;
+      poses.push({ ...releasedAnimalPose(animal, time, walk), id, kind, young, female,
+        state: 'wild', scale: kind === 'chicken' ? .78 : 1, released: true });
+    }
+    return poses;
+  }
+
+  animalPoses() {
+    return [...this.pastureAnimalPoses(), ...this.wildAnimalPoses()];
+  }
+
+  private updateReleasedAnimals() {
+    const active = this.s.releasedAnimals.filter(a => !this.penFor(a.id));
+    for (const animal of active) {
+      const freeHeight = (x: number, z: number) => active.some(other => other !== animal &&
+        (other.x === x && other.z === z || other.activity.action === 'walk' &&
+          other.activity.to[0] === x && other.activity.to[1] === z)) ? -1 : this.releaseGround(x, z);
+      advanceReleasedAnimal(animal, this.s.time, freeHeight,
+        this.world.get(animal.x, animal.y - 1, animal.z) === BLOCK.Grass);
+    }
   }
 
   private pastureReady(zone:ZoneView):boolean {
@@ -1656,6 +1879,9 @@ export class ColonySimulation {
     if(!layout.footprintConnected||(!pens.length&&!layout.connected)||!layout.interior.length) throw new Error('牧场需要连通的内部和完整一圈围栏，请扩大或调整框选。');
     if(pens.length===1&&area.cells.every(([x,z])=>containsCell(pens[0]!,x,z)))return {ok:true,id:pens[0]!.id,message:'选区已在现有牧场内'};
     if(!gate) throw new Error('找不到通向营地的牧场入口。');
+    const newBorder=layout.border.filter(cell=>!this.buildingAt.has(this.cellKey(...cell)));
+    const moveAnimals=this.planBuildingAnimalMoves(newBorder,area);
+    if(!moveAnimals)throw new Error(ANIMAL_PLACEMENT_MESSAGE);
     const animals=pens.flatMap(p=>p.pasture!.animals);
     const zone=pens.length?{...pens[0]!,...area}:this.addZone('pasture',area.x,area.z,area.w,area.d,DEFAULT_CROP,area.cells);
     if(anchorHeight!==undefined)zone.anchorHeight=anchorHeight;
@@ -1685,7 +1911,7 @@ export class ColonySimulation {
         rotation,phase:'readyToBuild',complete:false,progress:0,reserved:{},powered:false,comfort:0,roomId:null,
         ...(kind==='pastureGate'?{doorOpen:false}:{})});
     }
-    this.invalidateBuildingNavigation();this.refreshJobs();
+    moveAnimals();this.invalidateBuildingNavigation();this.refreshJobs();
     return {ok:true,id:zone.id,message:pens.length?'牧场已合并，居民将补齐外围后拆除接缝':'已规划牧场，居民将建造外围栏和牧场门'};
   }
 
@@ -1753,42 +1979,44 @@ export class ColonySimulation {
     const zone=this.s.zones.find(z=>z.id===c.id);
     if(!zone?.pasture||!this.pastureReady(zone)) throw new Error('请先完成牧场围栏和入口。');
     if(c.kind!==undefined&&!Object.hasOwn(STOCK_VOLUME,c.kind)) throw new Error('请选择牲畜。');
-    const all=new Set(this.s.zones.flatMap(z=>z.pasture?.animals.map(a=>a.id)??[]));
     const [gx,gz]=zone.pasture.gate;
-    const animals=visibleWildAnimals(this.world,this.s).filter(a=>!all.has(stockAnimalId(a))&&
-      (!c.animalId||stockAnimalId(a)===c.animalId)&&(!c.kind||a.kind===c.kind))
-      .map(wild=>{
-        const pose=wildAnimalPose(wild,this.simulationTime);
+    const animals=this.wildAnimalPoses().filter(a=>
+      (!c.animalId||a.id===c.animalId)&&(!c.kind||a.kind===c.kind))
+      .map(pose=>{
         const distance=c.animalId?0:c.x===undefined||c.z===undefined ? c.kind ? Math.hypot(pose.x-gx-.5,pose.z-gz-.5) : Infinity
           : Math.hypot(pose.x-c.x-.5,pose.z-c.z-.5);
-        return {wild,pose,distance,x:Math.floor(pose.x),z:Math.floor(pose.z)};
+        return {pose,distance,x:Math.floor(pose.x),y:Math.floor(pose.y),z:Math.floor(pose.z)};
       }).filter(a=>c.x===undefined||c.z===undefined ? Number.isFinite(a.distance) : a.distance<1.45)
       .sort((a,b)=>a.distance-b.distance);
-    const selected=animals.find(({wild,x,z})=>this.path([gx+.5,this.groundY(gx,gz),gz+.5],[x+.5,wild.y,z+.5])!==null);
+    const selected=animals.find(({x,y,z})=>this.path([gx+.5,this.groundY(gx,gz),gz+.5],[x+.5,y,z+.5])!==null);
     if(!selected)throw new Error('找不到可到达的该种野生动物。');
-    const { wild, x, z, pose } = selected;
-    const animal=this.newHerdAnimal(wild,x,z);
+    const { x, y, z, pose } = selected;
+    const animal=this.newHerdAnimal(pose,x,z);
     animal.pickup={x:pose.x,z:pose.z,yaw:pose.yaw};
     const target=this.pastureDropTarget(zone,animal);
     if(target.status==='building')throw new Error('请先完成牧场围栏和入口。');
     if(target.status==='full'||target.status==='too-small')throw new Error('剩余容量不足。');
     const occupancy=this.pastureCellOccupancy(zone.pasture.animals);
     const home=[...target.cells].sort((a,b)=>(occupancy.get(this.cellKey(...a))??0)-(occupancy.get(this.cellKey(...b))??0))
-      .find(([hx,hz])=>this.path([x+.5,wild.y,z+.5],[hx+.5,this.groundY(hx,hz),hz+.5])!==null);
+      .find(([hx,hz])=>this.path([x+.5,y,z+.5],[hx+.5,this.groundY(hx,hz),hz+.5])!==null);
     if(!home)throw new Error('牧场暂时没有可到达的空地。');
     [animal.homeX,animal.homeZ]=home;zone.pasture.animals.push(animal);
-    this.addJob('herd',animal.id,x,wild.y,z,1,'领'+STOCK_NAMES[wild.kind]+'进牧场');
+    const released=this.s.releasedAnimals.find(a=>a.id===animal.id);
+    if(released)Object.assign(released,{x,y,z,activity:releasedRest(this.s.time,pose.yaw)});
+    this.addJob('herd',animal.id,x,y,z,1,'领'+STOCK_NAMES[pose.kind]+'进牧场');
     return {ok:true,message:'已预留牧场容量，等待居民领入。'};
   }
 
-  private newHerdAnimal(wild:WildAnimal,x:number,z:number):HerdAnimal {
-    return {id:stockAnimalId(wild),kind:wild.kind,young:wild.phase<.16,female:wild.phase<.82,
+  private newHerdAnimal({id,kind,young,female}:WildAnimalPose,x:number,z:number):HerdAnimal {
+    return {id,kind,young,female,
       state:'ordered',x,z,homeX:0,homeZ:0,readyAt:this.s.time};
   }
 
   private settleHerdAnimal(animal:HerdAnimal):void {
     animal.state='home';animal.x=animal.homeX;animal.z=animal.homeZ;
-    animal.readyAt=this.s.time+(animal.kind==='chicken'?180:0);
+    const released=this.s.releasedAnimals.findIndex(a=>a.id===animal.id);
+    if(released<0)animal.readyAt=this.s.time+(animal.kind==='chicken'?180:0);
+    else animal.readyAt=this.s.releasedAnimals.splice(released,1)[0]!.readyAt;
   }
 
   private refreshPastureJobs():void {
@@ -1960,7 +2188,7 @@ export class ColonySimulation {
     }
     const zone=this.s.zones.find(z=>z.id===id);
     if(zone){
-      if(zone.pasture?.animals.length) throw new Error('请先把已入住的动物移到其他牧场，并取消未完成的领入订单。');
+      if(zone.pasture?.animals.length) throw new Error('请先把已入住的动物移到其他牧场或放归野外，并取消未完成的领入订单。');
       if(zone.kind==='stockpile'&&!this.shelves().length&&this.s.zones.filter(z=>z.kind==='stockpile').length===1)throw new Error('请保留至少一处仓储区。');
       if(zone.kind==='farm')this.harvestClearedCells(this.s.crops.filter(p=>containsCell(zone,p.x,p.z)));
       this.s.zones.splice(this.s.zones.indexOf(zone),1);
@@ -2175,12 +2403,12 @@ export class ColonySimulation {
     return limit;
   }
 
-  private detour(body:Walker, route:Position[], blocker:Walker):boolean {
+  private detour(body:Walker, route:Position[], blocker:Walker, operableDoors:boolean):boolean {
     const occupied=new Set(this.people().filter(p=>p!==body && horizontalDistance(body.position,p.position)<8)
       .map(p=>this.positionCell(p.position)));
     for(let i=0;i<Math.min(route.length,6);i++){
       const waypoint=route[i]!;
-      const path=this.path(body.position,waypoint,false,occupied,10);
+      const path=this.path(body.position,waypoint,false,occupied,10,operableDoors);
       if(!path?.length||horizontalDistance(path[0]!,route[0]!)<.01)continue;
       if(horizontalDistance(path.at(-1)!,waypoint)>.01)path.push(waypoint);
       route.splice(0,i+1,...path);
@@ -2198,9 +2426,9 @@ export class ColonySimulation {
         const x=Math.floor(point[0])+dx,z=Math.floor(point[2])+dz;
         if(!this.walkable(x,z)||lane.has(this.cellKey(x,z)))continue;
         const bay:Position=[x+.5,this.groundY(x,z),z+.5];
-        const out=this.path(body.position,bay,false,occupied,12);
+        const out=this.path(body.position,bay,false,occupied,12,operableDoors);
         if(!out?.length || horizontalDistance(out[0]!,body.position)<.01)continue;
-        const back=this.path(bay,goal);
+        const back=this.path(bay,goal,false,undefined,Infinity,operableDoors);
         if(!back)continue;
         route.splice(0,route.length,...out,...back);
         return true;
@@ -2210,7 +2438,7 @@ export class ColonySimulation {
   }
 
   private walkResidentPath(body:Walker,route:Position[],remaining:number,procession=false,operableDoors=true):boolean {
-    const resident='jobId' in body?body as Colonist:undefined;
+    const resident='jobId' in body?body:undefined;
     while(remaining>1e-8&&route.length){
       const next=route[0]!,x=Math.floor(next[0]),z=Math.floor(next[2]);
       const door=operableDoors?this.operableDoor(x,z):undefined;
@@ -2249,7 +2477,12 @@ export class ColonySimulation {
         // Following traffic keeps its spacing. Opposing traffic first tries a
         // reachable detour. An idle occupant can slide under the contact.
         if(forward && (forward[0]-blocker.position[0])*dx+(forward[2]-blocker.position[2])*dz>0)return false;
-        if(!procession && this.detour(body,route,blocker))return false;
+        if(!procession && ('jobId' in body || !body.yielding)){
+          if('jobId' in body && !('jobId' in blocker) && this.yieldMerchant(blocker,body,route))return false;
+          if(!('jobId' in body) && 'jobId' in blocker && blocker!==this.controlled && blocker.path.length &&
+            this.yieldMerchant(body,blocker,blocker.path))return false;
+          if(this.detour(body,route,blocker,operableDoors))return false;
+        }
         if(!this.pushPerson(body,body.position,to,blocker))return false;
       }
       if(resident&&Math.hypot(dx,dz)>.001)resident.facing=Math.atan2(dx,dz);
@@ -3458,28 +3691,107 @@ export class ColonySimulation {
     return this.s.specialistMarket.walks[id]?.position??this.camp;
   }
 
+  private merchantDoorCell(x:number,z:number):boolean {
+    if(!this.world.inBounds(x,0,z))return false;
+    const building=this.buildingAt.get(this.cellKey(x,z));
+    return !!building && (this.isStandingManualDoor(building)||building.kind==='autoDoor'&&building.complete);
+  }
+
+  private merchantClaimedStops(walk?:MerchantWalk):Set<number> {
+    const claimed=new Set<number>();
+    for(const person of this.people()){
+      if(person===walk)continue;
+      claimed.add(this.positionCell(person.position));
+      const target=person.path.at(-1)??('jobId' in person?person.destination:undefined);
+      if(target)claimed.add(this.positionCell(target));
+    }
+    for(const job of this.s.jobs)if(job.assignedTo)claimed.add(this.cellKey(job.x,job.z));
+    for(const home of this.merchantHomes.values())claimed.add(this.positionCell(home.position));
+    return claimed;
+  }
+
+  private merchantCanStop(position:Position,claimed:ReadonlySet<number>):boolean {
+    const [x,y,z]=position;
+    return !claimed.has(this.positionCell(position))&&!this.merchantDoorCell(Math.floor(x),Math.floor(z))&&
+      this.bodyFits(x,z,y)&&!this.staticBodyBlocked?.(x,z,this.walkSurface?.(x,z,y)??y);
+  }
+
+  private merchantCampStop(position:Position,claimed:ReadonlySet<number>):boolean {
+    const [px,y,pz]=position,x=Math.floor(px),z=Math.floor(pz);
+    if(!this.merchantCanStop(position,claimed)||this.roomAt[this.cellKey(x,z)]!>=0||
+      CARDINAL_STEPS.some(([dx,dz])=>this.merchantDoorCell(x+dx,z+dz)))return false;
+    const level=(xx:number,zz:number)=>this.walkable(xx,zz)&&Math.abs(this.groundY(xx,zz)-y)<=1;
+    // Leave one-cell lanes free when choosing somewhere to idle.
+    return [-1,1].some(dx=>[-1,1].some(dz=>level(x+dx,z)&&level(x,z+dz)&&level(x+dx,z+dz)));
+  }
+
+  private yieldMerchant(walk:MerchantWalk,worker:Colonist,route:Position[]):boolean {
+    if(walk.yielding?.residentId===worker.id&&walk.path.length)return true;
+    const approach=[worker.position,...route.slice(0,12)];
+    const lane=new Set(approach.map(p=>this.positionCell(p)));
+    const claimed=this.merchantClaimedStops(walk);
+    const occupied=new Set(this.people().filter(p=>p!==walk).map(p=>this.positionCell(p.position)));
+    const checked=new Set([this.positionCell(walk.position)]);
+    for(const point of [walk.position,...approach]){
+      for(const [dx,dz] of CARDINAL_STEPS){
+        const x=Math.floor(point[0])+dx,z=Math.floor(point[2])+dz,cell=this.cellKey(x,z);
+        if(!this.world.inBounds(x,0,z)||checked.has(cell)||lane.has(cell))continue;
+        checked.add(cell);
+        const bay:Position=[x+.5,this.groundY(x,z),z+.5];
+        if(!this.merchantCanStop(bay,claimed))continue;
+        // Yield through the space that is currently open, using normal collision on every step.
+        const out=this.path(walk.position,bay,false,occupied,12,false);
+        if(!out?.length || horizontalDistance(out[0]!,worker.position)+.1<horizontalDistance(walk.position,worker.position))continue;
+        walk.yielding={residentId:worker.id,resume:walk.yielding?walk.yielding.resume:walk.path.at(-1)};
+        walk.path=out;
+        return true;
+      }
+    }
+    return false;
+  }
+
   private startMerchantWalk(id:MerchantId) {
     const index=this.arrivedMerchants().indexOf(id);
     const offsets=[[0,0],[3,0],[-3,0],[0,3],[0,-3]];
     const [dx,dz]=offsets[index]??[0,0];
-    const start=this.closestOpen(this.camp[0]+dx!,this.camp[2]+dz!,true,p=>
-      !this.residentAt(p) && this.roomAt[this.cellKey(Math.floor(p[0]),Math.floor(p[2]))]!<0 && this.path(this.camp,p)!==null)??this.camp;
+    const claimed=this.merchantClaimedStops();
+    const x=this.camp[0]+dx!,z=this.camp[2]+dz!;
+    const reachable=(p:Position)=>!this.residentAt(p)&&this.roomAt[this.positionCell(p)]!<0&&
+      this.path(this.camp,p,false,undefined,Infinity,false)!==null;
+    const start=this.closestOpen(x,z,true,p=>this.merchantCampStop(p,claimed)&&reachable(p))
+      ?? this.closestOpen(x,z,true,reachable)??this.camp;
     this.s.specialistMarket.walks[id]={position:[...(this.merchantHomes.get(id)?.position??start)],path:[],retryAt:this.s.time};
   }
 
   private walkMerchants(dt:number){
-    for(const id of this.arrivedMerchants()){
+    const ids=this.arrivedMerchants();
+    for(const [index,id] of ids.entries()){
       const walk=this.s.specialistMarket.walks[id]!,home=this.merchantHomes.get(id);
       const canOpenDoors=!!home||this.roomAt[this.positionCell(walk.position)]!>=0;
       if(!walk.path.length){
-        if(this.s.time<walk.retryAt || home && this.positionCell(walk.position)===this.positionCell(home.position) && horizontalDistance(walk.position,home.position)<.45)continue;
+        const [x,,z]=walk.position;
+        if(this.s.time<walk.retryAt&&!this.merchantDoorCell(Math.floor(x),Math.floor(z)))continue;
+        const resume=walk.yielding?.resume;
+        delete walk.yielding;
         walk.retryAt=this.s.time+3;
-        const stride=Math.floor(this.s.time/3)+this.arrivedMerchants().indexOf(id)*5;
-        const target=home?.position??this.closestOpen(this.camp[0]+(stride*7%13)-6,
-          this.camp[2]+(stride*3%13)-6,true,p=>this.roomAt[this.cellKey(Math.floor(p[0]),Math.floor(p[2]))]!<0);
-        if(target)walk.path=this.path(walk.position,target,false,undefined,Infinity,canOpenDoors)??[];
+        if(resume&&(home||this.merchantCanStop(resume,this.merchantClaimedStops(walk)))){
+          walk.path=this.path(walk.position,resume,false,undefined,Infinity,canOpenDoors)??[];
+        }
+        if(!walk.path.length){
+          if(home&&this.positionCell(walk.position)===this.positionCell(home.position)&&horizontalDistance(walk.position,home.position)<.45)continue;
+          const stride=Math.floor(this.s.time/3)+index*5;
+          const claimed=home?undefined:this.merchantClaimedStops(walk);
+          const target=home?.position??this.closestOpen(this.camp[0]+(stride*7%13)-6,
+            this.camp[2]+(stride*3%13)-6,true,p=>this.merchantCampStop(p,claimed!));
+          if(target)walk.path=this.path(walk.position,target,false,undefined,Infinity,canOpenDoors)??[];
+        }
       }
-      this.walkResidentPath(walk,walk.path,dt*1.35,false,canOpenDoors);
+      if(!walk.path.length)continue;
+      const arrived=this.walkResidentPath(walk,walk.path,dt*1.35,false,canOpenDoors);
+      if(walk.yielding&&!walk.path.length){
+        const waitUntil=this.s.time+(arrived?3:0);
+        walk.retryAt=walk.yielding.resume?waitUntil:Math.max(walk.retryAt,waitUntil);
+      }
     }
   }
 
@@ -3590,6 +3902,7 @@ export class ColonySimulation {
     (this.s.housingFlags??={})[id]=[x??home.bed.x,z??home.bed.z];
     const walk=this.s.specialistMarket.walks[id]!;
     walk.path=[];walk.retryAt=this.s.time;
+    delete walk.yielding;
     this.refreshMerchantHomes();
     const address=home.room.id>=0 ? `房间 ${home.room.id}` : `住所 (${x??home.bed.x}, ${z??home.bed.z})`;
     return {ok:true,message:`${merchantName(id)}已入住 · ${address}`};
@@ -3794,6 +4107,7 @@ export class ColonySimulation {
     const s=copy(data) as Omit<SavedState,'version'|'warehouseLayout'> & {version:1|2|3;warehouseLayout?:number;chests?:ChestView[];playerBag?:PlayerInventorySlot[];bagSelected?:number;trade?:unknown;bills?:unknown};
     if(s.version!==1&&s.version!==2&&s.version!==3)fail();
     s.depositRemaining??={};
+    if(s.releasedAnimals===undefined)s.releasedAnimals=[];
     if(typeof s.depositRemaining!=='object'||Array.isArray(s.depositRemaining)||Object.entries(s.depositRemaining).some(([key,value])=>
       !/^(0|[1-9]\d*)$/.test(key)||Number(key)>=this.world.blocks.length||!Number.isSafeInteger(value)||value<0||value>1000000))fail();
     const legacy=s.version<3;
@@ -3881,6 +4195,13 @@ export class ColonySimulation {
     const resources=(r:unknown,partial=false)=>!!r&&typeof r==='object'&&!Array.isArray(r)&&Object.keys(r).every(k=>RESOURCE_TYPES.includes(k as Resource))
       &&RESOURCE_TYPES.every(k=>partial&&(r as Resources)[k]===undefined||integer((r as Resources)[k],0,1e7));
     if(s.type!=='peaceful-colony'||s.worldSeed!==this.world.seed||!finite(s.time)||!finite(s.accumulator,0,STEP)||!integer(s.rng,1,4294967295)||!integer(s.nextId,1)||!SPEEDS.includes(s.speed)||!finite(s.decision,0,1)||!integer(s.lastDay,1)||!finite(s.spoilage,0,1000))fail();
+    if(s.naturalAnimalRefuges!==undefined){
+      const ids=new Set(this.world.getWildAnimals().map(stockAnimalId));
+      if(!s.naturalAnimalRefuges||typeof s.naturalAnimalRefuges!=='object'||Array.isArray(s.naturalAnimalRefuges)||
+        Object.entries(s.naturalAnimalRefuges).some(([id,row])=>!ids.has(id)||!row||typeof row!=='object'||
+          !integer(row.x,0,this.world.width-1)||!integer(row.z,0,this.world.depth-1)||
+          !integer(row.y,1,this.world.height-1)||!finite(row.since,0,s.time+s.accumulator)))fail();
+    }
     if(!resources(s.resources)||!list(s.colonists,20)||s.colonists.length<1||!list(s.buildings,area)||!list(s.zones,area)||!list(s.crops,area)||!list(s.items,Math.max(5000,area))||!list(s.jobs,Math.max(6000,area))||!list(s.events,80)||!list(s.terrainPlans,area))fail();
     // Retire inventory-target jobs and refund reservations exactly once on import.
     const retired = new Set<string>();
@@ -4003,6 +4324,24 @@ export class ColonySimulation {
           !angle(activity.fromYaw)||!angle(activity.yaw)||activity.previous!==undefined&&!interiorCell(activity.previous)||
           activity.action==='walk'&&(!interiorCell(activity.to)||Math.abs(a.x-activity.to[0])+Math.abs(a.z-activity.to[1])!==1)))fail();
       }
+    }
+    if(!list(s.releasedAnimals,area*2))fail();
+    const releasedIds=new Set<string>();
+    const mapCell=(p:unknown):p is ZoneCell=>Array.isArray(p)&&p.length===2&&integer(p[0],0,this.world.width-1)&&integer(p[1],0,this.world.depth-1);
+    for(const a of s.releasedAnimals){
+      if(!a||!text(a.id,80)||!a.id||releasedIds.has(a.id)||!Object.hasOwn(STOCK_VOLUME,a.kind)||
+        typeof a.female!=='boolean'||typeof a.young!=='boolean'||!finite(a.readyAt)||!mapCell(a.anchor)||
+        !mapCell([a.x,a.z])||!integer(a.y,1,this.world.height-1))fail();
+      const activity=a.activity;
+      if(!activity||!['walk','rest','look','forage'].includes(activity.action)||!finite(activity.start,0,s.time+s.accumulator)||
+        !finite(activity.end,activity.start,activity.start+10)||activity.end<=activity.start||
+        !finite(activity.fromYaw,-Math.PI,Math.PI)||!finite(activity.yaw,-Math.PI,Math.PI)||
+        activity.action==='walk'&&(!mapCell(activity.to)||Math.abs(a.x-activity.to[0])+Math.abs(a.z-activity.to[1])!==1))fail();
+      if(animalIds.has(a.id)){
+        const order=s.zones.flatMap(z=>z.pasture?.animals??[]).find(animal=>animal.id===a.id);
+        if(!order||order.state==='home'||order.kind!==a.kind||order.young!==a.young||order.female!==a.female)fail();
+      }
+      releasedIds.add(a.id);
     }
     if (s.warehouseLayout !== undefined && s.warehouseLayout !== 2 && s.warehouseLayout !== WAREHOUSE_LAYOUT) fail();
     // Older slot records are a projection of the same inventory totals. Repack once on load.
@@ -4193,7 +4532,9 @@ export class ColonySimulation {
     }
     for(const [id,walk] of Object.entries(market.walks)){
       if((id!=='guide' && !specialistIds.includes(id as SpecialistId)) || !walk || !position(walk.position)
-        || !list(walk.path,area) || !walk.path.every(position) || !finite(walk.retryAt))fail();
+        || !list(walk.path,area) || !walk.path.every(position) || !finite(walk.retryAt)
+        || walk.yielding!==undefined && (!walk.yielding || !text(walk.yielding.residentId,80)
+          || walk.yielding.resume!==undefined && !position(walk.yielding.resume)))fail();
     }
     const byEvent=new Map<string,MarketEvent>();
     for(const e of market.events){

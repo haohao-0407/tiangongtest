@@ -109,7 +109,7 @@ export default async function orePlaythrough(play) {
   await wood.click({button:'right'});
   assert.ok(await itemMenu.isVisible());
   assert.equal(await itemMenu.getByText('选中',{exact:true}).count(),0);
-  assert.ok(await itemMenu.getByText('聚焦',{exact:true}).isVisible());
+  assert.equal(await itemMenu.locator('[data-item-action="focus"]').isVisible(),false);
   await frame('00-warehouse-context-menu');
   await close();
   await clickGameControl(play, 'menu-plan');assert.equal(await button('tool-mine').count(),0);await frame('01-planning');await close();

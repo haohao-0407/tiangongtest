@@ -40,7 +40,7 @@ export class PastureGrabView {
   }
 
   update(terrain: VoxelWorld, targets: readonly DropTarget[], drop: ZoneCell | null,
-    project: (x: number, y: number, z: number) => ScreenPoint, targetsChanged: boolean) {
+    project: (x: number, y: number, z: number) => ScreenPoint, targetsChanged: boolean, release: boolean) {
     if (targetsChanged) {
       const cells = targets.filter(target => target.status === 'available').flatMap(target => target.cells);
       const key = terrain.revision + ':' + cells.join(';');
@@ -53,10 +53,10 @@ export class PastureGrabView {
     }
     const selected = drop && targets.find(target => target.status === 'available' &&
       target.cells.some(([x, z]) => x === drop[0] && z === drop[1]));
-    const landingKey = drop && selected ? terrain.revision + ':' + drop.join(',') : '';
+    const landingKey = drop && (selected || release) ? terrain.revision + ':' + drop.join(',') : '';
     if (landingKey !== this.landingKey) {
       const rows: number[] = [];
-      if (drop && selected) {
+      if (drop && (selected || release)) {
         const [x, z] = drop;
         appendModelPose(rows, x + .5, terrain.terrainHeight(x, z) + .066, z + .5, 0, 1);
       }

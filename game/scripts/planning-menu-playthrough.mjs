@@ -130,10 +130,10 @@ export default async function planningMenu(play) {
   });
   await settled();
   await capture('planning-grid-landed');
-  await control('terrain-size').fill('1');
-  await control('terrain-size').press('Tab');
-  await wait(s => s.terrain.size === 1);
   await start('tool-level', 'level');
+  await control('terrain-size').fill('1');
+  await control('terrain-sample').focus();
+  await wait(s => s.terrain.size === 1);
   await play.mouse.move([.51, .48]);
   const aimed = await wait(s => s.hoverCell && s.terrain.preview.cells === 1);
   assert.deepEqual(aimed.planningGridMotion, { entries: 2, wave: null });
@@ -148,11 +148,11 @@ export default async function planningMenu(play) {
   assert.deepEqual((await play.state(read)).colony.terrainPlans, aimed.colony.terrainPlans);
   await capture('escape-returns-without-submitting');
 
+  await start('tool-level', 'level');
   await control('terrain-shape').selectOption('rectangle');
   await control('terrain-target').fill('8');
-  await control('terrain-target').press('Tab');
+  await control('terrain-sample').focus();
   await wait(s => s.terrain.shape === 'rectangle' && s.terrain.target === 8);
-  await start('tool-level', 'level');
   const { camera: angle } = await play.state(read);
   const { width: viewportWidth, height: screenHeight } = page.viewportSize();
   const view = mapProjection(angle.eye, angle.target, viewportWidth / screenHeight, Math.tan(Math.PI / 8));
@@ -167,7 +167,6 @@ export default async function planningMenu(play) {
   await page.keyboard.press('Escape');
   await page.mouse.up();
   await returned();
-  await control('terrain-shape').selectOption('brush');
 
   const verifyHeat = async (kind, tool, a, b, low, high, base) => {
     await start('tool-' + kind, tool);
@@ -235,15 +234,17 @@ export default async function planningMenu(play) {
   assert.deepEqual((await play.state(read)).colony.zones, placedZones);
   await capture('right-click-returns-to-plan-panel');
 
-  await start('terrain-sample', 'level');
+  await start('tool-level', 'level');
+  await control('terrain-shape').selectOption('brush');
+  await control('terrain-sample').click();
   await play.mouse.click([.51, .48]);
   await wait(s => !s.terrain.sample && s.status.startsWith('已取样'));
   await returned();
   const height = (await play.state(read)).terrain.target;
-  await control('terrain-target').fill(String(height + 1));
-  await control('terrain-target').press('Tab');
-  await wait(s => s.terrain.target === height + 1);
   await start('tool-level', 'level');
+  await control('terrain-target').fill(String(height + 1));
+  await control('terrain-sample').focus();
+  await wait(s => s.terrain.target === height + 1);
   const levelingMode = await play.state(read);
   await play.mouse.drag([.51, .48], [.56, .52], { button: 'left' });
   const submitted = await wait(s => s.colony.terrainPlans.length > initial.colony.terrainPlans.length);

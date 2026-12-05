@@ -87,9 +87,11 @@ export default async function checkUiV4(play) {
     await play.screenshot('fx-03-card-edge');
   }
   await click('build-woodWall');
-  await checkGrove('04', panel.locator('.selected-build'));
-  await page.getByTestId('enter-building-placement').waitFor();
-  await captureFx('fx-04-building-selection', 'FX-04', 160);
+  await panel.waitFor({ state: 'hidden' });
+  await checkGrove('04', page.locator('#build-toolbar .building-controls'));
+  await captureFx('fx-04-building-preview', 'FX-04', 160);
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'visible' });
   await page.locator('#panel-close').click();
 
   await menu('warehouse');
@@ -164,9 +166,7 @@ export default async function checkUiV4(play) {
   await menu('build');
   await checkGrove('01');
   await page.getByTestId('build-category-structure').click();
-  await click('build-woodWall');
-  const placement = page.getByTestId('enter-building-placement');
-  await placement.focus();
+  await wall.focus();
   await page.keyboard.press('Enter');
   await panel.waitFor({ state: 'hidden' });
   assert.equal(await page.locator('[data-ui-fx="panel"],[data-ui-fx="accent-ripple"]').count(), 0);

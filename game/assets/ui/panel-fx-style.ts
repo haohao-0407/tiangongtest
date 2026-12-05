@@ -1,6 +1,6 @@
 export const PANEL_FX_STYLE = `
 /* Decorations stay inside their anchors and never participate in layout. */
-.shell :is(#panel-tabs,.selected-build,.profile-nameplate,.market-day,.opt-row){position:relative}
+.shell :is(#panel-tabs,.building-controls,.profile-nameplate,.market-day,.opt-row){position:relative}
 .grove-fx{position:absolute;pointer-events:none;overflow:clip;z-index:1}
 .grove-fx[data-grove-fx="FX-01"]{height:3px;border-radius:8px;background:linear-gradient(90deg,#65874f,#57ff8c 68%,#fff4b4)}
 .shell #panel-tabs button[aria-current="page"]{box-shadow:inset 0 -2px #80a370}

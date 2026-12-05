@@ -4,17 +4,23 @@ import { animalPause, animalRoll, animalSeed, animalWalkSeconds, sampleAnimalAct
 
 export const WILD_ANIMAL_KINDS = ['chicken', 'cow', 'sheep', 'pig'] as const;
 export type WildAnimalKind = typeof WILD_ANIMAL_KINDS[number];
+type Habitat = { left: number; right: number; back: number; front: number };
+export type WildAnimalRefuge = { x: number; y: number; z: number; since: number };
+
 export interface WildAnimal {
   kind: WildAnimalKind;
   x: number; y: number; z: number;
   dx: number; dz: number;
   phase: number; scale: number;
+  range?: Habitat;
+  refuge?: WildAnimalRefuge;
 }
 
 export const stockAnimalId=(a:Pick<WildAnimal,'kind'|'x'|'z'>)=>a.kind+'-'+a.x+'-'+a.z;
 
 // Include both endpoints, the space swept while walking and the turn at either end.
-function habitat(animal: WildAnimal) {
+function habitat(animal: WildAnimal): Habitat {
+  if (animal.range) return animal.range;
   const pad = animal.kind === 'chicken' ? 0 : 1;
   return {
     left: animal.x + Math.min(0, animal.dx) - pad, right: animal.x + Math.max(0, animal.dx) + pad,
@@ -22,12 +28,19 @@ function habitat(animal: WildAnimal) {
   };
 }
 
-function hasHabitat(animal: WildAnimal, available: (x: number, z: number) => boolean) {
-  const {left, right, back, front} = habitat(animal);
+function hasHabitat({left, right, back, front}: Habitat, available: (x: number, z: number) => boolean) {
   for (let z = back; z <= front; z++) for (let x = left; x <= right; x++) {
     if (!available(x, z)) return false;
   }
   return true;
+}
+
+function withinHabitat({left, right, back, front}: Habitat, x: number, z: number) {
+  return x >= left && x <= right && z >= back && z <= front;
+}
+
+export function wildHabitatContains(animal: WildAnimal, x: number, z: number) {
+  return withinHabitat(habitat(animal), x, z);
 }
 
 export function planWildAnimals(width: number, depth: number,
@@ -52,7 +65,7 @@ export function planWildAnimals(width: number, depth: number,
       const stride = direction < 2 ? length : -length;
       const animal = { kind, x, y, z, dx: direction % 2 ? stride : 0, dz: direction % 2 ? 0 : stride,
         phase: roll(salt+4), scale: (kind === 'chicken' ? .74 : .94) + roll(salt+5) * .08 };
-      if (!hasHabitat(animal, (xx, zz) => Math.hypot(xx-width/2, zz-depth/2) >= campRadius &&
+      if (!hasHabitat(habitat(animal), (xx, zz) => Math.hypot(xx-width/2, zz-depth/2) >= campRadius &&
         ground(xx, zz) === y && !reserved.has(xx + zz*width))) continue;
       const {left, right, back, front} = habitat(animal);
       for (let zz = back; zz <= front; zz++) for (let xx = left; xx <= right; xx++) reserved.add(xx + zz*width);
@@ -71,10 +84,51 @@ export function planWildAnimals(width: number, depth: number,
   return animals;
 }
 
-export function visibleWildAnimals(world: VoxelWorld, land: PlantLandUse) {
-  const occupied = occupiedLandCells(world.width, land);
-  return world.getWildAnimals().filter(a => hasHabitat(a, (x, z) =>
-    !occupied.has(x + z*world.width) && world.wildAnimalGround(x, z) === a.y));
+export function visibleWildAnimals(world: VoxelWorld, land: Pick<PlantLandUse, 'buildings'>,
+  refuges: Readonly<Record<string, WildAnimalRefuge>> = {}): WildAnimal[] {
+  // Zone overlays and crops do not physically enclose animals. Every building footprint,
+  // including blueprints and open doors, blocks the routes used by free-roaming animals.
+  const occupied = occupiedLandCells(world.width, { buildings: land.buildings, zones: [], crops: [] });
+  return world.getWildAnimals().flatMap(animal => {
+    const original = habitat(animal);
+    const refuge = refuges[stockAnimalId(animal)];
+    const available = (x: number, z: number) => !occupied.has(x + z * world.width) && world.wildAnimalGround(x, z) >= 1;
+    const level = (x: number, z: number) => available(x, z) && world.wildAnimalGround(x, z) === (refuge?.y ?? animal.y);
+    if (!refuge && hasHabitat(original, level)) return [animal];
+
+    const origin = refuge ?? animal;
+    let anchor = { x: origin.x, z: origin.z };
+    if (!available(anchor.x, anchor.z)) {
+      // Older saves can already have a building on the seed location.
+      let nearest: typeof anchor | undefined;
+      for (let radius = 1; radius < Math.max(world.width, world.depth) && !nearest; radius++) {
+        let distance = Infinity;
+        for (let dz = -radius; dz <= radius; dz++) for (let dx = -radius; dx <= radius; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius || Math.hypot(dx, dz) >= distance) continue;
+          const x = origin.x + dx, z = origin.z + dz;
+          if (!available(x, z)) continue;
+          nearest = { x, z };
+          distance = Math.hypot(dx, dz);
+        }
+      }
+      if (!nearest) return [];
+      anchor = nearest;
+    }
+    const { x, z } = anchor, y = world.wildAnimalGround(x, z);
+    const staying = withinHabitat(original, x, z);
+    const limit = staying ? original : { left: x - 2, right: x + 2, back: z - 2, front: z + 2 };
+    const clear = (cx: number, cz: number) => !occupied.has(cx + cz * world.width) && world.wildAnimalGround(cx, cz) === y;
+    let range = { left: x, right: x, back: z, front: z };
+    let area = 1;
+    for (let back = limit.back; back <= z; back++) for (let front = z; front <= limit.front; front++)
+      for (let left = limit.left; left <= x; left++) for (let right = x; right <= limit.right; right++) {
+        const candidate = { left, right, back, front }, size = (right - left + 1) * (front - back + 1);
+        if (size <= area || !hasHabitat(candidate, clear)) continue;
+        range = candidate;
+        area = size;
+      }
+    return [{ ...animal, y, range, refuge: refuge && { x, y, z, since: refuge.since } }];
+  });
 }
 
 type WildActivity = { x: number; z: number; activity: AnimalActivity };
@@ -85,14 +139,14 @@ function wildActivities(a: WildAnimal, interval: number, period: number): WildAc
   const seed = animalSeed(stockAnimalId(a)) ^ Math.floor(a.phase * 4294967296);
   const { left, right, back, front } = habitat(a);
   const waypoint = (i: number) => ({
-    x: left + Math.floor(animalRoll(seed, i, 1) * (right - left + 1)),
-    z: back + Math.floor(animalRoll(seed, i, 2) * (front - back + 1)),
+    x: i === 0 && a.refuge ? a.refuge.x : left + Math.floor(animalRoll(seed, i, 1) * (right - left + 1)),
+    z: i === 0 && a.refuge ? a.refuge.z : back + Math.floor(animalRoll(seed, i, 2) * (front - back + 1)),
     yaw: (2 * animalRoll(seed, i, 3) - 1) * Math.PI,
   });
   const from = waypoint(interval), to = waypoint(interval + 1);
   const roll = (salt: number) => animalRoll(seed, interval, salt);
   const activities: WildActivity[] = [];
-  const start = (interval - a.phase) * period;
+  const start = a.refuge ? a.refuge.since + interval * period : (interval - a.phase) * period;
   const steps = Math.abs(to.x - from.x) + Math.abs(to.z - from.z);
   const stride = animalWalkSeconds(a.kind, roll(4));
   const spare = period - stride * steps;
@@ -116,7 +170,7 @@ function wildActivities(a: WildAnimal, interval: number, period: number): WildAc
 /** The saved colony clock restores the same position, orientation and activity. */
 export function wildAnimalPose(a: WildAnimal, time: number) {
   const period = 16 + 5 * a.phase;
-  const interval = Math.floor(time / period + a.phase);
+  const interval = a.refuge ? Math.max(0, Math.floor((time - a.refuge.since) / period)) : Math.floor(time / period + a.phase);
   let route = routes.get(a);
   if (route?.interval !== interval) {
     route = { interval, activities: wildActivities(a, interval, period) };

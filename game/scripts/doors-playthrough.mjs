@@ -185,7 +185,7 @@ export default async function doors(play){
     await possess();
     await walk(21.5,19.5);
     await release();
-    await clickGameControl(play,'menu-build');
+    await clickGameControl(play,'menu-plan');
     await button('tool-interact').click();
     await wait(s=>s.tool==='interact');
     if(await page.locator('#panel-close').isVisible())await page.locator('#panel-close').click();

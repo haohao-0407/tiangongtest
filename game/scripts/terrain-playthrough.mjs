@@ -75,13 +75,13 @@ export default async function terrainPlaythrough(play) {
   };
   const terrainSettings = async (target, shape = 'brush', size = 1) => {
     await openPanel('plan', 'tool-level');
+    await click('tool-level');
     await control('terrain-shape').selectOption('brush');
     await wait((s) => s.terrain.shape === 'brush');
     await number('terrain-size', size);
     await number('terrain-target', target);
     await control('terrain-shape').selectOption(shape);
     await control('terrain-shape').press('Tab');
-    await click('tool-level');
     await wait((s) => s.tool === 'level' && s.terrain.target === target && s.terrain.size === size && s.terrain.shape === shape);
     await play.page.locator('#workspace').waitFor({ state: 'hidden' });
   };
@@ -285,14 +285,16 @@ export default async function terrainPlaythrough(play) {
   });
 
   const foundation = await play.step('multi-cell-building-automatically-plans-raised-foundation', async () => {
-    const plot = await findPlot(2, 1), target = plot.height + 1;
+    const plot = await findPlot(2, 1), target = plot.height;
     markUsed(plot);
+    const lowerTile = { x: plot.x + 1, z: plot.z, height: plot.height, cells: [[plot.x + 1, plot.z]] };
+    const cutId = await newTerrainPlan(lowerTile, target - 1);
+    await speed(6);
+    await advanceUntil(s => planBy(s, cutId)?.state === 'completed');
+    await speed(0);
+    await checkHeights(lowerTile, target - 1);
     await openPanel('build', 'build-workbench');
-    assert.ok(await control('build-height-auto').isChecked(), 'Buildings start with anchor-height sampling.');
-    await control('build-height-auto').uncheck();
-    await number('build-height', target);
-    await wait((s) => s.buildHeight === target);
-    await capture('terrain-08-multi-cell-building-foundation-controls');
+    await capture('terrain-08-building-catalog-without-foundation-controls');
     await click('build-workbench');
     await wait((s) => s.tool === 'build:workbench');
     await play.page.locator('#workspace').waitFor({ state: 'hidden' });
@@ -308,11 +310,10 @@ export default async function terrainPlaythrough(play) {
     const plan = planBy(state, building.terrainPlanId);
     assert.equal(plan.buildingId, building.id);
     assert.equal(plan.target, target);
-    assert.equal(plan.cells.length, 2);
-    assert.equal(plan.remainingFill, 2);
+    assert.equal(plan.remainingFill, 1);
     assert.ok(!state.colony.jobs.some((job) => job.type === 'construct' && job.targetId === building.id));
     await advance(2);
-    await checkHeights(plot, plot.height);
+    await checkHeights(lowerTile, target - 1);
     await capture('terrain-09-paused-building-auto-level-blueprint');
     return { id: building.id, planId: plan.id, plot, target };
   });

@@ -13,7 +13,7 @@ const cell=(s,x,z)=>s.colony.buildings.find(b=>b.x===x && b.z===z);
 export default async function wallConnections(play){
   const {VoxelWorld}=await tsImport('../assets/voxel/model.ts',import.meta.url);
   const {ColonySimulation}=await tsImport('../assets/colony/simulation.ts',import.meta.url);
-  const {buildingDimensions,isSwingDoor}=await tsImport('../assets/colony/buildings.ts',import.meta.url);
+  const {buildingDimensions,connectionLabel,isSwingDoor}=await tsImport('../assets/colony/buildings.ts',import.meta.url);
   const world=VoxelWorld.deserialize(createFacadeTerrainFixture());
   for(const tree of world.getTrees()) world.removeTree(tree.id,{recordHistory:false});
   const sim=new ColonySimulation(world),source=sim.serialize();
@@ -39,6 +39,10 @@ export default async function wallConnections(play){
   };
   const {page}=play, wait=fn=>play.waitFor(fn,{read,timeoutMs:15000}), advance=(t=.15)=>play.advance(t,{read,stepSeconds:.05});
   const button=id=>page.locator('[data-testid="'+id+'"]'), readings=[];
+  const shape = async (x,z) => {
+    const {kind,rotation,connections} = cell(await play.state(read),x,z);
+    return `${rotation * 90}° · ${connectionLabel(kind,connections)}`;
+  };
   mkdirSync(out,{recursive:true});
   const shot=async(name)=>{
     assert.ok((await play.screenshot(name)).rendered);
@@ -103,7 +107,7 @@ export default async function wallConnections(play){
   };
   await wait(s=>s.colony?.colonists.length===3);
   await play.step('旧蓝图纵墙、四角、补门和撤销',async()=>{
-    await load(false);await select(21,15);assert.match(await button('building-dimensions').innerText(),/90° · 直线/);
+    await load(false);await select(21,15);assert.match(await shape(21,15),/90° · 直线/);
     await shot('01-before-door');await fillDoor(true);await select(21,17);
     let s=await play.state(read);
     for(const [x,z,mask] of [[13,13,3],[21,13,6],[21,20,12],[13,20,9]])assert.equal(cell(s,x,z).connections,mask);
@@ -140,14 +144,14 @@ export default async function wallConnections(play){
     assert.ok(s.pcg.windows>0);
     const win=s.pcg.layout.groups.find(g=>g.axis==='x' && g.plane===13);
     await select(Math.floor((win.u0+win.u1)/2),13);await shot('05-window');
-    await select(13,17);assert.match(await button('building-dimensions').innerText(),/90° · 单轴门/);
+    await select(13,17);assert.match(await shape(13,17),/90° · 单轴门/);
     await shot('06-auto-door');
     for(const [x,z,label] of [[17,20,'07-stone-door-open'],[21,17,'08-wood-door-open']]){
       await select(x,z);await button('building-toggle-door').click();await wait(a=>cell(a,x,z).doorOpen && !a.colony.rooms.length);
       await shot(label);
       await button('building-toggle-door').click();await wait(a=>!cell(a,x,z).doorOpen && a.colony.rooms.length===1);
     }
-    await select(21,20);assert.match(await button('building-dimensions').innerText(),/L 形转角/);await shot('09-before-demolition');
+    await select(21,20);assert.match(await shape(21,20),/L 形转角/);await shot('09-before-demolition');
     await button('building-demolish').click();await runUntil(a=>!cell(a,21,20));
     s=await play.state(read);assert.equal(cell(s,21,19).connections,8);assert.equal(cell(s,20,20).connections,4);
     await select(21,19);await shot('10-demolished');

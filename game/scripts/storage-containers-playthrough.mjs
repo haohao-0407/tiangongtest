@@ -41,7 +41,7 @@ async function fixture() {
     {id:'plank-delivery',resource:'plank',amount:7,x:19,y:5,z:19,age:2,reservedBy:null},
   ];
   for (const [i,resident] of save.colonists.entries()) {
-    resident.position = [[20.5,5,18.5],[16.5,5,14.5],[13.5,5,14.5]][i];
+    resident.position = [[20.5,5,18.5],[16.5,5,14.5],[13.5,5,16.5]][i];
     resident.personal = null; resident.jobId = null; resident.destination = null; resident.path = [];
     resident.hunger = resident.rest = resident.recreation = 100;
     resident.schedule = 'day';
@@ -112,7 +112,8 @@ export default async function storageContainers(play) {
     await advance();
     if (inspect) await page.keyboard.up('Shift');
     const openFromInspector = control(`building-open-${building.kind}`);
-    if (await openFromInspector.isVisible()) await openFromInspector.click();
+    if (inspect) await openFromInspector.click();
+    else assert.equal(await openFromInspector.isVisible(),false,`${id} should open directly`);
     const type = control(`storage-type-${id}`);
     await type.waitFor({state:'visible'});
     return type;
@@ -123,6 +124,21 @@ export default async function storageContainers(play) {
   await reloadWorld(play);
   await wait(s=>s.colony.speed===0 && box(s,'legacy-box'));
   await zoom();
+
+  const layout = () => page.locator('#workspace').evaluate(panel=>{
+    const frame = panel.getBoundingClientRect();
+    const grid = panel.querySelector('.chest-grid');
+    const gridFrame = grid.getBoundingClientRect();
+    const cells = [...grid.children].map(child=>child.getBoundingClientRect());
+    const title = panel.querySelector('.storage-type-select').getBoundingClientRect();
+    const content = panel.querySelector('#panel-content');
+    return {window:panel.offsetWidth,height:panel.offsetHeight,cell:grid.firstElementChild.offsetWidth,
+      columns:cells.filter(cell=>Math.abs(cell.top-cells[0].top)<1).length,rows:new Set(cells.map(cell=>cell.top)).size,
+      left:frame.left,right:frame.right,titleFits:title.left>=frame.left&&title.right<=frame.right,
+      lastRowVisible:cells.at(-1).bottom<=content.getBoundingClientRect().bottom+1,
+      scrolls:content.scrollHeight>content.clientHeight,scrollsHorizontally:content.scrollWidth>content.clientWidth,
+      gap:Math.max(cells[0].left-gridFrame.left,gridFrame.right-Math.max(...cells.map(cell=>cell.right)))};
+  });
 
   const oldType = await open('legacy-box');
   assert.equal(await oldType.inputValue(),'independent');
@@ -154,10 +170,63 @@ export default async function storageContainers(play) {
   assert.equal(await page.locator('.chest-cell.covered').count(),1);
   assert.equal(await page.locator('.chest-cell[data-index="4"] [data-item="wheatSeed"] .wh-count').innerText(),'1');
   assert.equal(await page.locator('.shelf-cell-name').filter({hasText:'小麦种子包'}).count(),1);
+  assert.equal(await page.locator('.chest-cell[data-index="4"] [data-item="cornSeed"] .wh-count').innerText(),'2');
+  const shelfDesktop = await layout();
+  assert.deepEqual([shelfDesktop.columns,shelfDesktop.rows],[8,3]);
+  assert.equal(shelfDesktop.window,534);
+  assert.ok(Math.abs(shelfDesktop.height-310)<=25 && !shelfDesktop.scrolls && !shelfDesktop.scrollsHorizontally,JSON.stringify(shelfDesktop));
+  assert.ok(Math.abs(shelfDesktop.left+shelfDesktop.right-page.viewportSize().width)<=2);
   await shelfType.selectOption('materials');
   await wait(s=>s.colony.buildings.find(b=>b.id==='main-shelf').storageClass==='materials');
   await capture('storage-02-shelf-desktop');
+  const shelfSearch = page.getByRole('searchbox',{name:'搜索架上物品'});
+  await shelfSearch.fill('小麦');
+  await page.getByRole('button',{name:'槽位顺序'}).click();
+  assert.equal(await page.locator('.chest-cell').first().getAttribute('data-index'),'4');
+  assert.equal(await page.locator('.chest-grid [data-item]').count(),1);
+  await shelfSearch.clear();
+  await page.locator('.wh-cat-trigger').click();
+  await page.locator('.wh-cat-option[data-cat="seed"]').click();
+  assert.equal(await page.locator('.chest-grid [data-item]').count(),2);
+  await page.locator('.wh-cat-trigger').click();
+  await page.locator('.wh-cat-option[data-cat="all"]').click();
   await close();
+
+  // Test reach and manual transfer while residents are still at their fixture positions.
+  const startingResidents = (await read()).colony.colonists;
+  const leaveCharacter = async () => {
+    await close();
+    const {width,height} = page.viewportSize();
+    await page.mouse.click(width*.66,height*.46,{button:'middle'});
+    await advance(.15);
+    await page.keyboard.down('KeyR');
+    await advance(.1);
+    await page.keyboard.up('KeyR');
+    await wait(s=>s.camera.mode==='god');
+    await returnToMap(play);
+  };
+  await possessResident(play,startingResidents[0].id);
+  await open('main-shelf');
+  const planks = page.locator('.chest-cell[data-index="0"] [data-item="plank"]');
+  await planks.click({button:'right'});
+  await page.locator('#item-menu [data-item-action="take"]').click();
+  await wait(s=>s.colony.resources.plank===2 && s.colony.playerBag.some(stack=>stack?.resource==='plank' && stack.count===1));
+  const hotbar = page.locator('#hotbar [data-item="plank"]');
+  const source = await hotbar.boundingBox(), target = await planks.boundingBox();
+  assert.ok(source && target);
+  await page.mouse.move(source.x+source.width/2,source.y+source.height/2);
+  await page.mouse.down();
+  await page.mouse.move(target.x+target.width/2,target.y+target.height/2,{steps:12});
+  await page.mouse.up();
+  const returned = await wait(s=>s.colony.resources.plank===3 && !s.colony.playerBag.some(stack=>stack?.resource==='plank'));
+  assert.equal(shelfCount(returned,'plank'),3);
+  await capture('storage-06-shelf-manual-transfer');
+  await leaveCharacter();
+  await possessResident(play,startingResidents[2].id);
+  await open('legacy-box');
+  assert.equal(await page.locator('.chest-cell[data-index="0"] .wh-count').innerText(),'4');
+  await capture('storage-07-character-chest-direct');
+  await leaveCharacter();
 
   await play.mouse.move([.5,.46]);
   await play.keyboard.press('Digit1');
@@ -184,16 +253,6 @@ export default async function storageContainers(play) {
 
   const desktop = await open('food-box');
   assert.equal(await desktop.inputValue(),'food');
-  const layout = () => page.locator('#workspace').evaluate(panel=>{
-    const frame = panel.getBoundingClientRect();
-    const grid = panel.querySelector('.chest-grid');
-    const cells = [...grid.children].map(child=>child.getBoundingClientRect());
-    const title = panel.querySelector('.storage-type-select').getBoundingClientRect();
-    return {window:panel.offsetWidth,cell:grid.firstElementChild.offsetWidth,columns:cells.filter(cell=>Math.abs(cell.top-cells[0].top)<1).length,
-      left:frame.left,right:frame.right,titleFits:title.left>=frame.left&&title.right<=frame.right,
-      lastRowVisible:cells.at(-1).bottom<=panel.querySelector('#panel-content').getBoundingClientRect().bottom+1,
-      gap:Math.max(cells[0].left-grid.getBoundingClientRect().left,grid.getBoundingClientRect().right-cells.at(-1).right)};
-  });
   const wide = await layout();
   assert.ok(wide.window<440 && wide.cell>=63 && wide.gap<24 && wide.titleFits,JSON.stringify(wide));
   assert.equal(wide.columns,5);
@@ -223,29 +282,19 @@ export default async function storageContainers(play) {
   const restoredShelf = await open('main-shelf',{inspect:true});
   assert.equal(await restoredShelf.inputValue(),'materials');
   assert.equal(await page.locator('.chest-cell[data-index="0"] [data-item="plank"] .wh-count').innerText(),'10');
-  await resizeStorage(390,520);
+  await resizeStorage(390,440);
   const shelfNarrow = await layout();
   assert.ok(shelfNarrow.left>=8 && shelfNarrow.right<=382 && shelfNarrow.cell>=51 && shelfNarrow.titleFits,JSON.stringify(shelfNarrow));
-  assert.equal(shelfNarrow.columns,4);
+  assert.ok(shelfNarrow.columns<8 && shelfNarrow.scrolls && !shelfNarrow.scrollsHorizontally,JSON.stringify(shelfNarrow));
+  await page.locator('.chest-cell[data-index="23"]').scrollIntoViewIfNeeded();
+  assert.equal(await page.locator('.chest-cell[data-index="23"]').evaluate(cell=>{
+    const content = cell.closest('#panel-content').getBoundingClientRect();
+    const slot = cell.getBoundingClientRect();
+    return slot.top>=content.top-1 && slot.bottom<=content.bottom+1;
+  }),true);
   await capture('storage-05-shelf-narrow-after-reload');
   await resizeStorage(1280,720);
   await close();
 
-  await possessResident(play,saved.colony.colonists[0].id);
-  await open('main-shelf');
-  const planks = page.locator('.chest-cell[data-index="0"] [data-item="plank"]');
-  await planks.click({button:'right'});
-  await page.getByRole('button',{name:'确认取出'}).click();
-  await wait(s=>s.colony.resources.plank===9 && s.colony.playerBag.some(stack=>stack?.resource==='plank' && stack.count===1));
-  const hotbar = page.locator('#hotbar [data-item="plank"]');
-  const source = await hotbar.boundingBox(), target = await planks.boundingBox();
-  assert.ok(source && target);
-  await page.mouse.move(source.x+source.width/2,source.y+source.height/2);
-  await page.mouse.down();
-  await page.mouse.move(target.x+target.width/2,target.y+target.height/2,{steps:12});
-  await page.mouse.up();
-  const returned = await wait(s=>s.colony.resources.plank===10 && !s.colony.playerBag.some(stack=>stack?.resource==='plank'));
-  assert.equal(shelfCount(returned,'plank'),10);
-  await capture('storage-06-shelf-manual-transfer');
-  return {wide,narrow,shelfNarrow,preferred:99,overflow:7,shelf:10};
+  return {wide,narrow,shelfDesktop,shelfNarrow,preferred:99,overflow:7,shelf:10};
 }

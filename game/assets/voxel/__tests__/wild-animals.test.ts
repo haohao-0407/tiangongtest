@@ -1,7 +1,9 @@
 import { expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { ColonySimulation } from '../../colony/simulation.ts';
+import { pastureLayout } from '../../colony/pasture.ts';
 import { BLOCK, VoxelWorld } from '../model.ts';
-import { planWildAnimals, visibleWildAnimals, WILD_ANIMAL_KINDS, wildAnimalPose } from '../wild-animals.ts';
+import { planWildAnimals, stockAnimalId, visibleWildAnimals, WILD_ANIMAL_KINDS, wildAnimalPose } from '../wild-animals.ts';
 
 const size = { width: 96, depth: 90, height: 20 };
 const empty = { buildings: [], zones: [], crops: [] };
@@ -26,20 +28,90 @@ it('seeds distinct herds with clear, non-overlapping grazing areas outside camp'
   expect(planWildAnimals(8, 8, () => .5, () => -1)).toEqual([]);
 });
 
-it('removes obstructed habitats and restores them on undo and save reload', () => {
+it('keeps identities when habitat tiles are occupied and routes around solid footprints and water', () => {
   const world = new VoxelWorld('valley', size);
   const [a,b,c,d] = world.getWildAnimals();
   const end = (animal: typeof a) => ({ x:animal.x+animal.dx, z:animal.z+animal.dz, w:1, d:1 });
-  const land = { buildings:[end(a)], zones:[end(b)], crops:[end(c)] };
-  expect(visibleWildAnimals(world,land).filter(animal => [a,b,c].includes(animal))).toEqual([]);
+  const land = { buildings:[end(a),end(b),end(c)], zones:[], crops:[] };
   const tile = end(d);
   world.set(tile.x, d.y, tile.z, BLOCK.Water);
-  expect(visibleWildAnimals(world,land)).not.toContain(d);
+  const animals = visibleWildAnimals(world,land);
+  expect(animals.map(stockAnimalId)).toEqual(world.getWildAnimals().map(stockAnimalId));
+  for (const animal of animals) for (let t = 120; t < 240; t += .25) {
+    const pose = wildAnimalPose(animal,t), x = Math.floor(pose.x), z = Math.floor(pose.z);
+    expect(world.wildAnimalGround(x,z)).toBe(animal.y);
+    expect(land.buildings.some(b => b.x === x && b.z === z)).toBe(false);
+  }
   const restored = new VoxelWorld('old', size);
   restored.load(world.serialize());
   expect(visibleWildAnimals(restored,land)).toEqual(visibleWildAnimals(world,land));
   world.undo();
   expect(visibleWildAnimals(world,empty)).toEqual(world.getWildAnimals());
+});
+
+it('moves wild animals out of the full rotated blueprint and restores their exact saved poses', () => {
+  const world = new VoxelWorld('valley', size), sim = new ColonySimulation(world);
+  const id = 'pig-33-53';
+  const before = sim.animalPoses().find(a => a.id === id)!;
+  const x = Math.floor(before.x), z = Math.floor(before.z);
+  const result = sim.command({action:'build',kind:'bed',x:x-1,z,rotation:1});
+  expect(result).toMatchObject({ok:true});
+  expect(sim.snapshot().buildings.find(b => b.id === result.id)).toMatchObject({w:2,d:1,rotation:1});
+  const after = sim.animalPoses().find(a => a.id === id)!;
+  expect(Math.abs(Math.floor(after.x)-x)+Math.abs(Math.floor(after.z)-z)).toBe(1);
+  expect(Math.floor(after.z) !== z || Math.floor(after.x) > x).toBe(true);
+  const restored = new ColonySimulation(world);
+  restored.load(sim.serialize());
+  expect(restored.animalPoses()).toEqual(sim.animalPoses());
+});
+
+it('rejects a blueprint, chest and carried facility before changing resources when the animal has no safe exit', () => {
+  const world = new VoxelWorld('valley', size), sim = new ColonySimulation(world);
+  const animal = world.getWildAnimals().find(a => stockAnimalId(a) === 'pig-33-53')!;
+  const { x, y, z } = animal;
+  for (const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]) world.set(x+dx,y-1,z+dz,BLOCK.Sand);
+  const resident = sim.possessColonist(sim.snapshot().colonists[0]!.id)!;
+  sim.updateControlledPose([x+1.5,y,z+.5],0,100);
+  resident.bag[0]={resource:'building:wall',count:2};
+  const before = sim.serialize(), rejected = { ok:false, message:'此处有动物，请先移开' };
+  expect(sim.animalPoses().find(a => a.id === stockAnimalId(animal))).toMatchObject({ x:x+.5,z:z+.5 });
+  expect(sim.command({action:'build',kind:'floor',x,z})).toEqual(rejected);
+  expect(sim.command({action:'place-chest',x,z})).toEqual(rejected);
+  expect(sim.placeCarriedBuilding(x,z,0,resident.position)).toEqual(rejected);
+  expect(sim.serialize()).toEqual(before);
+});
+
+it('keeps a pasture animal and the same released individual when their cells are built on', () => {
+  const file = JSON.parse(readFileSync(new URL('../../../docs/pasture-harvest-04-qa-2026-11-27/pasture-final-save.json',import.meta.url),'utf8'));
+  const world = VoxelWorld.deserialize(file.voxel), sim = new ColonySimulation(world);
+  const zone = file.colony.zones.find((z:{pasture?:unknown})=>z.pasture);
+  const animal = zone.pasture.animals[0];
+  const [x,z] = pastureLayout(zone).interior.find(([cx,cz])=>!file.colony.buildings.some(
+    (b:{x:number;z:number;w:number;d:number})=>cx>=b.x&&cx<b.x+b.w&&cz>=b.z&&cz<b.z+b.d))!;
+  zone.pasture.animals=[{...animal,state:'home',x,z,homeX:x,homeZ:z,activity:undefined}];
+  sim.load(file.colony);
+  const station = sim.command({action:'build',kind:'henNest',x,z});
+  expect(station).toMatchObject({ok:true});
+  const inside = sim.animalPoses().find(a=>a.id===animal.id)!;
+  expect(inside.state).toBe('home');
+  expect(Math.abs(Math.floor(inside.x)-x)+Math.abs(Math.floor(inside.z)-z)).toBe(1);
+
+  let release:[number,number,number]|undefined;
+  for(let cz=zone.z-3;cz<zone.z+zone.d+3&&!release;cz++)for(let cx=zone.x-3;cx<zone.x+zone.w+3;cx++){
+    const spot:[number,number,number]=[cx,sim.getGroundHeight(cx,cz),cz];
+    if(sim.canReleasePastureAnimal(animal.id,spot)){release=spot;break;}
+  }
+  expect(release).toBeDefined();
+  const [rx,ry,rz]=release!;
+  expect(sim.movePastureAnimal(animal.id,[rx,ry,rz])).toMatchObject({ok:true});
+  const floor = sim.command({action:'build',kind:'floor',x:rx,z:rz});
+  expect(floor).toMatchObject({ok:true});
+  const outside = sim.animalPoses().filter(a=>a.id===animal.id);
+  expect(outside).toEqual([expect.objectContaining({state:'wild',released:true,kind:animal.kind})]);
+  expect(Math.abs(Math.floor(outside[0]!.x)-rx)+Math.abs(Math.floor(outside[0]!.z)-rz)).toBe(1);
+  const reloaded = new ColonySimulation(world);
+  reloaded.load(sim.serialize());
+  expect(reloaded.animalPoses().filter(a=>a.id===animal.id)).toEqual(outside);
 });
 
 it('uses the saved simulation clock for movement, pauses and reloads', () => {

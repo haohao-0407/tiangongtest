@@ -297,6 +297,45 @@ it('moves a settled animal transactionally and fits two juvenile chickens in a o
   expect(poses[0]!.x).not.toBe(poses[1]!.x);
 });
 
+it('releases capacity and husbandry reservations, saves a roaming animal, and restores it when a resident order is canceled',()=>{
+  const file=legacyFixture(),world=VoxelWorld.deserialize(file.voxel);
+  const source=file.colony.zones.find((zone:{pasture?:unknown})=>zone.pasture);
+  const cow=source.pasture.animals[0];
+  cow.readyAt=0;
+  const sim=new ColonySimulation(world);
+  sim.load(file.colony);
+  sim.command({action:'speed',value:1});
+  sim.tick(1.25);
+  const job=sim.snapshot().jobs.find(job=>job.type==='husbandry'&&job.targetId===cow.id);
+  expect(job).toBeDefined();
+  const before=sim.pastureDropTargets(cow).find(p=>p.id===source.id)!;
+  const cells=Array.from({length:source.d+2},(_,i)=>source.z-1+i)
+    .map(z=>[source.x-1,sim.getGroundHeight(source.x-1,z),z] as [number,number,number]);
+  const landing=cells.find(cell=>sim.canReleasePastureAnimal(cow.id,cell))!;
+  expect(landing).toBeDefined();
+  expect(sim.movePastureAnimal(cow.id,landing)).toMatchObject({ok:true});
+  expect(sim.pastureDropTargets(cow).find(p=>p.id===source.id)?.used).toBe(before.used-stockVolume(cow));
+  expect(sim.snapshot().jobs.find(entry=>entry.id===job?.id)).toBeUndefined();
+  const poses=()=>sim.animalPoses().filter(a=>a.id===cow.id);
+  expect(poses()).toEqual([expect.objectContaining({kind:'cow',young:false,female:true,state:'wild',released:true,
+    x:landing[0]+.5,y:landing[1],z:landing[2]+.5})]);
+  sim.tick(.87);
+  const beforeSave=poses();
+  sim.load(sim.serialize());
+  expect(poses()).toEqual(beforeSave);
+  const order=sim.command({action:'herdAnimal',id:source.id,animalId:cow.id});
+  expect(order).toMatchObject({ok:true});
+  expect(poses()).toEqual([expect.objectContaining({state:'ordered'})]);
+  const herdJob=sim.snapshot().jobs.find(job=>job.targetId===cow.id&&job.type==='herd')!;
+  sim.load(sim.serialize());
+  expect(sim.command({action:'cancel',id:herdJob.id}).ok).toBe(true);
+  expect(poses()).toEqual([expect.objectContaining({state:'wild',released:true})]);
+  const recapture=sim.pastureDropTargets(cow).find(target=>target.id===source.id)!.cells[0]!;
+  expect(sim.placeWildAnimal(cow.id,[recapture[0],sim.getGroundHeight(...recapture),recapture[1]]).ok).toBe(true);
+  expect(poses()).toEqual([expect.objectContaining({state:'home',female:true})]);
+  expect(sim.snapshot().zones.find(zone=>zone.id===source.id)?.pasture?.animals.find(a=>a.id===cow.id)?.readyAt).toBe(cow.readyAt);
+});
+
 it('keeps independently walking and grazing livestock inside the pasture through an open gate and a mid-step reload',()=>{
   const file=legacyFixture(), world=VoxelWorld.deserialize(file.voxel);
   const sim=new ColonySimulation(world);sim.load(file.colony);

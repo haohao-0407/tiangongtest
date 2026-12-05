@@ -391,10 +391,8 @@ export default async function dualViewProbe(play) {
   await play.page.locator('#workspace .wh-cell[data-item]').first().click({ button: 'right' });
   await advance(0.4);
   assert.equal(await itemMenu.isVisible(), true, '右键格子应弹出物品菜单');
-  assert.equal(await play.page.locator('#item-menu [data-item-action="select"]').count(), 1, '菜单应有「选中」');
+  assert.equal(await play.page.locator('#item-menu [data-item-action="select"]').count(), 0, '菜单省略无实际操作的「选中」');
   assert.equal(await play.page.locator('#item-menu [data-item-action="take"]').count(), 1, '菜单应有「获取」');
-  assert.equal(await play.page.locator('#item-menu [data-item-action="focus"]').count(), 1, '菜单应有「聚焦」');
-  assert.equal(await itemMenu.locator('button').first().getAttribute('data-item-action'), 'take');
   await chooseQuantity(3);
   await play.screenshot('item-menu');
 

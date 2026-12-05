@@ -45,10 +45,24 @@ export default async function buildPlacement(play) {
   await returnToMap(play);
   await wait(s => s.tool === 'inspect' && s.colony.speed === 0);
   await control('menu-build').click();
+  await play.step('catalog-starts-with-categories-and-explains-locked-cards', async () => {
+    assert.equal(await content.locator(':scope > :first-child').getAttribute('class'), 'panel-tabs');
+    assert.equal(await content.locator('.selected-build,.building-controls,.foundation-controls,.building-tool-actions').count(), 0);
+    await capture('building-catalog-without-confirmation');
+    const locked = control('build-solar');
+    await locked.scrollIntoViewIfNeeded();
+    assert.ok(await locked.isDisabled());
+    assert.match(await locked.innerText(), /太阳能板.*需研究/s);
+    const box = await locked.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    assert.equal((await play.state(read)).tool, 'inspect');
+    assert.ok(await workspace.isVisible());
+    await capture('building-catalog-research-lock');
+  });
   await play.step('hide-build-menu-while-previewing-and-rotate', async () => {
     await select('floor');
     const terrain = await findGround();
-    await control('build-rotate').click();
+    await page.keyboard.press('KeyR');
     await play.mouse.move(terrain);
     await wait(s => s.buildRotation === 1 && s.placementPreview);
     await capture('build-preview-with-menu-hidden');
@@ -94,6 +108,16 @@ export default async function buildPlacement(play) {
     await returned();
     await wait(s => s.status === '已取消摆放');
     await capture('right-click-restores-build-menu');
+  });
+
+  await play.step('wooden-chest-places-immediately', async () => {
+    const before = await play.state(read);
+    await select('chest');
+    await play.mouse.click(await findGround());
+    const placed = await wait(s => s.colony.chests.length === before.colony.chests.length + 1);
+    assert.ok(placed.colony.buildings.at(-1).complete);
+    await returned();
+    await capture('wooden-chest-placed');
   });
 
   await reloadWorld(play);

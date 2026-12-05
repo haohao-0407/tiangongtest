@@ -141,6 +141,8 @@ export default async function planningSubmission(play) {
     };
     const panelText = await panel.locator('.panel-content').innerText();
     assert.doesNotMatch(panelText, /整地蓝图|农田作物|仓储用途|地面仓储 \d+ 片|待执行 \d+|受阻 \d+/);
+    assert.equal(await panel.locator('.panel-content > :first-child').getAttribute('class'), 'planning-tools');
+    assert.equal(await panel.locator('.planning-legend,.terrain-controls').count(), 0);
     assert.equal(await panel.locator('.planning-tools button').count(), 7);
     assert.equal(await panel.locator('.panel-content > .thought.bad').count(), 0);
     assert.ok(initial.colony.terrainPlans.length && initial.colony.zones.some(z => z.kind === 'stockpile'));
@@ -304,8 +306,9 @@ export default async function planningSubmission(play) {
 
   await play.step('new terrain only, and finish after leaving the tool', async () => {
     await toPlan();
-    await control('terrain-shape').selectOption('rectangle');
     const point = await select('level');
+    await control('terrain-shape').selectOption('rectangle');
+    await wait(s => s.terrain.shape === 'rectangle');
     await startTerrainStroke(point, 25, 11);
     await play.mouse.move(point(28.5, 14.5));
     await wait(s => s.terrain.preview.cells === 16);
@@ -341,10 +344,10 @@ export default async function planningSubmission(play) {
     assert.deepEqual((await state()).planningGridSubmission, settled(5));
     await shot('13-duplicate-terrain-no-repeat');
     await toPlan();
-    await control('terrain-target').fill('5');
-    await control('terrain-target').press('Tab');
-    await wait(s => s.terrain.target === 5);
     const empty = await select('level');
+    await control('terrain-target').fill('5');
+    await control('terrain-sample').focus();
+    await wait(s => s.terrain.target === 5);
     await startTerrainStroke(empty, 22, 27);
     await page.mouse.up();
     const noWork = await wait(s => s.colony.terrainPlans.length === 4);

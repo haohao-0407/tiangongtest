@@ -6,7 +6,6 @@ import { mountZoneMarquee } from './zone-marquee.ts';
 import { renderMarketCalendar } from './market-calendar.ts';
 import { materialHud, renderMaterialDetails } from './task-materials.ts';
 import { taskMaterials } from '../colony/task-materials.ts';
-import { planningHeightColor } from '../colony/planning-height.ts';
 import { createGuideShop } from './guide-shop.ts';
 import { residentMap, residentWindow, type HousingCamera } from './resident-housing.ts';
 import { mountPastureCapacity } from './pasture-capacity.ts';
@@ -18,10 +17,10 @@ import {
   coldEffect, premiumCount, coldSaleValue, RESOURCE_PRICES, CROP_DEFS, CROP_KINDS, CROP_SEEDS, CROP_TYPES, DEFAULT_CROP, DISH_TYPES, RESEARCH_DEFS, RESOURCE_NAMES, RESOURCE_TYPES, SCHEDULES, buildingItemKind, cropPlantingItem, cropForPlantingItem, inventorySpace, isCropKind, isCropSeed, isResource, isSupplyType, itemName, workPercent,
   type ColonyCommand, type ColonySnapshot, type CropSeed, type CropType, type DishType, type ColonistView, type InventoryItem, type InventoryLocation, type PlayerInventorySlot, type Resource, type SupplyType, type MapToolMenu,
 } from '../colony/contracts.ts';
-import { buildingDimensions, buildingSealsRoom, connectionLabel, isManualDoor } from '../colony/buildings.ts';
+import { buildingDimensions, connectionLabel, isManualDoor, resourceProducer } from '../colony/buildings.ts';
 import { packageSize, warehouseSlotContents } from '../colony/warehouse.ts';
 import { PLAZA_RECIPE } from '../colony/plaza.ts';
-import { treeBounds, treeWoodYield, type TreeInstance } from '../voxel/trees.ts';
+import type { TreeInstance } from '../voxel/trees.ts';
 import buildingIcons from './building-icons.json';
 import { RECIPES, recipeCost, recipeFor } from '../colony/recipes.ts';
 
@@ -171,12 +170,6 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     .material-details li>span{grid-column:1/-1}
     .material-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:5px}
     .material-actions button{font-size:11px}
-    .planning-legend{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-bottom:6px;padding:7px 9px;
-      border:1px solid var(--fx-homestead-line);border-radius:8px;background:#fffdf7}
-    .plan-legend-key{display:inline-flex;align-items:center;gap:4px;font-size:11px}
-    .plan-legend-key i{display:grid;place-items:center;width:13px;height:13px;border:1px solid #28332246;border-radius:3px;font-style:normal}
-    .plan-legend-key.blocked i{background:#e4564dbb;color:#171010;font-weight:bold}
-    .selection-summary .panel-note{margin:2px 0}
     .map-tool-return{flex:0 0 auto;padding:4px 7px;line-height:1.2;white-space:nowrap}
     .market-ledger-entry + .market-ledger-entry{border-top:1px solid var(--fx-homestead-line);margin-top:6px;padding-top:6px}
     .market-ledger-entry p,.resident-arrival-hint{font-size:11px}
@@ -221,6 +214,23 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   releases.push(()=>housingMap.dispose());
   const pastureCapacity = mountPastureCapacity(worldUi, () => send('cancel-animal-grab'));
   releases.push(() => pastureCapacity.dispose());
+  const canvas = host.canvas instanceof HTMLCanvasElement ? host.canvas : undefined;
+  let animalCursor: 'grab' | 'grabbing' | null = null, previousCursor = '';
+  const setAnimalCursor = (cursor: typeof animalCursor) => {
+    if (!canvas || cursor === animalCursor) return;
+    if (animalCursor === null || canvas.style.cursor !== animalCursor) previousCursor = canvas.style.cursor;
+    canvas.style.cursor = cursor ?? previousCursor;
+    animalCursor = cursor;
+  };
+  if (canvas) {
+    on(canvas, 'pointerenter', () => send('animal-pointer', { inside: true }));
+    on(canvas, 'pointerleave', () => {
+      setAnimalCursor(null);
+      send('animal-pointer', { inside: false });
+    });
+    on(win, 'blur', () => setAnimalCursor(null));
+    releases.push(() => setAnimalCursor(null));
+  }
   const colonyCommand = (command: ColonyCommand) => send('colony', { command });
   const portrait = ui.resourceUrl('ui/guide-portrait.png');
   if (!portrait.ok) { ui.dispose(); throw portrait.error; }
@@ -307,9 +317,9 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       shortage ? `缺 ${shortage}，下蓝图后等待补料` : '材料齐备',
     ].join(' · ');
     rotateBuild.disabled = !def;
-    const floating = get('build-toolbar'), inBuild = panel === 'build' && !get('workspace').hidden;
-    floating.hidden = inBuild || !def || (state?.camera?.mode ?? 'god') !== 'god' || !!panel || !get('settings').hidden || !get('help').hidden || !get('inspector').hidden;
-    if (!inBuild && !floating.hidden && buildControls.parentElement !== floating) floating.append(buildControls);
+    const floating = get('build-toolbar');
+    floating.hidden = !def || (state?.camera?.mode ?? 'god') !== 'god' || !!panel || !get('settings').hidden || !get('help').hidden || !get('inspector').hidden;
+    if (!floating.hidden && buildControls.parentElement !== floating) floating.append(buildControls);
   }
   const buildingPhase = (phase?: string) => ({ preparingTerrain: '整平地基', readyToBuild: '等待施工', constructing: '正在施工', completed: '已完工' }[phase ?? ''] ?? '等待施工');
   function syncTerrainControls() {
@@ -337,8 +347,8 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       planningPanelOpen = inPlan;
       send('planning-panel', { open: inPlan });
     }
-    floating.hidden = inPlan || currentTool !== 'level' || (state?.camera?.mode ?? 'god') !== 'god' || !!panel || !get('settings').hidden || !get('help').hidden || !get('inspector').hidden;
-    if (!inPlan && !floating.hidden && terrainControls.parentElement !== floating) floating.append(terrainControls);
+    floating.hidden = currentTool !== 'level' || (state?.camera?.mode ?? 'god') !== 'god' || !!panel || !get('settings').hidden || !get('help').hidden || !get('inspector').hidden;
+    if (!floating.hidden && terrainControls.parentElement !== floating) floating.append(terrainControls);
     syncBuildControls();
   }
   const workspace = get('workspace');
@@ -354,6 +364,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   const workspaceDockItems = [...workspaceDock.querySelectorAll<HTMLElement>(':scope > *')];
   type WorkspacePoint = { x: number; y: number };
   let workspaceCenter: WorkspacePoint | null = null;
+  let shelfCenter: WorkspacePoint | null = null;
   let workspaceDrag: { pointerId: number; offsetX: number; offsetY: number } | null = null;
   workspaceTitle.style.cursor = 'grab';
   workspaceTitle.style.touchAction = 'none';
@@ -404,16 +415,22 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const halfWidth = workspace.offsetWidth / 2, halfHeight = workspace.offsetHeight / 2;
     // Keep the map center visible when opening the planning grid on a wide screen.
     const defaultX = panel === 'plan' && frameWidth >= 980 ? frameWidth - margin - halfWidth : frameWidth / 2;
-    const center = dragCenter ?? workspaceCenter ?? { x: defaultX, y: (top + dockTop - 10) / 2 };
+    const isShelf = panel === 'chest' && workspace.dataset.storageKind === 'shelf';
+    const savedCenter = isShelf ? shelfCenter : workspaceCenter;
+    const center = dragCenter ?? savedCenter ?? { x: defaultX, y: (top + dockTop - 10) / 2 };
     const x = Math.max(margin, Math.min(center.x - halfWidth, frameWidth - margin - 2 * halfWidth));
     const y = Math.max(top, Math.min(center.y - halfHeight, bottom - 2 * halfHeight));
     workspace.style.left = `${x}px`;
     workspace.style.top = `${y}px`;
 
     // Only a drag changes the shared center. A larger panel may temporarily clamp it.
-    if (dragCenter) workspaceCenter = { x: x + halfWidth, y: y + halfHeight };
+    if (dragCenter) {
+      const clampedCenter = { x: x + halfWidth, y: y + halfHeight };
+      if (isShelf) shelfCenter = clampedCenter;
+      else workspaceCenter = clampedCenter;
+    }
     // A moved panel can overlap the hotbar. Keep its controls above the slots.
-    workspace.style.zIndex = workspaceCenter ? '23' : '';
+    workspace.style.zIndex = dragCenter || savedCenter ? '23' : '';
   };
   workspaceTitle.addEventListener('pointerdown', event => {
     if (!panel || event.button !== 0 || !event.isPrimary || workspaceDrag ||
@@ -628,36 +645,8 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     }
   }
 
-  let selectedBuild: keyof typeof BUILDING_DEFS | undefined, buildCategory = 'all';
+  let buildCategory = 'all';
   function renderBuild(c: ColonySnapshot, root: HTMLElement) {
-    root.append(note('选中建筑后点击「进入放置」，再到地图上左键放置。Ctrl + 左键连续摆放，Esc 或右键返回建造面板，R 旋转。'));
-    root.append(buildControls); syncBuildControls();
-    const selection = selectedBuild && BUILDING_DEFS[selectedBuild];
-    if (selection) {
-      const selected = make('div', 'selected-build');
-      const place = withArt(button('进入放置', 'enter-building-placement', undefined, 'primary'), '09_confirm');
-      place.disabled = !!selection.research && !c.research.completed.includes(selection.research);
-      place.addEventListener('click', () => { startMapTool('build', selection.id === 'chest' ? 'place-chest' : 'build:' + selection.id); });
-      const {w,d,h} = buildingDimensions(selection.id, selection.id === 'chest' ? 0 : state?.buildRotation ?? 0);
-      const shortage = buildShortage(selection,c);
-      const summary = make('div','selection-summary');
-      summary.append(make('strong','',selection.name),
-        note(`占地 ${w} × ${d} 格 · 高 ${h} 格 · ${selection.id === 'chest' ? '落点标高 · 即时放置' : state?.buildHeight == null ? '自动地基' : '地基标高 '+state.buildHeight}`),
-        note(costText(selection.cost) || '无需材料'));
-      if (place.disabled) summary.append(note(`需研究：${RESEARCH_DEFS[selection.research!].name}`));
-      else if (shortage) summary.append(make('p','thought bad',
-        `缺 ${shortage} · ${selection.id === 'chest' ? '补齐后才能放置' : '可先放蓝图，补齐后施工'}`));
-      selected.append(summary, place); root.append(selected);
-    }
-    const actions = make('div', 'building-tool-actions');
-    actions.append(withArt(toolButton('查看物体', 'inspect', 'tool-inspect'), '06_target'), toolButton('↔ 开关门', 'interact', 'tool-interact'), toolButton('⌫ 清除', 'clear', 'tool-clear', 'danger'));
-    root.append(actions);
-    const foundation = make('div', 'foundation-controls'), autoLabel = make('label', 'foundation-auto'), auto = make('input');
-    auto.type = 'checkbox'; auto.id = 'build-height-auto'; auto.dataset.testid = 'build-height-auto'; auto.checked = state?.buildHeight == null;
-    autoLabel.append(auto, make('span', '', '采用落点地面标高'));
-    const height = numberField('地基标高', 'build-height', state?.buildHeight ?? state?.terrain?.target ?? 6);
-    height.input.min = String(state?.terrain?.minHeight ?? 1); height.input.max = String(state?.terrain?.maxHeight ?? 22); height.input.disabled = auto.checked;
-    foundation.append(autoLabel, height.label); root.append(foundation);
     // 45 种建筑挤一屏太乱，按类别分组。类别来自 BUILDING_DEFS 的 category 字段，
     // 没写的算「核心」——那是我最早做的 12 种。
     const GROUP_ORDER: { key: string; label: string }[] = [
@@ -692,8 +681,8 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       const locked = !!def.research && !c.research.completed.includes(def.research);
       const short = Object.entries(def.cost).some(([r, amount]) => c.resources[r as Resource] < (amount ?? 0));
       const b = button('', `build-${def.id}`, undefined, 'build-card');
-      b.setAttribute('aria-pressed', String(selectedBuild === def.id));
-      b.addEventListener('click', () => { selectedBuild = def.id; renderPanel(true); });
+      b.disabled = locked;
+      b.addEventListener('click', () => startMapTool('build', def.id === 'chest' ? 'place-chest' : 'build:' + def.id));
       const title = make('span', 'card-title'); title.append(buildingCardIcon(def.id), make('span', '', def.name));
       const dimensions = buildingDimensions(def.id, state?.buildRotation ?? 0);
       b.append(title, make('span', 'card-description', `${dimensions.w} × ${dimensions.d} 格 · 高 ${dimensions.h} 格 · ${def.description}`),
@@ -720,18 +709,6 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     }
   }
   function renderPlan(c: ColonySnapshot, root: HTMLElement) {
-    const legend = make('div', 'planning-legend');
-    legend.dataset.testid = 'planning-legend';
-    legend.append(make('strong','','框选图例'));
-    for (const [delta, label] of [[-2,'较低'],[0,'起点标高'],[2,'较高']] as const) {
-      const key = make('span','plan-legend-key',label), swatch = make('i');
-      swatch.style.backgroundColor = planningHeightColor('farm',delta).hex;
-      key.prepend(swatch); legend.append(key);
-    }
-    const blocked = make('span','plan-legend-key blocked','禁止规划');
-    blocked.prepend(make('i','','×')); legend.append(blocked);
-    root.append(legend,note('以农田颜色为例。农田、仓储或牧场框选含红叉时，整次不会提交。'));
-    root.append(terrainControls); syncTerrainControls();
     const grid = make('div', 'planning-tools');
     const entries = [
       ['level', '等高整地', '涂抹或框选，将选区填挖到同一标高。', 'tool-level'],
@@ -893,7 +870,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       const building = def.unlocks.find(key => Object.hasOwn(BUILDING_DEFS, key));
       if (complete && building) {
         const link = button('去建造', 'research-build-' + building);
-        link.addEventListener('click', () => { selectedBuild = building as keyof typeof BUILDING_DEFS; buildCategory = 'all'; openPanel('build', false); }); row.append(link);
+        link.addEventListener('click', () => { buildCategory = 'all'; jumpTo('build', `[data-testid="build-${building}"]`); }); row.append(link);
       }
       list.append(row);
     }
@@ -921,7 +898,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       } else if ((item === 'stone' || item === 'pigIron') && !c.buildings.some(b=>b.kind==='extractionStation' && b.mining?.resource===item
           && b.mining.remaining>0 && !c.jobs.some(j=>j.type==='demolish' && j.targetId===b.id))) {
         actions.push({label:'查看采集站',run:()=>{
-          selectedBuild='extractionStation';buildCategory='production';jumpTo('build','.selected-build');
+          buildCategory='production';jumpTo('build','[data-testid="build-extractionStation"]');
         }});
       }
       return actions;
@@ -1014,11 +991,12 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   // 仓库、木箱和随从共用弹层，获取时保留真实来源。
   let pendingItem: { resource: InventoryItem; from: InventoryLocation } | null = null;
   const itemMenu = get('item-menu');
-  const itemMenuTitle = get('item-menu-title');
+  const itemMenuQuantity = get('item-menu-quantity');
+  const itemMenuStatus = get('item-menu-status');
   const itemAmount = get<HTMLInputElement>('item-amount');
   const itemAmountValue = get('item-amount-value');
   const itemTake = itemMenu.querySelector<HTMLButtonElement>('[data-item-action="take"]')!;
-  itemMenu.querySelector('[data-item-action="select"]')?.remove();
+  const itemFocus = itemMenu.querySelector<HTMLButtonElement>('[data-item-action="focus"]')!;
   const itemSources = make('div','item-menu-sources');
   itemMenu.append(itemSources);
   const closeItemMenu = () => { if (itemMenu) itemMenu.hidden = true; };
@@ -1040,20 +1018,25 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     itemAmount.max = String(max);
     itemAmount.value = String(value);
     itemAmount.disabled = max <= 1;
+    itemMenuQuantity.hidden = max <= 1;
     itemTake.disabled = max < 1;
+    itemTake.hidden = max < 1;
+    itemFocus.hidden = from.kind !== 'warehouse' || !godView() || !resourceProducer(c.buildings, resource);
+    itemMenuStatus.hidden = max > 0;
+    const reason = !available ? '此处已无该物品' : !recipient ? '请先选择居民' : '背包没有空位';
+    if (!max && itemMenuStatus.textContent !== reason) itemMenuStatus.textContent = reason;
     itemAmountValue.textContent = `${value} / ${max}`;
   }
   const openItemMenu = (kind: InventoryItem, clientX: number, clientY: number, from: InventoryLocation = { kind: 'warehouse' }) => {
     if (!itemMenu) return;
     pendingItem = { resource: kind, from };
-    itemTake.textContent = from.kind === 'chest' || from.kind === 'shelf' ? '确认取出' : from.kind === 'warehouse' ? '获取' : '确认转移';
+    const action = from.kind === 'chest' || from.kind === 'shelf' ? '取出' : from.kind === 'warehouse' ? '获取' : '转移';
+    itemTake.textContent = `${action}${nameOf(kind)}`;
+    itemAmount.setAttribute('aria-label', `${action}数量`);
     withArt(itemTake, '09_confirm');
-    if (itemMenuTitle) itemMenuTitle.textContent = nameOf(kind);
-    for (const button of itemMenu.querySelectorAll<HTMLElement>('[data-item-action]')) {
-      button.hidden = from.kind !== 'warehouse' && button.dataset.itemAction !== 'take';
-    }
+    itemMenu.setAttribute('aria-label', `${nameOf(kind)}操作`);
     clear(itemSources);
-    if(from.kind==='warehouse'&&state?.colony){
+    if(from.kind==='warehouse'&&state?.colony&&godView()){
       const locate = (label:string, testId:string, action:string, data:Record<string,unknown>) => {
         const control=button(label,testId);
         withArt(control,'06_target');
@@ -1086,11 +1069,11 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       const { resource: kind, from } = pendingItem;
       closeItemMenu();
       if (action === 'take') {
+        if (itemTake.disabled) return;
         const amount = Number(itemAmount.value);
         if (from.kind === 'warehouse') send('request-delivery', { resource: kind, amount });
         else transferInventory(from, { kind: 'player' }, { resource: kind, count: amount });
       } else if (action === 'focus') {
-        // 天工没有容器，聚焦的目标改成「产出这种东西的建筑」
         send('focus', { resource: kind });
       }
     });
@@ -1712,7 +1695,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     root.scrollTop = scrollTop;
   }
   type MiningView = NonNullable<ColonySnapshot['buildings'][number]['mining']>;
-  let extraction: { id:string; element:HTMLElement; sync:(mining:MiningView|undefined)=>void } | undefined;
+  let extraction: { id:string; element:HTMLElement; sync:(mining:MiningView|undefined, canOrder:boolean)=>void } | undefined;
   function extractionControls(id:string) {
     const element=make('div','extraction-controls');
     const status=note('');
@@ -1731,25 +1714,24 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const apply=button('下达采集指令','extraction-apply',undefined,'primary');
     let current:MiningView|undefined;
     let draft:number|undefined;
-    const sync=(mining:MiningView|undefined)=>{
+    const sync=(mining:MiningView|undefined,canOrder:boolean)=>{
       current=mining;
       const text=mining?`${mining.resource==='stone'?'石料点':'铁矿点'} · 剩余 ${mining.remaining} · ${mining.status}`:'地基下的资源点已移除';
       if(status.textContent!==text)status.textContent=text;
-      order.hidden=mining?.resource!=='stone';
-      if(order.hidden||!mining)return;
+      order.hidden=!canOrder || mining?.resource!=='stone' || mining.remaining<1;
+      if(order.hidden||!mining){draft=undefined;return;}
       if(draft!==undefined)draft=Math.min(draft,mining.remaining);
       const quantity=draft??mining.requested;
       amount.max=String(mining.remaining);
       amount.value=String(quantity);
       if(value.textContent!==amount.value)value.textContent=amount.value;
-      amount.disabled=mining.remaining===0;
       apply.disabled=quantity===mining.requested;
       const action=quantity===0?'停止采集':'下达采集指令';
       if(apply.textContent!==action)apply.textContent=action;
     };
-    amount.addEventListener('input',()=>{draft=amount.valueAsNumber;sync(current);});
+    amount.addEventListener('input',()=>{draft=amount.valueAsNumber;sync(current,!order.hidden);});
     apply.addEventListener('click',()=>{
-      if(draft===undefined)return;
+      if(order.hidden||draft===undefined)return;
       colonyCommand({action:'mining-order',id,amount:draft});
       draft=undefined;
     });
@@ -1763,47 +1745,24 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const demolition = c.jobs.find(job => job.type === 'demolish' && job.targetId === b.id);
     const worker = demolition?.assignedTo && c.colonists.find(p => p.id === demolition.assignedTo);
     const progress = demolition ? workPercent(demolition.progress, demolition.work) : 0;
-    const stacks = b.kind === 'shelf' && b.complete ? c.warehouseStacks.filter(stack => stack.shelfId === b.id) : null;
-    const room = c.rooms.find(candidate => candidate.id === b.roomId);
-    const {mining,miningOrder,...building}=b;
-    if(b.kind==='extractionStation'){
-      if(extraction?.id!==b.id)extraction=extractionControls(b.id);
-      extraction.sync(mining);
-    } else extraction=undefined;
-    const stamp = JSON.stringify(['building', building, demolition?.id, demolition?.state, worker && worker.name, progress, stacks, room?.cells.length, room?.comfort, room?.cleanliness]);
-    if (!force && stamp === lastInspectorStamp) return;
-    lastInspectorStamp = stamp;
-    get('inspector-kicker').textContent = '整体设施';
-    get('resident-name').textContent = BUILDING_DEFS[b.kind].name;
-    const root = clear(get('resident-content')), details = make('div', 'building-inspector');
-    details.dataset.testid = 'building-inspector'; details.dataset.buildingId = b.id;
     const activity = demolition
       ? [demolition.state === 'blocked' ? '拆除受阻 · 等待可达的工作位置' : worker ? `${worker.name}负责拆除` : '等待居民拆除', `${progress}%`].join(' · ')
-      : `${buildingPhase(b.phase)}${b.complete ? '' : ` · ${percent(b.progress * 100)}%`}`;
-    details.append(make('div', 'resident-activity', activity));
-    const measurements = make('p', 'building-dimensions', `占地 ${b.w} × ${b.d} 格 · 高 ${b.h} 格 · 朝向 ${orientationText(b.rotation)}`);
-    if(b.connections!==undefined) measurements.append(' · '+connectionLabel(b.kind,b.connections));
-    measurements.dataset.testid = 'building-dimensions'; details.append(measurements);
-    details.append(make('p', 'panel-note', `位置 [${b.x}, ${b.y}, ${b.z}]`));
+      : b.complete ? '' : `${buildingPhase(b.phase)} · ${percent(b.progress * 100)}%`;
+    const standingKind=b.previousBoundary?.kind??b.kind;
+    const doorReady=isManualDoor(standingKind)&&(b.complete||!!b.previousBoundary);
+    if(b.kind==='extractionStation'){
+      if(extraction?.id!==b.id)extraction=extractionControls(b.id);
+      extraction.sync(b.mining,b.complete&&!demolition);
+    } else extraction=undefined;
+    const stamp = JSON.stringify(['building', b.id, b.kind, b.complete, b.blockedReason, activity, demolition?.id, doorReady, b.doorOpen, b.powered]);
+    if (!force && stamp === lastInspectorStamp) return;
+    lastInspectorStamp = stamp;
+    inspector.dataset.context = 'building';
+    inspector.setAttribute('aria-label', `${BUILDING_DEFS[b.kind].name}操作`);
+    const root = clear(get('resident-content')), details = make('div', 'building-inspector');
+    details.dataset.testid = 'building-inspector'; details.dataset.buildingId = b.id;
+    if (activity) details.append(make('div', 'resident-activity', activity));
     if (extraction) details.append(extraction.element);
-    if (stacks) {
-      const slots=[...warehouseSlotContents(stacks).values()];
-      const occupied=slots.reduce((total,contents) => total+packageSize(contents[0]!.resource),0);
-      details.append(note(`仓储区 · ${slots.length} 组物资 · 已用 ${occupied} / ${SHELF_BAYS*STORAGE_QUARTERS} 个子格`));
-      const totals=new Map<Resource,number>();
-      for (const stack of stacks) totals.set(stack.resource,(totals.get(stack.resource)??0)+stack.count);
-      if (totals.size) details.append(note([...totals].map(([resource,count]) => `${nameOf(resource)} × ${count}`).join('、')));
-    }
-    if (room) {
-      details.append(note(`室内 · ${room.cells.length} 格 · 舒适度 ${Math.round(room.comfort)} / 100`));
-      details.append(note(`房间清洁度 ${room.cleanliness} / 100 · 地面散落物和地堆占用的格数会降低清洁度。`));
-    } else if (buildingSealsRoom(b)) {
-      details.append(note('房间边界 · 完工的墙和关闭的门可围成室内空间。'));
-    } else if (b.complete && !isManualDoor(b.kind)) {
-      details.append(note('室外 · 检查四周的墙和门是否闭合。单个房间最多识别 120 个内侧地格。'));
-    }
-    if (b.kind === 'bed' || b.kind === 'medicalBed') details.append(note('床头与床尾共用一座设施，整体建造、使用和拆除。'));
-    if (b.kind==='campfirePlaza') details.append(note(plazaIngredients),note(costText(BUILDING_DEFS.campfirePlaza.cost) || '测试阶段 · 以上材料消耗均为 0'));
     if (b.blockedReason) { const warning = make('p', 'thought bad', b.blockedReason); warning.prepend(actionArt('08_warning')); details.append(warning); }
     const actions = make('div', 'building-inspector-actions');
     if(b.complete && (b.kind==='chest' || b.kind==='shelf')){
@@ -1811,16 +1770,11 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       open.addEventListener('click',()=>showChest(b.id));
       actions.append(open);
     }
-    const standingKind=b.previousBoundary?.kind??b.kind;
     if (isManualDoor(standingKind) || b.kind==='pastureGate') {
-      const ready=isManualDoor(standingKind)&&(b.complete||!!b.previousBoundary), gate=standingKind==='pastureGate';
-      const open=gate?'牧场门已打开 · 可以通行':'门已打开 · 可以通行 · 房间向外开放';
-      const closed=gate?'牧场门已关闭 · 阻挡通行':'门已关闭 · 阻挡通行 · 可围合房间';
-      const doorState = make('p', 'door-state', ready ? (b.doorOpen ? open : closed) : '施工完成后可以开关门');
+      const name=standingKind==='pastureGate'?'牧场门':'门';
+      const doorState = make('p', 'door-state', doorReady ? `${name}已${b.doorOpen?'打开 · 可以通行':'关闭 · 阻挡通行'}` : '施工完成后可以开关门');
       doorState.dataset.testid = 'building-door-state'; details.append(doorState);
-      const toggle = button(b.doorOpen ? '关闭门' : '打开门', 'building-toggle-door', { action: 'toggleDoor', id: b.id }, 'primary');
-      toggle.disabled = !ready; actions.append(toggle);
-      details.append(note('门口有人或牲畜时不能关门。'));
+      if (doorReady) actions.append(button(b.doorOpen ? '关闭门' : '打开门', 'building-toggle-door', { action: 'toggleDoor', id: b.id }, 'primary'));
     } else if(b.kind==='autoDoor') {
       const text=b.complete ? b.doorOpen ? '自动门已打开 · 可以通行' : b.powered ? '自动门已关闭 · 靠近时感应开门' : '自动门已关闭 · 等待供电' : '施工完成后可通电使用';
       const doorState=make('p','door-state',text);
@@ -1828,8 +1782,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     }
     if (demolition) actions.append(button('取消拆除任务', 'building-cancel-demolition', { action: 'cancel', id: demolition.id }));
     else actions.append(button(b.complete ? '发布拆除任务' : '取消整座蓝图', 'building-demolish', { action: b.complete ? 'demolish' : 'cancel', id: b.id }, 'danger'));
-    details.append(actions, note(b.kind==='chest' || b.kind==='shelf' ? '拆除时，储物格里的物品会落在地上。'
-      : b.complete ? '拆下的整座设施会掉在地上，可拾取并重新放置。' : '取消返还尚未使用的预约建材，已经完成的整地保留。'));
+    details.append(actions);
     root.append(details);
   }
   function renderTreeInspector(c: ColonySnapshot, force = false) {
@@ -1837,30 +1790,31 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     if (!tree) { selectedTree = null; get('inspector').hidden = true; return; }
     const job = c.jobs.find(j => j.type === 'chop' && j.targetId === tree.id);
     const progress = job ? workPercent(job.progress, job.work) : null;
-    const stamp = JSON.stringify(['tree', tree, job?.id, progress]);
+    const stamp = JSON.stringify(['tree', tree.id, job?.id, progress, job?.state]);
     if (!force && stamp === lastInspectorStamp) return;
     lastInspectorStamp = stamp;
-    get('inspector-kicker').textContent = '自然物体'; get('resident-name').textContent = '整棵树木';
+    inspector.dataset.context = 'tree';
+    inspector.setAttribute('aria-label', '整棵树木操作');
     const root = clear(get('resident-content')), details = make('div', 'building-inspector');
     details.dataset.testid = 'tree-inspector'; details.dataset.treeId = tree.id;
-    details.append(make('div', 'resident-activity', progress === null ? '生长中的树木' : `已安排伐木 · ${progress}%`));
-    const height = treeBounds(tree).max[1] - tree.y;
-    details.append(make('p', 'building-dimensions', `高 ${Number(height.toFixed(2))} 格 · 树干位置 [${tree.x}, ${tree.y}, ${tree.z}]`));
+    if (job) details.append(make('div', 'resident-activity', `${job.state==='blocked'?'伐木受阻':'已安排伐木'} · ${progress}%`));
     const actions = make('div', 'building-inspector-actions');
     if (job) actions.append(button('取消伐木', 'tree-cancel-chop', { action: 'cancel', id: job.id }));
     else actions.append(button('安排整棵伐木', 'tree-chop', { action: 'designate', kind: 'chop', id: tree.id }, 'primary'));
-    details.append(actions, note(`居民会走到树干旁砍伐，完成后整棵移除，产出 ${treeWoodYield(tree)} 木材。相邻树木保持独立。`));
+    details.append(actions);
     root.append(details);
   }
   function renderInspector(c: ColonySnapshot, force = false) {
     if (inspector.hidden) {extraction=undefined;return;}
-    if (selectedTree) { renderTreeInspector(c, force); return; }
+    if (selectedTree) { extraction=undefined; renderTreeInspector(c, force); return; }
     if (selectedBuilding) { renderBuildingInspector(c, force); return; }
     if (!selectedResident || get('inspector').hidden) return;
     const p = c.colonists.find(person => person.id === selectedResident); if (!p) return;
     const stamp = JSON.stringify([p.id, p.task, p.traits, p.schedule, p.skills, ...[p.health, p.hunger, p.rest, p.recreation, p.mood, p.disease, p.comfort].map(Math.floor)]);
     if (!force && stamp === lastInspectorStamp) return; lastInspectorStamp = stamp;
     const scrollTop = get('inspector').scrollTop;
+    delete inspector.dataset.context;
+    inspector.removeAttribute('aria-label');
     get('inspector-kicker').textContent = '居民档案';
     get('resident-name').textContent = p.name; const root = clear(get('resident-content'));
     const identity = make('div', 'profile-nameplate'); identity.append(residentBadge(p), make('strong', '', p.name)); root.append(identity);
@@ -2010,18 +1964,10 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     if (field.id === 'terrain-shape') {
       send('terrain-settings', { shape: field.value }); return;
     }
-    if (['terrain-target', 'terrain-size', 'build-height'].includes(field.id)) {
+    if (['terrain-target', 'terrain-size'].includes(field.id)) {
       const input = field as HTMLInputElement, value = input.valueAsNumber;
       if (!Number.isInteger(value) || !input.checkValidity()) { input.reportValidity(); return; }
-      if (input.id === 'build-height') send('build-height', { value });
-      else send('terrain-settings', input.id === 'terrain-target' ? { target: value } : { size: value });
-      return;
-    }
-    if (field.id === 'build-height-auto') {
-      const auto = field as HTMLInputElement, height = get<HTMLInputElement>('build-height');
-      height.disabled = auto.checked;
-      if (auto.checked) send('build-height', { value: null });
-      else if (height.checkValidity()) send('build-height', { value: height.valueAsNumber });
+      send('terrain-settings', input.id === 'terrain-target' ? { target: value } : { size: value });
     }
   });
   on(shadow, 'click', (event) => {
@@ -2044,7 +1990,6 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     if (b.dataset.block) { send('select', { block: Number(b.dataset.block) }); chooseTool('sandbox:build'); return; }
     if (b.dataset.voxelAction) { send(b.dataset.voxelAction); return; }
     if (b.dataset.terrainAction === 'sample') {
-      if (panel === 'plan') startMapTool('plan', 'level');
       send('terrain-sample');
       return;
     }
@@ -2089,6 +2034,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   const showChest = (id: string) => {
     const same = chestPanelId === id;
     chestPanelId = id;
+    shelfCenter = null;
     if (!same) { chestSort = 0; chestQuery = ''; chestCategory = 'all'; chestMenuOpen = false; }
     openPanel('chest', same);
   };
@@ -2129,6 +2075,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       return;
     }
     if (msg?.type === 'voxel:pasture-capacity') { pastureCapacity.update(msg.labels); return; }
+    if (msg?.type === 'voxel:animal-cursor') { setAnimalCursor(msg.cursor); return; }
     if (msg?.type === 'voxel:zone-preview') {
       zoneMarquee.preview(msg.sequence,msg.faces,msg.anchorHeight,msg.pastureHint);
       if (zoneMarquee.hint) get('status').textContent=zoneMarquee.hint;

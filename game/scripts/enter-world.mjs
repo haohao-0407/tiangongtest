@@ -48,7 +48,4 @@ export async function clickGameControl(play, id) {
     return;
   }
   await control.click();
-  if (id.startsWith('build-') && await control.evaluate(el => el.classList.contains('build-card'))) {
-    await page.getByTestId('enter-building-placement').click();
-  }
 }

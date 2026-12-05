@@ -101,7 +101,8 @@ export default async function windowLayout(play) {
     await dragWindow(900, 500);
     const movedPlan = await windowBounds(workspace, desktop);
     assert.ok(movedPlan.x + movedPlan.width >= desktop.width - 13);
-    await play.page.locator('[data-testid="terrain-sample"]').click();
+    await play.page.getByTestId('tool-level').click();
+    await play.page.getByTestId('terrain-sample').click();
     await play.waitFor(s => s.terrain.sample, { read: READ });
     await workspace.waitFor({ state: 'hidden' });
     const mapPoint = [.34, .56];

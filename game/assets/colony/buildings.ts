@@ -7,6 +7,12 @@ export const isRoomDoor = (kind: string) => isSwingDoor(kind) || kind === 'autoD
 export const isRoomStructure = (kind: string) => roomWalls.has(kind) || isRoomDoor(kind);
 export const CARDINALS = [[1,0],[0,1],[-1,0],[0,-1]] as const;
 export const WALL_THICKNESS=6/16;
+const resourceProducers: Partial<Record<string, string>> = { food: 'farm', meal: 'stove', medicine: 'medicalBed' };
+export function resourceProducer(buildings: readonly BuildingView[], resource: string) {
+  const kind = resourceProducers[resource];
+  return kind ? buildings.find(building => building.kind === kind) : undefined;
+}
+
 type Structure = Pick<BuildingView,'kind'|'x'|'y'|'z'|'rotation'>;
 type Lookup = (x:number,z:number)=>Structure|undefined;
 

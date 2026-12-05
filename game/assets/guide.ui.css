@@ -16,7 +16,11 @@
 .workspace[data-panel="build"],.workspace[data-panel="work"]{--window-width:760px;--window-height:500px}
 .workspace[data-panel="warehouse"]{--window-width:700px;--window-height:500px}
 .workspace[data-panel="chest"]{--storage-cell:64px;--window-width:422px;--window-height:490px}
-.workspace[data-panel="chest"][data-storage-kind="shelf"]{--window-width:353px;--window-height:600px}
+.workspace[data-panel="chest"][data-storage-kind="shelf"]{
+  --window-width:534px;
+  --window-height:100%;
+  padding-block:9px;
+}
 .workspace[data-panel="followerBag"]{--window-width:440px;--window-height:380px}
 .workspace[data-panel="follower"],.workspace[data-panel="logs"]{--window-width:480px;--window-height:420px}
 .workspace[data-panel="production"]{--window-width:540px}
@@ -53,13 +57,13 @@
 .hotbar-count{position:absolute;right:2px;bottom:1px;font-size:9px;line-height:1;color:#000;text-shadow:none}
 .hotbar-key{position:absolute;left:2px;top:1px;font-size:8px;line-height:1;color:#000}
 
-/* 等高笔刷与地基准备：同一组控件在面板和浮动工具条之间移动。 */
-.terrain-controls{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}.terrain-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:end;gap:9px}.terrain-field{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:10px;color:#000}.terrain-field input,.terrain-field select{width:100%;font-size:11px}.terrain-fields>button{font-size:10px;min-height:31px;white-space:normal}.terrain-preview{font-size:11px;color:#000;line-height:1.6;overflow-wrap:anywhere}.terrain-controls .panel-note{margin-bottom:0}.terrain-toolbar{position:absolute;right:16px;top:122px;width:300px;max-width:calc(100% - 32px);padding:12px;max-height:calc(100% - 232px);overflow:auto}.terrain-toolbar .terrain-controls{margin-bottom:0}.terrain-toolbar .terrain-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.foundation-controls{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:12px}.foundation-auto{display:flex;align-items:center;gap:7px;font-size:11px}.foundation-auto input{margin:0}.foundation-controls .terrain-field{width:125px}.terrain-plan-list{margin-top:8px}.terrain-plan-list .production-row{align-items:flex-start}.terrain-plan-list .production-row>button{flex:0 0 auto;font-size:10px}.terrain-plan-list .row-main p{overflow-wrap:anywhere}.footer-hint{gap:10px;align-items:flex-end}.footer-hint #tool-hint{min-width:0;flex:1;white-space:normal}.footer-hint #quick-save{flex:0 0 auto}.shell[data-view-mode="character"] .terrain-toolbar{display:none}
+/* 等高整地模式的浮动工具条。 */
+.terrain-controls{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}.terrain-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:end;gap:9px}.terrain-field{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:10px;color:#000}.terrain-field input,.terrain-field select{width:100%;font-size:11px}.terrain-fields>button{font-size:10px;min-height:31px;white-space:normal}.terrain-preview{font-size:11px;color:#000;line-height:1.6;overflow-wrap:anywhere}.terrain-controls .panel-note{margin-bottom:0}.terrain-toolbar{position:absolute;right:16px;top:122px;width:300px;max-width:calc(100% - 32px);padding:12px;max-height:calc(100% - 232px);overflow:auto}.terrain-toolbar .terrain-controls{margin-bottom:0}.terrain-toolbar .terrain-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.terrain-plan-list{margin-top:8px}.terrain-plan-list .production-row{align-items:flex-start}.terrain-plan-list .production-row>button{flex:0 0 auto;font-size:10px}.terrain-plan-list .row-main p{overflow-wrap:anywhere}.footer-hint{gap:10px;align-items:flex-end}.footer-hint #tool-hint{min-width:0;flex:1;white-space:normal}.footer-hint #quick-save{flex:0 0 auto}.shell[data-view-mode="character"] .terrain-toolbar{display:none}
 @media(max-height:650px){.terrain-toolbar{top:107px;max-height:calc(100% - 214px);padding:10px}.terrain-controls{gap:6px;margin-bottom:9px}.terrain-fields{gap:7px}}
-@media(max-width:800px){.terrain-toolbar{right:10px;max-width:calc(100% - 20px)}.foundation-controls{gap:10px}.terrain-plan-list .production-row{gap:7px}}
+@media(max-width:800px){.terrain-toolbar{right:10px;max-width:calc(100% - 20px)}.terrain-plan-list .production-row{gap:7px}}
 
-/* 物体操作复用同一旋转控件；收起建造面板后保留可触摸的旋转入口。 */
-.building-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;padding:9px 11px;background:#e9efdf;border:1px solid #d5dfc4;border-radius:8px}.building-summary{display:flex;flex-direction:column;gap:3px;min-width:0}.building-summary strong{font-size:11px}.building-summary span{font-size:10px;color:#000}.building-controls button{min-height:36px;flex:0 0 auto;font-size:11px}.building-tool-actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.building-tool-actions button{min-height:36px;font-size:11px}.build-toolbar{position:absolute;right:16px;top:122px;width:300px;max-width:calc(100% - 32px);padding:10px}.build-toolbar .building-controls{margin:0;flex-wrap:wrap;background:transparent;padding:0;border:0}.building-inspector{font-size:11px}.building-dimensions{line-height:1.8;margin-bottom:7px}.door-state{padding:9px 10px;margin:8px 0;color:#000;background:#e9efdf;border-radius:7px;line-height:1.6}.building-inspector-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.building-inspector-actions button{min-height:38px;flex:1;font-size:11px;white-space:nowrap}.shell[data-view-mode="character"] .build-toolbar{display:none}
+/* 建筑预览的浮动工具条保留可触摸的旋转入口。 */
+.building-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;padding:9px 11px;background:#e9efdf;border:1px solid #d5dfc4;border-radius:8px}.building-summary{display:flex;flex-direction:column;gap:3px;min-width:0}.building-summary strong{font-size:11px}.building-summary span{font-size:10px;color:#000}.building-controls button{min-height:36px;flex:0 0 auto;font-size:11px}.building-tool-actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.building-tool-actions button{min-height:36px;font-size:11px}.build-toolbar{position:absolute;right:16px;top:122px;width:300px;max-width:calc(100% - 32px);padding:10px}.build-toolbar .building-controls{margin:0;flex-wrap:wrap;background:transparent;padding:0;border:0}.building-inspector{font-size:11px}.door-state{padding:9px 10px;margin:8px 0;color:#000;background:#e9efdf;border-radius:7px;line-height:1.6}.building-inspector-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.building-inspector-actions button{min-height:38px;flex:1;font-size:11px;white-space:nowrap}.shell[data-view-mode="character"] .build-toolbar{display:none}
 @media(max-height:650px){.build-toolbar{top:107px}.building-controls{padding:7px 9px;margin-bottom:8px}.building-tool-actions{margin-bottom:9px}}
 @media(max-width:800px){.build-toolbar{right:10px;max-width:calc(100% - 20px)}.building-controls{flex-wrap:wrap;gap:8px}.building-tool-actions{gap:6px}}
 
@@ -116,22 +120,26 @@
 .wh-cat-option:hover{background:#e0eace}
 .wh-cat-option.active{color:#000;font-weight:600;background:#dbe6cc}
 
-/* 仓库格子右键菜单：深色小卡，和暂停卡片同一套。 */
-.item-menu{position:absolute;width:170px;max-width:calc(100% - 8px);padding:5px;display:flex;flex-direction:column;gap:2px;z-index:35;background:#1d2620;border:2px solid #3a4b3a;border-radius:6px;box-shadow:0 8px 22px #0d150f55}
+.item-menu{position:absolute;width:170px;max-width:calc(100% - 8px);padding:5px;display:flex;flex-direction:column;gap:2px;z-index:35;background:var(--fx-homestead-paper);border:1px solid var(--fx-homestead-line);border-radius:8px;box-shadow:0 5px 22px #1d3d2b24}
 .item-menu[hidden]{display:none}
-.item-menu-title{padding:5px 10px 7px;font-size:10px;color:#000;border-bottom:1px solid #33422f;margin-bottom:3px}
+.item-menu-status{padding:5px 10px;font-size:11px}
+.inspector[data-context]{width:264px;padding:8px}
+.inspector[data-context]>.panel-heading{position:absolute;top:1px;right:1px;margin:0}
+.inspector[data-context]>.panel-heading>div{display:none}
+.inspector[data-context] #inspector-close{opacity:0;padding:1px;line-height:0;background:var(--fx-homestead-paper)}
+.inspector[data-context]:hover #inspector-close,.inspector[data-context] #inspector-close:focus-visible{opacity:1}
+.inspector[data-context] .building-inspector-actions{margin:0}
+.inspector[data-context] .resident-activity{margin-bottom:6px}
 .item-menu-quantity{display:grid;gap:3px;padding:2px 10px 5px;color:#000;font-size:10px}
 .item-menu-quantity span{display:flex;justify-content:space-between}
 .item-menu-quantity output{font-variant-numeric:tabular-nums;color:#000}
 .item-menu-quantity input{width:100%;margin:0;padding:0}
 .item-menu button{padding:7px 10px;text-align:left;font-size:11px;color:#000;background:transparent;border:1px solid transparent;border-radius:4px;cursor:pointer}
-.item-menu button:hover{background:#2f3d31;border-color:#4a5c48}
-.item-menu button[data-item-action="take"]:enabled{background:#334731;border-color:#526747}
-.item-menu button[data-item-action="take"]:enabled:hover{background:#425735}
+.item-menu button:hover{background:#e9eedf;border-color:#aebf93}
+.item-menu button[data-item-action="take"]:enabled{background:#deead3;border-color:#b6c7a7}
+.item-menu button[data-item-action="take"]:enabled:hover{background:#d3e4c6}
 .warehouse-deliveries{margin-top:8px}
 .warehouse-deliveries h3{margin-bottom:5px}
-.item-menu button[disabled]{color:#000;cursor:not-allowed}
-.item-menu button[disabled]:hover{background:transparent;border-color:transparent}
 
 /* 快捷栏上方的选中物品名，照 Unity 那套。 */
 .hotbar-name{display:none;position:absolute;left:50%;bottom:74px;transform:translateX(-50%);font-size:11px;color:#000;text-shadow:none;pointer-events:none;letter-spacing:.06em;z-index:21}
@@ -156,7 +164,7 @@
 .vital-bar.stamina i{background:#a8bd58}
 .vital-gold{margin-left:auto;min-width:64px;padding:3px 10px;text-align:right;font-size:12px;color:#000;background:#5c4526;border:1px solid #7a5f36;border-radius:2px}
 
-/* 木箱有五列。储物架每排对应一个四子格分区。 */
+/* 木箱保留五列，储物架按可用宽度排列实际子格。 */
 .workspace[data-panel="chest"]>.panel-heading>div{flex:0 0 auto}
 .workspace[data-panel="chest"]>.panel-heading>.close{margin-left:auto}
 .storage-type{display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;cursor:pointer}
@@ -166,10 +174,17 @@
 .workspace[data-panel="chest"] .wh-tools{flex-wrap:wrap}
 .workspace[data-panel="chest"] .wh-search{min-width:110px}
 .chest-grid{display:grid;grid-template-columns:repeat(5,minmax(0,var(--storage-cell)));justify-content:center;gap:5px;padding:9px;background:#e9dfc8;border:1px solid #cbbb98;border-radius:5px}
-.chest-grid[data-shelf-id]{grid-template-columns:repeat(4,minmax(0,var(--storage-cell)))}
+.workspace[data-storage-kind="shelf"]>.panel-heading{margin-bottom:6px}
+.workspace[data-storage-kind="shelf"]>.panel-heading .eyebrow{display:none}
+.workspace[data-storage-kind="shelf"] .wh-tools{margin-bottom:6px}
+.workspace[data-storage-kind="shelf"] :is(.wh-search,.wh-order,.wh-cat-trigger){padding-block:5px}
+.chest-grid[data-shelf-id]{grid-template-columns:repeat(auto-fill,minmax(min(52px,100%),1fr));padding-block:5px}
+.chest-grid[data-shelf-id] .chest-cell{aspect-ratio:auto;min-height:52px}
+.chest-grid[data-shelf-id] .shelf-cell-items{max-height:none;overflow:visible}
+.chest-grid[data-shelf-id]+.building-inspector-actions{margin:8px 0 0}
+.chest-grid[data-shelf-id]+.building-inspector-actions button{min-height:30px;padding-block:5px}
 @media(max-height:550px){
   .workspace[data-panel="chest"]{--storage-cell:52px;--window-width:348px;padding-block:8px}
-  .workspace[data-panel="chest"][data-storage-kind="shelf"]{--window-width:293px}
   .workspace[data-panel="chest"]>.panel-heading{margin-bottom:6px;padding-block:3px}
   .workspace[data-panel="chest"] .wh-tools{margin-bottom:6px}
   .workspace[data-panel="chest"] .chest-grid{padding-block:5px}
@@ -276,9 +291,9 @@
 .panel-tabs{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px}.panel-tabs[hidden]{display:none}.panel-tabs button{padding:5px 8px}.panel-tabs button[aria-current="page"]{background:#e0eace;border-color:#aebf93}.ui-confirm{z-index:40}.ui-confirm button img,.close .rail-icon{width:18px;height:18px;object-fit:contain;vertical-align:middle}.ui-confirm button img{margin-right:5px}.workspace .panel-heading .close{min-width:30px}
 .top-actions #view-toggle,.top-actions #open-pause{width:auto;padding-inline:6px}.item-source-detail{margin-top:8px}.research-row:focus{outline:2px solid #79945d}@media(max-width:520px){.tool-rail button{flex-direction:column;gap:2px;padding:4px;min-width:44px;font-size:10px}.tool-rail .rail-icon{width:18px;height:18px}}
 
-.chest-containers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.chest-containers h3{margin-bottom:6px}.selected-build{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.selected-build p{margin:0}.tool-rail button{min-height:44px}@media(max-width:480px){.chest-containers{grid-template-columns:1fr}.top-actions #view-toggle,.top-actions #open-pause{font-size:11px;white-space:nowrap}}
+.chest-containers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.chest-containers h3{margin-bottom:6px}.tool-rail button{min-height:44px}@media(max-width:480px){.chest-containers{grid-template-columns:1fr}.top-actions #view-toggle,.top-actions #open-pause{font-size:11px;white-space:nowrap}}
 
-.resource .huan-resource-icon{width:16px;height:16px;object-fit:contain}.selected-build{background:#faf7ec;padding:5px}
+.resource .huan-resource-icon{width:16px;height:16px;object-fit:contain}
 
 .topbar{background:#183f33;color:#000;border-color:#285446;border-radius:4px}.topbar .brand p,.topbar .clock>span{color:#000}.topbar .top-actions button,.topbar .time-controls button{background:#f6f0dc;color:#000}.workspace,.inspector,.settings{background:#faf6e9;border:2px solid #b69c72;border-radius:4px}.workspace>.panel-heading{background:#e9e3d1;padding:5px 8px}.workspace>.panel-heading>div{flex:1}.panel-back{white-space:nowrap}
 

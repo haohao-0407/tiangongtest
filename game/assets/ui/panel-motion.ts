@@ -225,25 +225,21 @@ export function installPanelMotion(shadow: ShadowRoot, shell: HTMLElement, win: 
     const before = modal();
     const clickedRoute = workspace.dataset.panel;
     const choice = el.matches('#ui-confirm-choices button');
-    const newBuild = el.matches('.build-card[aria-pressed="false"]');
+    const newBuild = el.matches('.build-card:not(:disabled)');
     // The game handles the click first. Don't decorate surfaces that were closed or replaced.
     const frame = win.requestAnimationFrame(() => {
       pending.delete(frame);
       if (!canMove()) return;
       const after = modal();
-      if (newBuild && !before && !after && !workspace.hidden && workspace.dataset.panel === clickedRoute) {
-        const summary = page.querySelector<HTMLElement>('.selected-build');
-        if (summary) grove.build(summary);
-      }
       if (choice) {
         const result = shadow.activeElement as HTMLElement | null;
         if (!after && !isVisible(el) && result && isVisible(result)) puff(result);
         return;
       }
       if (!isVisible(el) || after !== before || workspace.dataset.panel !== clickedRoute) {
-        if (!after && el.dataset.testid === 'enter-building-placement') {
+        if (!after && newBuild) {
           const result = shell.querySelector<HTMLElement>('#build-toolbar:not([hidden]) .building-controls');
-          if (result && isVisible(result)) puff(result);
+          if (result && isVisible(result)) grove.build(result);
         }
         return;
       }

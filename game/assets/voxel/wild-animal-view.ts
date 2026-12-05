@@ -3,15 +3,14 @@ import { ray } from '@forgeax/engine/math';
 import type { AssetHandle, MeshAsset } from '@forgeax/engine/types';
 import { appendModelPose, InstancedModels } from './instanced-models.ts';
 import type { ColonySimulation } from '../colony/simulation.ts';
-import type { AnimalPose } from '../colony/animal-activity.ts';
-import type { VoxelWorld } from './model.ts';
-import { stockAnimalId, visibleWildAnimals, WILD_ANIMAL_KINDS, wildAnimalPose, type WildAnimal, type WildAnimalKind } from './wild-animals.ts';
-import type { PlantLandUse } from './wild-plants.ts';
+import { WILD_ANIMAL_KINDS, type WildAnimalKind } from './wild-animals.ts';
 
 type Point = [number, number, number];
-type AnimalRenderPose = AnimalPose & { id: string; kind: WildAnimalKind; young: boolean;
-  state: 'wild' | 'held' | 'ordered' | 'leading' | 'home'; scale: number };
+type SimulatedPose = ReturnType<ColonySimulation['animalPoses']>[number];
+type AnimalRenderPose = Omit<SimulatedPose, 'state'> & { state: SimulatedPose['state'] | 'held'; scale: number; released: boolean };
 export type AnimalPick = AnimalRenderPose & { distance: number };
+const LIFT_SECONDS = .15;
+const LAND_SECONDS = .24;
 
 /** Test the rendered mesh in its instance's local space, keeping distances in world units. */
 function meshHit(mesh: MeshAsset, pose: AnimalRenderPose, origin: Point, direction: Point, limit: number) {
@@ -45,34 +44,39 @@ function meshHit(mesh: MeshAsset, pose: AnimalRenderPose, origin: Point, directi
 export class WildAnimalView {
   private batches: InstancedModels<WildAnimalKind>;
   private groups = new Map<WildAnimalKind, number[]>(WILD_ANIMAL_KINDS.map(kind => [kind, []]));
-  private visible: { id: string; animal: WildAnimal }[] = [];
   private poses: AnimalRenderPose[] = [];
-  private held?: { id: string; position: Point; yaw: number };
-  private source?: VoxelWorld;
-  private revision = -1;
-  private footprint = '';
+  private held?: { start: number; elapsed: number; pose: AnimalPick; position: Point };
+  private landing?: { id: string; start: number };
+  private colony?: ColonySimulation;
   private lastTime = -1;
+  private motionTime = 0;
 
   constructor(world: World, models: ReadonlyMap<WildAnimalKind, AssetHandle<'mesh'>>, material: AssetHandle<'material'>) {
     this.batches = new InstancedModels(world, models, '野外动物', true, [material]);
   }
 
-  updateHabitat(source: VoxelWorld, land: PlantLandUse, footprint: string) {
-    if (source === this.source && source.revision === this.revision && footprint === this.footprint) return;
-    this.visible = visibleWildAnimals(source, land).map(animal => ({ id: stockAnimalId(animal), animal }));
-    this.source = source; this.revision = source.revision; this.footprint = footprint;
-    this.lastTime = -1;
+  beginCarry(pose: AnimalPick, elapsed: number) {
+    this.landing = undefined;
+    this.held = { start: elapsed, elapsed, pose, position: [pose.x, pose.y, pose.z] };
   }
 
-  carry(colony: ColonySimulation, id: string, position: Point, yaw: number) {
-    if (this.held?.id === id && position.every((value, i) => value === this.held!.position[i])) return;
-    this.held = { id, position, yaw };
-    this.animate(colony, true);
+  carry(colony: ColonySimulation, target: Point, elapsed: number) {
+    const held = this.held;
+    if (!held) return;
+    const dt = elapsed - held.elapsed;
+    if (dt <= 0 && this.poses.some(pose => pose.state === 'held')) return;
+    held.elapsed = elapsed;
+    const follow = 1 - Math.exp(-38 * dt);
+    held.position[0] += (target[0] - held.position[0]) * follow;
+    held.position[1] += (target[1] - held.position[1]) * follow;
+    held.position[2] += (target[2] - held.position[2]) * follow;
+    this.animate(colony, true, elapsed);
   }
 
-  release(colony: ColonySimulation) {
+  release(colony: ColonySimulation, elapsed: number, placed: boolean) {
+    this.landing = placed && this.held ? { id: this.held.pose.id, start: elapsed } : undefined;
     this.held = undefined;
-    this.animate(colony, true);
+    this.animate(colony, true, elapsed);
   }
 
   pick(origin: Point, direction: Point, limit: number, meshFor: (kind: WildAnimalKind) => MeshAsset) {
@@ -84,29 +88,42 @@ export class WildAnimalView {
     return nearest;
   }
 
-  animate(colony: ColonySimulation, force = false) {
+  updateLanding(colony: ColonySimulation, elapsed: number) {
+    if (this.landing) this.animate(colony, false, elapsed);
+  }
+
+  animate(colony: ColonySimulation, force = false, elapsed = this.motionTime) {
+    this.motionTime = elapsed;
     const time = colony.simulationTime;
-    if (!force && time === this.lastTime) return;
-    for (const rows of this.groups.values()) rows.length = 0;
-    const herd = colony.pastureAnimalPoses();
-    const claimed = new Set(herd.map(a => a.id));
-    this.poses = herd.map(a => this.renderPose({ ...a, scale: (a.kind === 'chicken' ? .78 : 1) * (a.young ? .62 : 1) }));
-    for (const { id, animal } of this.visible) {
-      if (claimed.has(id)) continue;
-      const young = animal.phase < .16;
-      this.poses.push(this.renderPose({ id, kind: animal.kind, state: 'wild', young,
-        scale: animal.scale * (young ? .62 : 1), ...wildAnimalPose(animal, time) }));
+    if (this.colony !== colony) {
+      this.landing = undefined;
+      this.colony = colony;
+      force = true;
     }
+    if (!force && time === this.lastTime && !this.landing) return;
+    const landProgress = this.landing ? Math.min(1, (elapsed - this.landing.start) / LAND_SECONDS) : 1;
+    if (landProgress === 1) this.landing = undefined;
+    for (const rows of this.groups.values()) rows.length = 0;
+    this.poses = colony.animalPoses().map(a => this.renderPose({ ...a, released: 'released' in a && a.released,
+      scale: ('scale' in a ? a.scale : a.kind === 'chicken' ? .78 : 1) * (a.young ? .62 : 1) }, landProgress));
     for (const a of this.poses) appendModelPose(this.groups.get(a.kind)!, a.x, a.y, a.z, a.yaw, a.scale, a.pitch);
     for (const [kind, rows] of this.groups) this.batches.update(kind, rows);
     this.lastTime = time;
   }
 
-  private renderPose(pose:AnimalRenderPose):AnimalRenderPose {
-    const held=this.held;
-    if(held?.id!==pose.id||(pose.state!=='wild'&&pose.state!=='home'))return pose;
-    const [x,y,z]=held.position;
-    return {...pose,x,y,z,state:'held',yaw:held.yaw,pitch:-.12,action:'rest'};
+  private renderPose(pose: AnimalRenderPose, landProgress: number): AnimalRenderPose {
+    const held = this.held;
+    if (held?.pose.id === pose.id && (pose.state === 'wild' || pose.state === 'home')) {
+      const [x, y, z] = held.position;
+      const lift = Math.min(1, (held.elapsed - held.start) / LIFT_SECONDS);
+      const ease = 1 - (1 - lift) ** 3;
+      return { ...pose, x, y: y + 1.05 * ease, z, state: 'held', yaw: held.pose.yaw,
+        pitch: -.14 * ease, action: 'rest' };
+    }
+    if (this.landing?.id !== pose.id) return pose;
+    const fall = .58 * Math.max(0, 1 - (landProgress / .62) ** 2);
+    const bounce = .095 * Math.sin(Math.PI * Math.max(0, (landProgress - .62) / .38));
+    return { ...pose, y: pose.y + fall + bounce, pitch: pose.pitch - .14 * (1 - landProgress) };
   }
 
   read() { return this.batches.read(); }

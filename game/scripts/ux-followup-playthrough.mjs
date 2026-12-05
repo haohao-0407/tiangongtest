@@ -65,8 +65,8 @@ export default async function verifyUxFollowup(play) {
 
   await play.step('planning-and-building-return',async()=>{
     await openGameMenu(play,'plan');
-    await expectText(control('planning-legend'),/较低.*起点标高.*较高.*禁止规划/);
-    await capture('03-planning-legend');
+    assert.equal(await panel.locator('.planning-legend,.terrain-controls').count(),0);
+    await capture('03-planning-tool-cards');
     await control('tool-zone-stockpile').click();
     const overview = await wait(s=>s.tool==='zone:stockpile' && s.camera.overhead);
     const {width,height} = page.viewportSize();
@@ -88,10 +88,10 @@ export default async function verifyUxFollowup(play) {
     await expectPanel('plan');
     await wait(s=>s.tool==='inspect' && s.planningGridVisible);
     await control('tab-build').click();
-    await control('build-torch').click();
-    await expectText(panel.locator('.selected-build'),/占地.*缺 木材 2.*可先放蓝图/);
+    await expectText(control('build-torch'),/格.*可先规划.*施工前等待材料/);
+    assert.equal(await panel.locator('.selected-build,.building-controls,.building-tool-actions,.foundation-controls').count(),0);
     await capture('04-building-material-and-footprint');
-    await control('enter-building-placement').click();
+    await control('build-torch').click();
     await wait(s=>s.tool==='build:torch');
     await expectText(control('build-readiness'),/地基采用落点标高.*缺 木材 2/);
     await capture('05-building-map-feedback');

@@ -44,7 +44,7 @@ import {
   CROP_DEFS, DEFAULT_CROP, RESEARCH_DEFS, isCropKind, type CropKind, type BuildingKind, type ColonyCommand, type ColonySnapshot, type ChestView, type MapToolMenu,
 } from '../colony/contracts.ts';
 import { CropCards } from '../colony/crop-cards.ts';
-import { buildingDimensions, type BuildingPart } from '../colony/buildings.ts';
+import { buildingDimensions, resourceProducer, type BuildingPart } from '../colony/buildings.ts';
 import { DUSK_SECONDS, PAN_SECONDS, FINALE_SECONDS, smooth } from '../colony/plaza.ts';
 import { raycastBuilding, raycastCrop, buildingProtectingVoxel } from '../colony/interaction.ts';
 
@@ -130,8 +130,6 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
 
       // 仓库里右键「聚焦」时，相机要飞过去的点
       let focusTarget: Point | null = null;
-      // 哪些建筑产出哪种资源。查不到就说明这种东西只能靠采集，没有可聚焦的点。
-      const PRODUCER_OF: Record<string, string> = { food: 'farm', meal: 'stove', medicine: 'medicalBed' };
       let tool = 'inspect';
       let conversation: { id: MerchantId; mode: typeof viewMode } | null = null;
       let mapToolMenu: MapToolMenu | null = null, mapToolReturn = 0;
@@ -234,13 +232,12 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         port?.postMessage({type:'voxel:closeMerchant'});
       };
 
-      const nearChest = (hitX?: number, hitZ?: number) => {
+      const nearChest = () => {
         const px = Math.floor(player.x), pz = Math.floor(player.z);
         let nearest: ChestView | undefined;
         let distance = Infinity;
         for (const chest of colonyState.chests) {
           if (Math.abs(px - chest.x) > 1 || Math.abs(pz - chest.z) > 1) continue;
-          if (chest.x === hitX && chest.z === hitZ) return chest;
           const candidate = Math.hypot(player.x - chest.x - .5, player.z - chest.z - .5);
           if (candidate < distance) { nearest = chest; distance = candidate; }
         }
@@ -407,8 +404,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       const updateHabitat = (land: Pick<ReturnType<typeof colony.renderState>,'zones'|'buildings'|'crops'>) => {
         const footprint = landFootprintKey(voxels.width, land);
         plantView.update(voxels, land, footprint);
-        animalView.updateHabitat(voxels, land, footprint);
-        animalView.animate(colony);
+        animalView.animate(colony, true);
       };
       const updateChunks = () => {
         for (const chunk of voxels.consumeDirtyChunks()) {
@@ -438,14 +434,24 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         return chest ? [chest.x, chest.y, chest.z] : null;
       };
       let animalGrab: AnimalPick | undefined;
+      let animalCursor: 'grab' | 'grabbing' | null = null;
+      let animalPointerOutside = false;
+      let releaseLanding: Point | null = null;
+      const setAnimalCursor = (cursor: typeof animalCursor) => {
+        if (animalCursor === cursor) return;
+        animalCursor = cursor;
+        port?.postMessage({ type: 'voxel:animal-cursor', cursor });
+      };
       let pastureTargets: ReturnType<ColonySimulation['pastureDropTargets']> = [];
       let pastureTargetSnapshot: ColonySnapshot | undefined;
       let pastureLabels: PastureCapacityLabel[] = [], pastureLabelKey = '';
-      const stopAnimalGrab = (message = '已取消抓取') => {
+      const stopAnimalGrab = (message = '已取消抓取', placed = false) => {
+        setAnimalCursor(null);
         if (!animalGrab) return;
         animalGrab = undefined;
-        animalView.release(colony);
+        animalView.release(colony, world.getResource(Time).elapsed, placed);
         pastureGrabView.clear();
+        releaseLanding = null;
         pastureTargetSnapshot = undefined; pastureTargets = []; pastureLabels = []; pastureLabelKey = '';
         port?.postMessage({ type: 'voxel:pasture-capacity', labels: null });
         waitForLeftRelease = true;
@@ -464,7 +470,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         selectedTreeId, contextPoint, hoverTreeId, hoverTreePart, trees: voxels.getTrees(), treeModel: treeView.read(),
         wildPlants: plantView.read(),
         wildAnimals: animalView.read(), animalPoses: animalView.readPoses(),
-        animalGrab: animalGrab ? { id: animalGrab.id, labels: pastureLabels } : null,
+        animalGrab: animalGrab ? { id: animalGrab.id, labels: pastureLabels, releaseLanding } : null,
         characters: colonyView.readCharacters(followId),
         placementPreview: colonyView.readPlacementPreview(), previewConnection,
         camera: { target: [...target], eye: [...eye], distance, yaw:overhead()?0:yaw, pitch:overhead()?Math.PI/2:pitch, overhead:overhead(), sunShadows,
@@ -528,6 +534,8 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       const execute = (command: ColonyCommand) => {
         const result = colony.command(command); status = result.message; colonyState = colony.snapshot(); refreshState = true;
         if (result.ok && (command.action === 'herdAnimal' || command.action === 'cancel')) animalView.animate(colony, true);
+        if (result.ok && (command.action === 'build' || command.action === 'place-chest' ||
+          command.action === 'designate' && command.kind === 'pasture')) animalView.animate(colony, true, world.getResource(Time).elapsed);
         if (selectedBuildingId && !colonyState.buildings.some(b=>b.id===selectedBuildingId)) selectedBuildingId = null;
         if (command.action === 'select') { selectedBuildingId = null; selectedTreeId = null; contextPoint = null; }
         hoverKey = '';
@@ -670,6 +678,11 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         const c = event.data;
         if (stopped || c?.type !== 'voxel:command') return;
         if (c.action === 'cancel-animal-grab') { stopAnimalGrab(); return; }
+        if (c.action === 'animal-pointer') {
+          animalPointerOutside = c.inside !== true;
+          if (animalPointerOutside) stopAnimalGrab();
+          return;
+        }
         if (c.action === 'opening') {
           opening = c.value === true;
           if (opening) stopAnimalGrab();
@@ -775,9 +788,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
             refreshState = true;
           }
           if (c.action === 'focus') {
-            const kind = String(c.resource || '');
-            const want = PRODUCER_OF[kind];
-            const site = want ? colonyState.buildings.find((b) => b.kind === want) : undefined;
+            const site = resourceProducer(colonyState.buildings, String(c.resource || ''));
             if (site) { focusTarget = [site.x + 0.5, site.y + 1, site.z + 0.5]; status = '镜头已对准产出地'; }
             else status = '没有产出它的建筑，只能去地图上采集';
             refreshState = true;
@@ -1170,6 +1181,8 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         fn: () => {
           const input = world.getResource<InputSnapshot>(INPUT_SNAPSHOT_RESOURCE_KEY);
           const size = host.drawingBufferSize?.() ?? { width: host.canvas?.width ?? 1280, height: host.canvas?.height ?? 720 };
+          const elapsed = world.getResource(Time).elapsed;
+          animalView.updateLanding(colony, elapsed);
           if (conversation && !canContinueConversation()) closeMerchantConversation();
           if (zoneDrag && !colony.finale) {
             const {gesture,sequence,submit}=zoneDrag;
@@ -1208,8 +1221,8 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           const releasedStroke = !!stroke && !!input && (!input.mouse.button(0) || input.mouse.justReleased(0));
           if (!input?.mouse.button(0) || input.mouse.justReleased(0)) waitForLeftRelease = false;
           const pointer = input?.mouse.position;
-          const onMap = !!pointer && pointer.x >= 0 && pointer.x < size.width && pointer.y >= 0 && pointer.y < size.height;
-          if (animalGrab && (!onMap || uiHover || opening || viewMode !== 'god' || tool !== 'inspect' || pointerCancelled)) stopAnimalGrab();
+          const onMap = !animalPointerOutside && !!pointer && pointer.x >= 0 && pointer.x < size.width && pointer.y >= 0 && pointer.y < size.height;
+          if (!onMap || uiHover || opening || viewMode !== 'god' || tool !== 'inspect' || pointerCancelled || colony.finale) stopAnimalGrab();
           let nextDemolitionHint: string | null = null;
           let nextDestructionProgress: number | null = null;
           if (input && !opening && !uiHover && !colony.finale) {
@@ -1265,11 +1278,19 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
                 if (refreshState) publish();
                 return;
               }
-              if (tool === 'inspect' && !animalGrab && !waitForLeftRelease && input.mouse.justPressed(0) && input.mouse.button(0)) {
-                const animal = pickAnimal();
-                if (animal?.state === 'wild' || animal?.state === 'home') {
+              if (tool === 'inspect' && !animalGrab) {
+                const animal = waitForLeftRelease || pointerCancelled || input.mouse.button(1) || input.mouse.button(2) ||
+                  input.mouse.button(0) && !input.mouse.justPressed(0) ? undefined : pickAnimal();
+                const grabbable = animal?.state === 'wild' || animal?.state === 'home';
+                setAnimalCursor(grabbable ? 'grab' : null);
+                if (grabbable && input.mouse.justPressed(0) && input.mouse.button(0)) {
                   animalGrab = animal;
-                  status = '拖入高亮的牧场空地 · 松开安置 · Esc 取消'; refreshState = true;
+                  animalView.beginCarry(animal, elapsed);
+                  setAnimalCursor('grabbing');
+                  status = animal.state === 'home'
+                    ? '拖入牧场空地，或松手在野外空地放归 · Esc 取消'
+                    : '拖入高亮的牧场空地 · 松开安置 · Esc 取消';
+                  refreshState = true;
                 }
               }
               if (animalGrab) {
@@ -1278,18 +1299,22 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
                   const result = ground && (animalGrab.state === 'home'
                     ? colony.movePastureAnimal(animalGrab.id, ground) : colony.placeWildAnimal(animalGrab.id, ground));
                   if (result?.ok) colonyState = colony.snapshot();
-                  stopAnimalGrab(result?.message ?? '请松手在牧场内部的空地上。');
+                  stopAnimalGrab(result?.message ?? (animalGrab.state === 'home'
+                    ? '请选择牧场内部或野外未被占用的空地。' : '请松手在牧场内部的空地上。'), !!result && result.ok);
                 } else if (!input.mouse.button(0)) stopAnimalGrab();
                 else {
                   const travel = Math.min(depth, distance * 2);
-                  const position: Point = [origin[0]+direction[0]*travel, origin[1]+direction[1]*travel+1.05, origin[2]+direction[2]*travel];
-                  animalView.carry(colony, animalGrab.id, position, animalGrab.yaw);
+                  const position: Point = [origin[0]+direction[0]*travel, origin[1]+direction[1]*travel, origin[2]+direction[2]*travel];
+                  animalView.carry(colony, position, elapsed);
                   if (!animalView.readPoses().some(a => a.id === animalGrab?.id && a.state === 'held')) stopAnimalGrab();
                   else {
                     const targetsChanged = colonyState !== pastureTargetSnapshot;
                     if (targetsChanged) { pastureTargets = colony.pastureDropTargets(animalGrab); pastureTargetSnapshot = colonyState; }
+                    const nextRelease = ground && animalGrab.state === 'home' && colony.canReleasePastureAnimal(animalGrab.id, ground) ? ground : null;
+                    if (nextRelease?.join(',') !== releaseLanding?.join(',')) refreshState = true;
+                    releaseLanding = nextRelease;
                     pastureLabels = pastureGrabView.update(voxels, pastureTargets, ground && [ground[0], ground[2]],
-                      mapProjection(eye, target, size.width / size.height, TAN_HALF_FOV).project, targetsChanged);
+                      mapProjection(eye, target, size.width / size.height, TAN_HALF_FOV).project, targetsChanged, !!releaseLanding);
                     const key = JSON.stringify(pastureLabels);
                     if (key !== pastureLabelKey) {
                       pastureLabelKey = key;
@@ -1300,7 +1325,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
                 if (refreshState) publish();
                 return;
               }
-            }
+            } else setAnimalCursor(null);
             if(tool==='inspect' && viewMode==='god' && mapContextClick && m){
               let pawn:ColonySnapshot['colonists'][number]|undefined;
               let nearest=Math.min(hit?.distance??1200,objectHit?.distance??Infinity,treeHit?.distance??Infinity);
@@ -1325,9 +1350,11 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
                 pawn=colonyState.colonists.find(p=>Math.hypot(p.position[0]-x-.5,p.position[2]-z-.5)<1.1);
               }
               execute({action:'select',colonistId:pawn?.id});
-              if (!pawn && objectHit?.building.kind==='shelf' && objectHit.building.complete && !k.downCode('ShiftLeft') && !k.downCode('ShiftRight')) {
-                port?.postMessage({type:'voxel:openStorage',id:objectHit.building.id});
-                status='打开储物架';refreshState=true;
+              const storage = objectHit?.building;
+              if (!pawn && storage?.complete && (storage.kind==='shelf' || storage.kind==='chest')
+                  && !k.downCode('ShiftLeft') && !k.downCode('ShiftRight')) {
+                port?.postMessage({type:'voxel:openStorage',id:storage.id});
+                status=`打开${BUILDING_DEFS[storage.kind].name}`;refreshState=true;
               } else {
                 if(!pawn){selectedBuildingId=objectHit?.building.id??null;selectedTreeId=treeHit?.tree.id??null;}
                 if(pawn||objectHit||treeHit)contextPoint=[m.x/size.width,m.y/size.height];
@@ -1424,7 +1451,10 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
               nextDemolitionHint=`左键放置${BUILDING_DEFS[carriedBuilding].name} · T 旋转 ${buildRotation*90}°`;
               if (input.mouse.justPressed(0)) {
                 const result=colony.placeCarriedBuilding(x,z,buildRotation as 0|1|2|3,playerPosition);
-                if (result.ok) { colonyState=colony.snapshot(); nextDemolitionHint=null; waitForLeftRelease=true; }
+                if (result.ok) {
+                  colonyState=colony.snapshot(); animalView.animate(colony,true,elapsed);
+                  nextDemolitionHint=null; waitForLeftRelease=true;
+                }
                 status=result.message;refreshState=true;
                 port?.postMessage({type:'voxel:inventory-status',message:result.message});
               }
@@ -1556,13 +1586,15 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
                 || input.mouse.justPressed(2) && !plantingCell && (viewMode==='character'||tool!=='inspect'))) {
               const x=treeTarget?treeHit.tree.x:objectTarget?objectHit.part.x:clearCropHit?.x??hit!.cell[0],z=treeTarget?treeHit.tree.z:objectTarget?objectHit.part.z:clearCropHit?.z??hit!.cell[2];
               if(input.mouse.justPressed(2)){
-                const shelf = objectHit?.building.kind==='shelf' && objectHit.building.complete ? objectHit.building : undefined;
-                const chest = viewMode === 'character' && !shelf ? nearChest(x,z) : undefined;
+                const storage = objectTarget ? objectHit.building : undefined;
                 const near = viewMode === 'character' ? nearColonist() : null;
-                if (viewMode==='character' && tool==='inspect' && shelf && Math.abs(Math.floor(player.x)-x)<=1 && Math.abs(Math.floor(player.z)-z)<=1) {
-                  port?.postMessage({type:'voxel:openStorage',id:shelf.id});status='打开储物架';
+                if (viewMode==='character' && tool==='inspect' && storage?.complete
+                    && (storage.kind==='chest' || storage.kind==='shelf')
+                    && Math.abs(Math.floor(player.x)-x)<=1 && Math.abs(Math.floor(player.z)-z)<=1) {
+                  execute({action:'select'});
+                  port?.postMessage({type:'voxel:openStorage',id:storage.id});
+                  status=`打开${BUILDING_DEFS[storage.kind].name}`;
                 }
-                else if (chest) { port?.postMessage({ type: 'voxel:openStorage', id: chest.id }); status = '打开木箱'; }
                 else if (viewMode==='character' && tool==='inspect' && objectHit && m) {
                   execute({action:'select'}); selectedBuildingId=objectHit.building.id;
                   contextPoint=[m.x/size.width,m.y/size.height]; status=BUILDING_DEFS[objectHit.building.kind].name;
