@@ -1,5 +1,5 @@
 import { installRailMotion } from './rail-motion.ts';
-import { play as playSound, playThrottled, loop, stopLoop, unlockAudio } from '../audio/sound.ts';
+import { play as playSound, playThrottled, loop, stopLoop, setMasterVolume, unlockAudio } from '../audio/sound.ts';
 import { installPanelMotion } from './panel-motion.ts';
 import { installOpeningMotion, revealWorld } from './opening-motion.ts';
 import { STOCK_NAMES, pastureUsed } from '../colony/pasture.ts';
@@ -43,6 +43,8 @@ const STATION_LOOPS: ReadonlyArray<[string, Parameters<typeof loop>[0]]> = [
 ];
 const LEGACY_KEY = 'homestead.voxel.v1';
 const SHADOW_SETTING_KEY = 'homestead.settings.sunShadows';
+/** 音量设置（0~100）的存储键 */
+const VOLUME_SETTING_KEY = 'homestead.settings.volume';
 type State = { seed: string; selected: number; mode: string; tool?: string; crop?: string; edits: number; undo: boolean; redo: boolean; hoverCell?: unknown; depositHint?:string; status?: string; revision?: number; colony?: ColonySnapshot;
   manualCropEdits?: number; finaleFade?:number; mapToolReturn?: number; contextPoint?:[number,number]|null;
   worldSize?: [number, number, number]; buildHeight?: number | null; buildRotation?: number; selectedBuildingId?: string | null;
@@ -2531,6 +2533,28 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       send('setting', { key: 'panSensitivity', value });
     };
     on(optSens, 'input', pushSens);
+  }
+
+  // 音量：0~100 直接映射到 masterVolume，能拉到底（静音）和顶（100）
+  const optVolume = get<HTMLInputElement>('opt-volume');
+  const optVolumeValue = get('opt-volume-value');
+  if (optVolume) {
+    // 读上次存的音量，没有就用滑条自带的 value
+    try {
+      const saved = win.localStorage.getItem(VOLUME_SETTING_KEY);
+      if (saved !== null && Number.isFinite(Number(saved))) optVolume.value = saved;
+    } catch { /* 读不到就用默认 */ }
+    const applyVolume = () => {
+      const percent = Number(optVolume.value);
+      optVolumeValue.textContent = String(percent);
+      setMasterVolume(percent / 100);
+    };
+    applyVolume();   // 进设置页时先把上次的音量套上
+    on(optVolume, 'input', () => {
+      applyVolume();
+      try { win.localStorage.setItem(VOLUME_SETTING_KEY, optVolume.value); }
+      catch { /* 存不下就只影响本次会话 */ }
+    });
   }
 
   // 数字键切快捷栏格子。只在玩家视角接管——
