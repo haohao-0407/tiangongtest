@@ -756,6 +756,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       ['zone:pasture', '牧场', '框选连通空地，居民沿边缘建围栏并留门。', 'tool-zone-pasture'],
       ['zone:farm', '农田', '先选作物，再拖框或单击划地。', 'tool-zone-farm'], ['zone:stockpile', '仓储', '搬运散落物资，集中保管。', 'tool-zone-stockpile'],
       ['chop', '伐木', '俯视拖框安排多棵伐木，也可单击一棵树。', 'tool-chop'],
+      ['slaughter', '屠宰', '点击牧场里已安顿的动物，居民会过去作业换取生肉。', 'tool-slaughter'],
       ['clear', '清除', '取消规划、拆除建筑。点一格农田收回作物或种子。', 'tool-clear'],
       ['interact', '开关门', '点击门的任一部分开关；关闭时阻挡通行。', 'tool-interact'],
     ];

@@ -31,6 +31,10 @@ const FOOD_AND_SUPPLY_MESHES = {
   pork: '01a1f41a-056b-7fa4-adad-548f92b44e99',
   sugar: '01a1f41a-056b-7fa4-adad-54901049b389',
   lambChopStew: '01a1fa01-d067-7fe2-88de-cfb33287de32',
+  // 三道新菜暂时借用同类菜品的 3D 模型（目前只有 2D 图标，缺手持模型）
+  beefSteak: '01a1fa01-d067-7fe2-88de-cfb33287de32',
+  chickenRings: '01a1fa01-d067-7fe2-88de-cfb33287de32',
+  iberianHam: '01a1fa01-d067-7fe2-88de-cfb33287de32',
   mutton: '01a1fa01-d067-7fe2-88de-cfb42d633b6a',
   wool: '01a1fa01-d067-7fe2-88de-cfb55560f7a9',
 } satisfies Partial<Record<SupplyType | DishType, string>>;

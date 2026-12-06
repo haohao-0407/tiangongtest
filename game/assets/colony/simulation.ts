@@ -24,7 +24,7 @@ import { recipeCost, recipeFor, type Recipe } from './recipes.ts';
 import { isWarehouseCard, packageMask, warehouseBayContents, warehouseBayKey, warehouseSlotContents, warehouseSlotKey } from './warehouse.ts';
 import {
   BUILDING_DEFS, CROP_DEFS, CROP_SEEDS, DEFAULT_CROP, DISH_TYPES, RESEARCH_DEFS, cropPlantingItem, cropForPlantingItem, JOB_TYPES, JOB_NAMES, RESOURCE_TYPES, SCHEDULES, SUPPLY_TYPES, isCropKind, type CropKind,
-  CHEST_SLOTS, CHOP_WORK, HAMMER, PICKAXE, TOOL_KINDS, COLONIST_CHOP_STAMINA, ITEM_PICKUP_DELAY, ITEM_PICKUP_RANGE, PLAYER_BUILD_MULTIPLIER, PLAYER_BUILD_REACH, PLAYER_DELIVERY_TARGET, PLAYER_STAMINA_REGEN, PLAYER_WORK_REACH, RESIDENT_HEIGHT, RESIDENT_RADIUS, workPercent,
+  CHEST_SLOTS, CHOP_WORK, SLAUGHTER_WORK, HAMMER, PICKAXE, TOOL_KINDS, COLONIST_CHOP_STAMINA, ITEM_PICKUP_DELAY, ITEM_PICKUP_RANGE, PLAYER_BUILD_MULTIPLIER, PLAYER_BUILD_REACH, PLAYER_DELIVERY_TARGET, PLAYER_STAMINA_REGEN, PLAYER_WORK_REACH, RESIDENT_HEIGHT, RESIDENT_RADIUS, workPercent,
   PLAYER_SLOTS, RESOURCE_NAMES, STACK_LIMIT, inventorySpace, isToolKind, isResource, buildingItemKind, itemName,
   HAUL_LIMIT, SHELF_BAYS, STORAGE_QUARTERS, WAREHOUSE_STACK_LIMIT,
   type BuildingKind, type BuildingView, type BuildingRotation, type ColonyCommand, type ColonyEvent,
@@ -54,7 +54,7 @@ const horizontalDistance = (a: Position, b: Position) => Math.hypot(a[0] - b[0],
 const residentsTouchHorizontally = (a: Position, b: Position) => horizontalDistance(a,b) < RESIDENT_RADIUS * 2 - 1e-6;
 const residentsOverlap = (a: Position, b: Position) =>
   Math.abs(a[1] - b[1]) < RESIDENT_HEIGHT - 1e-6 && residentsTouchHorizontally(a,b);
-const workSkill = (type: OrderType): JobType => type === 'herd' ? 'haul' : type === 'husbandry' ? 'harvest' : type === 'demolish' ? 'construct' : type;
+const workSkill = (type: OrderType): JobType => type === 'herd' ? 'haul' : type === 'husbandry' ? 'harvest' : type === 'demolish' ? 'construct' : type === 'slaughter' ? 'harvest' : type;
 const emptySlots = (size: number): PlayerInventorySlot[] => Array.from({ length: size }, () => null);
 const validSlot = (index: unknown, slots: readonly PlayerInventorySlot[]): index is number =>
   typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < slots.length;
@@ -1322,6 +1322,7 @@ export class ColonySimulation {
   }
   private designate(c: ColonyCommand): CommandResult {
     if(c.kind==='chop')return this.designateChop(c);
+    if(c.kind==='slaughter')return this.designateSlaughter(c);
     let x=c.x!, z=c.z!, w=c.w??1, d=c.d??1;
     if ((c.kind === 'farm' || c.kind === 'stockpile' || c.kind === 'pasture') && c.cells !== undefined) {
       if (!Array.isArray(c.cells) || !c.cells.length || c.cells.length>this.world.width*this.world.depth) throw new Error('请框选至少一格土地。');
@@ -1392,6 +1393,19 @@ export class ColonySimulation {
     let added=0;for(const tree of trees.values())if(this.queueChop(tree,'砍伐树木'))added++;
     return{ok:true,message:added?`已下达 ${added} 项整树砍伐工作`:'整棵树已在砍伐队列中',...(trees.size===1?{id:trees.keys().next().value}:{} )};
   }
+  /** 指定牧场动物屠宰：生成工单，居民走过去宰（和砍树同一条路） */
+  private designateSlaughter(c: ColonyCommand): CommandResult {
+    const zone = this.s.zones.find(z => z.pasture?.animals.some(a => a.id === c.id));
+    const animal = zone?.pasture?.animals.find(a => a.id === c.id);
+    if (!animal) throw new Error('牧场里没有这只动物。');
+    if (animal.young) throw new Error('幼崽还不能屠宰。');
+    if (animal.state !== 'home') throw new Error('这只动物还在领入途中。');
+    if (this.s.jobs.some(j => j.type === 'slaughter' && j.targetId === animal.id)) throw new Error('已经安排过屠宰了。');
+    const x = Math.floor(animal.x), z = Math.floor(animal.z);
+    this.addJob('slaughter', animal.id, x, this.groundY(x, z), z, SLAUGHTER_WORK, '屠宰' + STOCK_NAMES[animal.kind]);
+    return { ok: true, message: `已安排屠宰${STOCK_NAMES[animal.kind]}，居民会过去作业` };
+  }
+
   private queueChop(tree:TreeInstance,label:string):boolean {
     const existing=this.treeChopJob(tree.id);
     if(existing){if(label==='砍伐树木')existing.label=label;return false;}
@@ -2065,6 +2079,10 @@ export class ColonySimulation {
     if(j.type==='herd'){
       const [x,z]=a.state==='leading'?[a.homeX,a.homeZ]:[a.x,a.z];
       path=this.path(c.position,[x+.5,this.groundY(x,z),z+.5]);
+    }else if(j.type==='slaughter'){
+      // 和砍树一样：走到目标旁边就地作业，不依赖工位
+      const x=Math.floor(a.x),z=Math.floor(a.z);
+      path=this.path(c.position,[x+.5,this.groundY(x,z),z+.5]);
     }else{
       const b=this.buildingAt.get(this.cellKey(j.x,j.z));
       if(b?.complete&&containsCell(entry.zone,b.x,b.z)&&b.kind===pastureHarvest(a,this.s.time)?.station) path=this.buildingStand(b,c.position);
@@ -2092,6 +2110,20 @@ export class ColonySimulation {
         return;
       }
       this.settleHerdAnimal(a);
+    }else if(j.type==='slaughter'){
+      // 屠宰：就地推进，进度满了出肉并移除动物
+      j.progress+=dt;
+      if(j.progress<j.work)return;
+      const meat:Record<string,string>={cow:'beef',pig:'pork',sheep:'mutton',chicken:'chickenMeat'};
+      const yieldCount:Record<string,number>={cow:6,pig:4,sheep:3,chicken:2};
+      const output=meat[a.kind];
+      const pasture=zone.pasture;
+      if(!output||!pasture){this.removeJob(j,false);return;}
+      const count=yieldCount[a.kind]??2;
+      const at=pasture.animals.indexOf(a);
+      if(at>=0)pasture.animals.splice(at,1);
+      this.drop(output as InventoryItem,count,Math.floor(c.position[0]),Math.floor(c.position[2]));
+      this.event('info',`屠宰了一只${STOCK_NAMES[a.kind]}，得到 ${count} 份${RESOURCE_NAMES[output as Resource]}`);
     }else{
       const b=this.buildingAt.get(this.cellKey(j.x,j.z));
       const harvest=pastureHarvest(a,this.s.time);
@@ -3174,7 +3206,7 @@ export class ColonySimulation {
     const job=this.s.jobs.find(j=>j.id===c.jobId);if(!job){c.jobId=null;return;}
     if(job.type==='chop'&&!this.world.getTree(job.targetId)){this.removeJob(job,false);return;}
     if(job.type==='mine'){this.workMining(c,job,dt);return;}
-    if(job.type==='herd'||job.type==='husbandry'){this.workPasture(c,job,dt);return;}
+    if(job.type==='herd'||job.type==='husbandry'||job.type==='slaughter'){this.workPasture(c,job,dt);return;}
     if (job.targetId === PLAYER_DELIVERY_TARGET) { this.deliverToPlayer(c, job, dt); return; }
     if (job.guideSale) {
       const sale=job.guideSale;
@@ -3336,7 +3368,7 @@ export class ColonySimulation {
         if(this.assignMining(c,job))return true;
         continue;
       }
-      if(job.type==='herd'||job.type==='husbandry'){
+      if(job.type==='herd'||job.type==='husbandry'||job.type==='slaughter'){
         if(this.assignPasture(c,job))return true;
         continue;
       }

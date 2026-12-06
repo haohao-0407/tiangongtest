@@ -749,7 +749,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
             mapToolMenu = housingToolResident(tool) ? 'residents' : c.menu === 'plan' ? 'plan'
               : c.menu === 'build' && (tool.startsWith('build:') || tool === 'place-chest') ? 'build' : null;
             if(tool.startsWith('sandbox:')) {mode = tool.endsWith('remove')?'remove':'build';execute({action:'speed',value:0});status='沙盒编辑 · 已暂停居民模拟，材料无限';}
-            else status = tool==='inspect'?'右键村民、设施或树木打开操作':tool==='place-chest'?'点击空地放置木箱':tool.startsWith('build:')?'安放建筑蓝图 · R 旋转 · 先整平地基，再施工':tool==='clear'?'点击蓝图取消，点击建筑安排拆除，点击农田收回这一格':tool==='chop'?'俯视框选树木，或点击树冠安排单棵砍伐':tool==='interact'?'点击门的任一部分开关门':tool==='level'?'等高整地 · 拖动规划，松开下达蓝图 · Shift 点击取样':tool.startsWith('zone:')?'左键拖框规划，松开提交 · 单击一格 · Esc 或右键取消':'点击地面下达工作订单';
+            else status = tool==='inspect'?'右键村民、设施或树木打开操作':tool==='place-chest'?'点击空地放置木箱':tool.startsWith('build:')?'安放建筑蓝图 · R 旋转 · 先整平地基，再施工':tool==='clear'?'点击蓝图取消，点击建筑安排拆除，点击农田收回这一格':tool==='chop'?'俯视框选树木，或点击树冠安排单棵砍伐':tool==='slaughter'?'点击牧场里已安顿的动物，居民会过去屠宰换生肉':tool==='interact'?'点击门的任一部分开关门':tool==='level'?'等高整地 · 拖动规划，松开下达蓝图 · Shift 点击取样':tool.startsWith('zone:')?'左键拖框规划，松开提交 · 单击一格 · Esc 或右键取消':'点击地面下达工作订单';
           }
           if (c.action === 'cancel-map-tool' && mapToolMenu) cancelMapTool();
           if (c.action === 'tool' && housingToolResident(tool)) status = colonyState.specialistMarket.availableRooms.length
@@ -1338,10 +1338,23 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
             const buildingHit = origin && direction ? raycastBuilding(colonyState.buildings, origin, direction, pickLimit) : null;
             const treeHit = origin && direction ? raycastTree(voxels.getTrees(), origin, direction, buildingHit?.distance ?? pickLimit) : null;
             const objectHit = treeHit ? null : buildingHit;
-            if (onMap && origin && direction && viewMode === 'god' && (tool === 'inspect' || tool.startsWith('herd:'))) {
+            if (onMap && origin && direction && viewMode === 'god' && (tool === 'inspect' || tool === 'slaughter' || tool.startsWith('herd:'))) {
               const obstruction = Math.min(buildingHit?.distance ?? Infinity, treeHit?.distance ?? Infinity);
               const depth = Math.min(obstruction, hit?.distance ?? Infinity);
               const pickAnimal = () => animalView.pick(origin, direction, depth, kind => assets.read(animalModels.get(kind)!).unwrap());
+              // 屠宰：点牧场里的动物下工单，居民会走过去作业（和伐木同一条路）
+              if (tool === 'slaughter' && !waitForLeftRelease && input.mouse.justPressed(0)) {
+                const animal = pickAnimal();
+                if (animal?.state !== 'home') {
+                  status = '请点击牧场里已经安顿的动物。';
+                  refreshState = true;
+                } else {
+                  const result = execute({ action: 'designate', kind: 'slaughter', id: animal.id });
+                  if (!result.ok) port?.postMessage({ type: 'voxel:inventory-status', message: result.message });
+                }
+                publishIfNeeded(elapsed);
+                return;
+              }
               if (tool.startsWith('herd:') && !waitForLeftRelease && input.mouse.justPressed(0)) {
                 const animal = pickAnimal();
                 if (animal?.state === 'wild') execute({ action: 'herdAnimal', id: tool.slice(5), animalId: animal.id });
