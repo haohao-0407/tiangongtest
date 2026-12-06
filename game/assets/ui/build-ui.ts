@@ -1,5 +1,5 @@
 import { installRailMotion } from './rail-motion.ts';
-import { play as playSound, unlockAudio } from '../audio/sound.ts';
+import { play as playSound, playThrottled, loop, stopLoop, unlockAudio } from '../audio/sound.ts';
 import { installPanelMotion } from './panel-motion.ts';
 import { installOpeningMotion, revealWorld } from './opening-motion.ts';
 import { STOCK_NAMES, pastureUsed } from '../colony/pasture.ts';
@@ -28,6 +28,19 @@ import { RECIPES, recipeCost, recipeFor } from '../colony/recipes.ts';
 const plazaIngredients=PLAZA_RECIPE.map(({name,quantity})=>quantity ? `${name} × ${quantity}` : name).join('、');
 const SAVE_KEY = 'homestead.colony.v2';
 const MANUAL_KEY = 'homestead.colony.v2.manual';
+
+/** 工作站 → 作业循环音。居民在对应建筑干活时才响 */
+const STATION_LOOPS: ReadonlyArray<[string, Parameters<typeof loop>[0]]> = [
+  ['carpenterBench', 'sfx_station_carpenter'],
+  ['stoneCutter', 'sfx_station_stonecutter'],
+  ['forgery', 'sfx_station_forgery'],
+  ['stove', 'sfx_station_stove'],
+  ['sugarPress', 'sfx_station_sugar'],
+  ['flourMill', 'sfx_station_mill'],
+  ['loom', 'sfx_station_loom'],
+  ['brewBarrel', 'sfx_station_brew'],
+  ['cheesePress', 'sfx_station_brew'],
+];
 const LEGACY_KEY = 'homestead.voxel.v1';
 const SHADOW_SETTING_KEY = 'homestead.settings.sunShadows';
 type State = { seed: string; selected: number; mode: string; tool?: string; crop?: string; edits: number; undo: boolean; redo: boolean; hoverCell?: unknown; depositHint?:string; status?: string; revision?: number; colony?: ColonySnapshot;
@@ -158,6 +171,16 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   let lastSaveTime = -Infinity, lastSavedSim = 0, lastSavedStamp = '', latestStamp = '', savingStamp = '', savingSim = 0;
   /** 上一帧已完工的建筑 ID，用于检测「刚盖好」，首次为 null 不播 */
   let completedBaseline: Set<string> | null = null;
+  /** 上一帧进行中的配方任务数，用于检测「刚做好一份」 */
+  let craftBaseline: number | null = null;
+  /** 上一帧最后一条事件的 id，用于只播新事件 */
+  let eventBaseline: string | null = null;
+  /** 上一帧的日期，用于检测新的一天 */
+  let dayBaseline: number | null = null;
+  /** 上一帧的牧场三种产出，用于检测「刚收了一份」 */
+  let pastureBaseline: { milk: number; egg: number; wool: number } | null = null;
+  /** 上一帧是否在篝火晚会中，用于只播开场一次 */
+  let finaleBaseline = false;
   let lastSelectedFromWorld: string | null = null, lastSelectedBuilding: string | null = null, pendingLoadAt = 0;
   const send = (action: string, data: Record<string, unknown> = {}) => port?.postMessage({ type: 'voxel:command', action, ...data });
   const intro = get('game-intro'), introGo = get<HTMLButtonElement>('intro-go');
@@ -558,8 +581,8 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     if (mapToolSession) chooseTool('inspect');
     if (!get('inspector').hidden && (next !== 'warehouse' || !selectedResident)) clearSelection();
     hideSidePanels(); panel = toggle && panel === next ? '' : next;
-    // 面板开合音：只在状态真的变化时响，避免同屏多次调用刷屏
-    if (panel && !wasOpen) playSound('ui_panel_open', { volume: 0.5 });
+    // 面板开合音：只在状态真的变化时响。开箱子/储物架用箱子音，其它用通用面板音
+    if (panel && !wasOpen) playSound(next === 'chest' || next === 'warehouse' ? 'sfx_chest_open' : 'ui_panel_open', { volume: 0.5 });
     else if (!panel && wasOpen) playSound('ui_panel_close', { volume: 0.5 });
     get('panel-content').scrollTop = 0;
     if (next === 'sandbox' && panel) chooseTool('sandbox:build');
@@ -2193,6 +2216,77 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
         }
       }
       completedBaseline = done;
+
+      // 制作完成音：带配方的活儿从 N 变 N-1 就是刚做好一份
+      const crafting = c.jobs.filter(j => j.recipe).length;
+      if (craftBaseline !== null && crafting < craftBaseline) playSound('sfx_craft_complete', { volume: 0.5 });
+      craftBaseline = crafting;
+
+      // 事件音：只看最新一条，按类型分。首次进入不播，避免把旧事件重放一遍
+      const latest = c.events.at(-1);
+      if (latest && eventBaseline !== latest.id) {
+        if (eventBaseline !== null) {
+          if (latest.type === 'health') playSound('evt_disease', { volume: 0.55 });
+          else if (latest.type === 'research') playSound('evt_research_done', { volume: 0.55 });
+          else if (latest.type === 'arrival') playSound('evt_arrival', { volume: 0.5 });
+        }
+        eventBaseline = latest.id;
+      }
+
+      // 新的一天：鸡鸣一声
+      if (dayBaseline !== null && c.day > dayBaseline) playSound('evt_day_start', { volume: 0.45 });
+      dayBaseline = c.day;
+
+      // 施工敲打音：有未完工的建筑在推进就响，全局 450ms 限一次，多工地也不会糊
+      if (c.buildings.some(b => !b.complete && b.progress > 0)) {
+        playThrottled('sfx_hammer_build', 450, { volume: 0.35 });
+      }
+
+      // 环境音：按昼夜切换。loop/stopLoop 都是幂等的，每帧调用不会叠音轨
+      const night = c.hour < 6 || c.hour >= 19;
+      if (night) {
+        stopLoop('amb_day');
+        loop('amb_night', { volume: 0.28 });
+      } else {
+        stopLoop('amb_night');
+        loop('amb_day', { volume: 0.28 });
+      }
+      // 风声层常驻，音量更低，压在昼夜音下面
+      loop('amb_wind', { volume: 0.12 });
+
+      // 设备运转音：有完工的设备才响，音量压很低，属于环境层
+      if (c.buildings.some(b => b.complete && b.kind === 'cooler')) loop('sfx_cooler', { volume: 0.1 });
+      else stopLoop('sfx_cooler');
+      if (c.buildings.some(b => b.complete && b.kind === 'sprinkler')) loop('sfx_sprinkler', { volume: 0.08 });
+      else stopLoop('sfx_sprinkler');
+
+      // 牧场产出音：靠资源数量增加来判断，因为收获散在居民任务里没有统一事件
+      if (pastureBaseline) {
+        if ((c.resources.milk ?? 0) > pastureBaseline.milk) playSound('sfx_milk', { volume: 0.45 });
+        if ((c.resources.egg ?? 0) > pastureBaseline.egg) playSound('sfx_egg_collect', { volume: 0.45 });
+        if ((c.resources.wool ?? 0) > pastureBaseline.wool) playSound('sfx_shear', { volume: 0.45 });
+      }
+      pastureBaseline = {
+        milk: c.resources.milk ?? 0,
+        egg: c.resources.egg ?? 0,
+        wool: c.resources.wool ?? 0,
+      };
+
+      // 工作站作业音：有居民在对应建筑干活才循环，同类只响一条（loop 幂等）
+      const busy = new Set<string>();
+      for (const j of c.jobs) {
+        if (j.state !== 'working' || (j.type !== 'cook' && j.type !== 'craft')) continue;
+        const b = c.buildings.find(x => x.x === j.x && x.z === j.z);
+        if (b) busy.add(b.kind);
+      }
+      for (const [kind, id] of STATION_LOOPS) {
+        if (busy.has(kind)) loop(id, { volume: 0.12 });
+        else stopLoop(id);
+      }
+
+      // 篝火晚会：开场播一次，散场不播（不用再响一遍）
+      if (c.finale && !finaleBaseline) playSound('evt_plaza_finale', { volume: 0.65 });
+      finaleBaseline = !!c.finale;
     }
     latestStamp = JSON.stringify([state.seed, state.revision, state.edits, state.manualCropEdits, c && [c.speed, c.buildings.map(b => [b.id, b.complete, b.phase, b.rotation, b.doorOpen,b.miningOrder,b.mining?.remaining]), c.terrainPlans?.map(p => [p.id, p.target, p.cells.length, p.state]), c.zones, c.research.active, c.playerBag, c.bagSelected, c.chests, c.colonists.map(p => [p.id, p.priorities, p.schedule, p.bag,p.bagSelected]),c.jobs.filter(j => j.type === 'demolish' || j.recipe).map(j => [j.id, j.craftPhase]),c.controlledColonistId,state.player&&[state.player.x,state.player.y,state.player.z].map(n=>Math.round(n*10)),warehouseDeliveries(c)]]);
     if (c?.finale) latestStamp+=`/晚会/${c.finale.phase}/${Math.floor(c.finale.elapsed/3)}`;

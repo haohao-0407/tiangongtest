@@ -1497,7 +1497,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
                 if (playerExcavation.seconds>=terrainRule.seconds) {
                   const result=colony.playerHarvestTerrain(terrainHit.cell,terrainHit.block,playerPosition);
                   playerExcavation=null;
-                  if (result.ok) { colonyState=colony.snapshot(); changed(result.message); }
+                  if (result.ok) { playSound('sfx_pickup', { volume: 0.45 }); colonyState=colony.snapshot(); changed(result.message); }
                   port?.postMessage({type:'voxel:inventory-status',message:result.message});
                 } else {
                   nextDestructionProgress = workPercent(playerExcavation.seconds, terrainRule.seconds);
@@ -1514,6 +1514,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
               if (input.mouse.justPressed(2)) {
                 const result = colony.playerPlantCrop(plantingCell);
                 if (result.ok) {
+                  playSound('sfx_plant_seed', { volume: 0.5 });
                   manualCropEdits++;
                   colonyState = colony.snapshot();
                 }
@@ -1575,6 +1576,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
                 vitals.stamina = Math.max(0, vitals.stamina - spent);
                 progress = chip.felled ? null : chip.progress;
                 if (chip.felled) {
+                  playSound('sfx_tree_fall', { volume: 0.6 });
                   colonyState = colony.snapshot();
                   changed(chip.message);
                 }

@@ -5,6 +5,7 @@ import { MeshFilter, MeshRenderer, SceneInstance } from '@forgeax/engine/render'
 import { Transform } from '@forgeax/engine/scene';
 import { Skin } from '@forgeax/engine/skinning';
 import type { AssetHandle } from '@forgeax/engine/types';
+import { playVaried } from '../audio/sound.ts';
 
 type Point = [number, number, number];
 // The authored character faces +Z, so +X is its left.
@@ -29,6 +30,8 @@ export class CharacterView {
   private readonly jointCount: number;
   private readonly restPose;
   private walk = -1;
+  /** 累计行走距离，用于按距离触发脚步声 */
+  private stepDistance = 0;
   facing = 0;
   position: Point | undefined;
   private motion?: { to: Point; from: Point; start: number; facing: number; turn: number; walking: boolean };
@@ -68,10 +71,19 @@ export class CharacterView {
   }
 
   update(pos: Point, facing: number, walk: number) {
+    const previous = this.position;
     if (!this.position || pos.some((value, i) => value !== this.position![i]) || this.facing !== facing) {
       this.world.set(this.root, Transform, { pos, quat: [0, Math.sin(facing / 2), 0, Math.cos(facing / 2)] }).unwrap();
       this.position = [...pos];
       this.facing = facing;
+    }
+    // 脚步：按累计行走距离触发，每 0.7 格一声，音高随机微扰
+    if (previous) {
+      this.stepDistance += Math.hypot(pos[0] - previous[0], pos[2] - previous[2]);
+      if (this.stepDistance >= 0.7 && walk >= 0) {
+        this.stepDistance = 0;
+        playVaried('sfx_footstep_grass', { volume: 0.16 });
+      }
     }
     if (this.walk === walk) return;
     this.walk = walk;

@@ -4,6 +4,7 @@ import type { AssetHandle, MeshAsset } from '@forgeax/engine/types';
 import { appendModelPose, InstancedModels } from './instanced-models.ts';
 import type { ColonySimulation } from '../colony/simulation.ts';
 import { WILD_ANIMAL_KINDS, type WildAnimalKind } from './wild-animals.ts';
+import { playVaried } from '../audio/sound.ts';
 
 type Point = [number, number, number];
 type SimulatedPose = ReturnType<ColonySimulation['animalPoses']>[number];
@@ -50,6 +51,8 @@ export class WildAnimalView {
   private colony?: ColonySimulation;
   private lastTime = -1;
   private motionTime = 0;
+  /** 下一次动物叫的时间点（秒）。全局一个计时器，不给每只动物单独计时 */
+  private idleNext = 7;
 
   constructor(world: World, models: ReadonlyMap<WildAnimalKind, AssetHandle<'mesh'>>, material: AssetHandle<'material'>) {
     this.batches = new InstancedModels(world, models, '野外动物', true, [material]);
@@ -109,6 +112,16 @@ export class WildAnimalView {
     for (const a of this.poses) appendModelPose(this.groups.get(a.kind)!, a.x, a.y, a.z, a.yaw, a.scale, a.pitch);
     for (const [kind, rows] of this.groups) this.batches.update(kind, rows);
     this.lastTime = time;
+
+    // 动物偶尔叫一声。挑一只随机的，音量压低，不抢玩家动作音
+    if (elapsed >= this.idleNext && this.poses.length) {
+      this.idleNext = elapsed + 7 + Math.random() * 9;
+      const kind = this.poses[Math.floor(Math.random() * this.poses.length)].kind;
+      const id = kind === 'cow' ? 'sfx_cow_idle'
+        : kind === 'sheep' ? 'sfx_sheep_idle'
+        : kind === 'chicken' ? 'sfx_chicken_idle' : null;  // 猪暂无音频，跳过
+      if (id) playVaried(id, { volume: 0.22 });
+    }
   }
 
   private renderPose(pose: AnimalRenderPose, landProgress: number): AnimalRenderPose {

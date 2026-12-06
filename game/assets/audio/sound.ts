@@ -173,7 +173,7 @@ export function play(id: SoundId, options: PlayOptions = {}): void {
     src.buffer = buffer;
     src.playbackRate.value = rate;
     const gain = c.createGain();
-    gain.gain.value = Math.max(0, Math.min(1, volume));
+    gain.gain.value = Math.max(0, Math.min(1, volume * masterVolume));
     src.connect(gain).connect(c.destination);
     src.start();
   };
@@ -207,4 +207,82 @@ export function playThrottled(id: SoundId, intervalMs: number, options: PlayOpti
 /** 全部已加载的 ID（调试用） */
 export function loadedIds(): SoundId[] {
   return [...buffers.keys()];
+}
+
+// ─────────────────────────────────────────────────────────────
+// 循环播放（环境音、电器运转、工作站作业）
+// ─────────────────────────────────────────────────────────────
+
+type LoopHandle = { src: AudioBufferSourceNode; gain: GainNode; volume: number };
+const loops = new Map<SoundId, LoopHandle>();
+
+/**
+ * 循环播放。已经响着的不重复启动 —— 同名 loop 调用是幂等的，
+ * 所以每帧无脑调用也不会叠出一堆音轨。
+ */
+export function loop(id: SoundId, options: PlayOptions = {}): void {
+  const c = context();
+  if (!c) return;
+  if (c.state === 'suspended') void c.resume();
+  if (loops.has(id)) return;   // 已在循环，幂等返回
+
+  const { volume = 0.4, rate = 1 } = options;
+
+  const start = (buffer: AudioBuffer | null) => {
+    if (!buffer || loops.has(id)) return;
+    const src = c.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;                       // 关键：无缝循环
+    src.playbackRate.value = rate;
+    const gain = c.createGain();
+    gain.gain.value = 0;                   // 从 0 淡入，避免突然开始
+    src.connect(gain).connect(c.destination);
+    src.start();
+    gain.gain.linearRampToValueAtTime(Math.max(0, Math.min(1, volume)), c.currentTime + 0.4);
+    loops.set(id, { src, gain, volume: Math.max(0, Math.min(1, volume)) });
+  };
+
+  const cached = buffers.get(id);
+  if (cached) start(cached);
+  else void load(id).then(start);
+}
+
+/** 停止循环，带淡出 */
+export function stopLoop(id: SoundId, fadeMs = 400): void {
+  const handle = loops.get(id);
+  if (!handle) return;
+  loops.delete(id);
+  const c = context();
+  if (!c) { try { handle.src.stop(); } catch { /* 已停 */ } return; }
+  const now = c.currentTime;
+  handle.gain.gain.cancelScheduledValues(now);
+  handle.gain.gain.setValueAtTime(handle.gain.gain.value, now);
+  handle.gain.gain.linearRampToValueAtTime(0, now + fadeMs / 1000);
+  const stopAt = now + fadeMs / 1000 + 0.05;
+  try { handle.src.stop(stopAt); } catch { /* 已停 */ }
+}
+
+/** 调整正在循环的音量（用于距离衰减或玩家设置） */
+export function setLoopVolume(id: SoundId, volume: number): void {
+  const handle = loops.get(id);
+  if (!handle) return;
+  const c = context();
+  const v = Math.max(0, Math.min(1, volume));
+  handle.volume = v;
+  if (c) handle.gain.gain.linearRampToValueAtTime(v, c.currentTime + 0.15);
+}
+
+/** 当前正在循环的 ID（调试用） */
+export function loopingIds(): SoundId[] {
+  return [...loops.keys()];
+}
+
+/** 全局音量（0~1），影响之后所有新播放的声音。默认 1 */
+let masterVolume = 1;
+export function setMasterVolume(v: number): void {
+  masterVolume = Math.max(0, Math.min(1, v));
+  for (const [id, handle] of loops) setLoopVolume(id, handle.volume * masterVolume);
+}
+export function getMasterVolume(): number {
+  return masterVolume;
 }
