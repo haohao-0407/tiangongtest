@@ -32,3 +32,5 @@
 - 2026-11-19 / Engine 0.5.0、本地 ForgeAX 插件。在已有静态 Preview 运行时重新构建，构建成功，`forgeax_run_current_game` 和 `forgeax-game preview stop` 均返回 `preview_ownership_unverified: preview_static_digest_mismatch`。状态查询确认原进程的启动身份仍匹配。插件的静态服务回退检查将当前提供的 forgeax-dist.json 摘要与启动时记录的摘要比较，构建更新后两者可能不同。
 
 - 2026-11-24 / ForgeAX View：场景树翻到第二页（offset = 1000）时，View 前端将 revision 写成字符串（例如 `"1582"`）；`scene.tree.get` 接口要求整数，返回 `view-workspace-invalid-args`，第二页无法加载。该请求属于场景树读取，和 PNG 导入是不同流程。
+
+- 2026-12-06 / Engine 0.5.0 / Windows：现有 Dev 预览打开时，新素材的 `project play` 启动先报告素材源码版本冲突。源码已停止修改后重试，返回 `commit-failed` 和 `source-package-ddc-failed`，详情为 `DDC lifecycle commit returned stale`。在采用同一 SDK 的独立源码副本中，`asset-integration-playthrough.mjs` 通过，原预览和缓存得以保留。

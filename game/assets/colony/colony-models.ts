@@ -19,6 +19,12 @@ export interface ColonyModelConfig {
 
 type BuildingModel = { mesh: AssetHandle<'mesh'>; scale: [number, number, number]; material?: AssetHandle<'material'> };
 const MERCHANT_OUTFITS: Record<Exclude<MerchantId, 'guide'>, number> = { chef: 2, tailor: 3, cheesemaker: 4, blacksmith: 5 };
+const STATION_MODELS = { stone: 'extractionStationStone', pigIron: 'extractionStationIron' } as const;
+const FACILITY_MODELS = [...Object.values(STATION_MODELS), 'milker', 'henNest'] as const;
+
+export function extractionStationModel(resource: keyof typeof STATION_MODELS = 'stone') {
+  return STATION_MODELS[resource];
+}
 
 export class ColonyModels {
   private readonly outfits = new Map<number, CharacterAssets>();
@@ -43,7 +49,8 @@ export class ColonyModels {
   async prepareOpening(colony: ColonySnapshot): Promise<void> {
     const residents = colony.colonists.map(p => this.residentOutfit(p.id));
     const outfits = new Set([...residents, ...townMerchants(colony).map(m => this.merchantOutfit(m.npcId))]);
-    const guids = new Set(colony.buildings.map(b => this.buildingGuid(b.kind)));
+    const guids = new Set(colony.buildings.map(b => this.buildingGuid(b.kind === 'extractionStation'
+      ? extractionStationModel(b.mining?.resource) : b.kind)));
     const palette = this.loads.preload(this.config.characterMaterial, 'material');
     await Promise.all([
       ...[...outfits].map(async outfit => {
@@ -77,7 +84,8 @@ export class ColonyModels {
     const mesh = this.loads.get(guid, 'mesh');
     if (mesh === undefined) return;
     const bounds = this.assets.read(mesh).unwrap().aabb!;
-    const footprint = kind === 'doorOpen' ? 'door' : kind === 'fenceCorner' ? 'fence' : kind as BuildingKind;
+    const footprint = kind === STATION_MODELS.stone || kind === STATION_MODELS.pigIron ? 'extractionStation'
+      : kind === 'doorOpen' ? 'door' : kind === 'fenceCorner' ? 'fence' : kind as BuildingKind;
     const { w, h, d } = buildingDimensions(footprint);
     const width = bounds[3]! - bounds[0]!, depth = bounds[5]! - bounds[2]!;
     const horizontal = Math.min(1, w / width, d / depth);
@@ -92,6 +100,10 @@ export class ColonyModels {
     }
     this.buildings.set(kind, model);
     return model;
+  }
+
+  facilityModelKey(mesh: AssetHandle<'mesh'>) {
+    return FACILITY_MODELS.find(name => this.buildings.get(name)?.mesh === mesh);
   }
 
   plaza(layer: string) { return this.loads.get(this.config.plaza[layer]!, 'mesh'); }

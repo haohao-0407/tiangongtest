@@ -31,7 +31,7 @@ export class CharacterView {
   private walk = -1;
   facing = 0;
   position: Point | undefined;
-  lastStep = -Infinity;
+  private motion?: { to: Point; from: Point; start: number; facing: number; turn: number; walking: boolean };
 
   constructor(private world: World, assets: AssetRegistry, readonly model: CharacterAssets) {
     this.root = assets.instantiate(model.scene, world).unwrap();
@@ -84,20 +84,38 @@ export class CharacterView {
     }
   }
 
-  updateResident(pos: Point, time: number, initialFacing: number) {
-    let facing = this.position ? this.facing : initialFacing;
-    if (this.position) {
-      const dx = pos[0] - this.position[0], dz = pos[2] - this.position[2];
-      if (Math.hypot(dx, dz) > 0.003) {
-        facing = Math.atan2(dx, dz);
-        this.lastStep = time;
-      }
+  updateResident(pos: Point, time: number, interval: number, initialFacing: number, seated = false) {
+    if (!this.position || !interval || seated) {
+      this.resetMotion();
+      this.update(pos, seated || !this.position ? initialFacing : this.facing, -1);
+      return;
     }
-    // Simulation positions change once per 0.25 s tick, between render updates.
-    this.update(pos, facing, time - this.lastStep < 0.28 ? 0 : -1);
+    const previous = this.motion?.to ?? this.position;
+    if (pos.some((value, axis) => value !== previous[axis])) {
+      const dx = pos[0] - previous[0], dz = pos[2] - previous[2];
+      if (Math.hypot(dx, dz) > 2 || Math.abs(pos[1] - previous[1]) > 1.25) {
+        this.resetMotion();
+        this.update(pos, initialFacing, -1);
+        return;
+      }
+      const walking = Math.hypot(dx, dz) > .003;
+      const turn = walking ? Math.atan2(dx, dz) - this.facing : 0;
+      this.motion = { to: [...pos], from: this.position, start: time, facing: this.facing,
+        turn: Math.atan2(Math.sin(turn), Math.cos(turn)), walking };
+    }
+    if (!this.motion) {
+      this.update(pos, this.facing, -1);
+      return;
+    }
+    const { to, from, start, facing, turn, walking } = this.motion;
+    const progress = Math.min(1, (time - start) / interval);
+    const pose = progress === 1 ? to : from.map((value, axis) => value + (to[axis]! - value) * progress) as Point;
+    // Bridge the render-sample boundary so consecutive walking steps share one clip clock.
+    this.update(pose, facing + turn * Math.min(1, progress * 2), walking && time - start < interval + .05 ? 0 : -1);
   }
 
   updatePlayer(pos: Point, facing: number, moving: boolean) {
+    this.resetMotion();
     let walk = -1;
     if (moving && this.position) {
       const dx = pos[0] - this.position[0], dz = pos[2] - this.position[2];
@@ -107,6 +125,8 @@ export class CharacterView {
     }
     this.update(pos, facing, walk);
   }
+
+  private resetMotion() { this.motion = undefined; }
 
   read() {
     const animation = this.world.get(this.root, AnimationPlayer).unwrap();

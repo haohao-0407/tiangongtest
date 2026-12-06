@@ -82,7 +82,9 @@ export default async function cropVarieties(play) {
   };
 
   await play.step('蓝莓和其他作物各显示三个生长阶段', async () => {
-    const state = await wait(s => s.seed === world.seed && s.colony?.zones.length === fixture.zones.length && s.colony?.speed === 0);
+    const plantedCrops = fixture.crops.filter(crop => !starterCrops.has(crop.id));
+    const state = await wait(s => s.seed === world.seed && s.colony?.speed === 0 && plantedCrops.every(crop =>
+      s.colony.crops.some(saved => saved.id === crop.id && saved.planted)));
     assert.equal(state.crop, 'cabbage');
     assert.ok(state.colony.crops.filter(crop => starterCrops.has(crop.id)).every(crop => crop.kind === 'cabbage'));
     assert.ok(state.colony.zones.filter(zone => starterZones.has(zone.id)).every(zone => zone.crop === 'cabbage'));
@@ -94,6 +96,12 @@ export default async function cropVarieties(play) {
       assert.deepEqual(crops.map(crop => crop.growth), GROWTH);
     }
     await viewCrops();
+    const models = (await wait(s => plantedCrops.every(crop =>
+      s.cropModels?.some(model => model.id === crop.id && model.kind === crop.kind && model.stage === GROWTH.indexOf(crop.growth))))).cropModels;
+    for (const kind of CROP_KINDS) {
+      const stages = models.filter(model => model.kind === kind && !starterCrops.has(model.id));
+      assert.equal(new Set(stages.map(model => model.mesh)).size, 3, kind);
+    }
     await capture('blueberry-and-other-crops-three-stages');
     await page.mouse.move(940, 370);
     await page.mouse.down({ button: 'middle' });

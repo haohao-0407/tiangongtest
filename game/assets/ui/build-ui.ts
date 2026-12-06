@@ -75,7 +75,7 @@ const SUPPLY_TEXTURES = [
 ] as const satisfies readonly SupplyType[];
 const MATERIAL_TEXTURES = ['cloth', 'steel', 'wood', 'plank', 'pigIron', 'stone', 'stoneBrick', 'silver'] as const satisfies readonly Resource[];
 const RESOURCE_ICONS: Record<Exclude<Resource, CropSeed | CropType | DishType | typeof SUPPLY_TEXTURES[number] | typeof MATERIAL_TEXTURES[number]>, string> = {
-  dirt: '▩', food: '♧', meal: '◉', medicine: '+', components: '⚙',
+  dirt: '▩', medicine: '+', components: '⚙',
 };
 const int = (value: number) => Math.floor(Number.isFinite(value) ? value : 0);
 const percent = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
@@ -95,6 +95,11 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const sugarPressIcon = ui.resourceUrl('ui/sugar-press.png');
     if (!sugarPressIcon.ok) throw sugarPressIcon.error;
     itemImages.set('building:sugarPress', sugarPressIcon.value);
+    for (const id of ['extractionStation', 'milker', 'henNest']) {
+      const icon = ui.resourceUrl(`ui/facility-icons/${id}.png`);
+      if (!icon.ok) throw icon.error;
+      itemImages.set(`building:${id}`, icon.value);
+    }
     for (const [folder, items] of [['crop-icons', CROP_TYPES], ['dish-icons', DISH_TYPES], ['seed-icons', CROP_SEEDS], ['supply-icons', SUPPLY_TEXTURES], ['material-icons', MATERIAL_TEXTURES]] as const) {
       for (const item of items) {
         const icon = ui.resourceUrl(`ui/${folder}/${item}.png`);
@@ -112,15 +117,14 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const el = doc.createElement(tag); el.className = className; if (text !== undefined) el.textContent = text; return el;
   };
   const buildingCardIcon = (id: keyof typeof BUILDING_DEFS) => {
-    if (id === 'sugarPress') {
+    if (id === 'sugarPress' || id === 'extractionStation' || id === 'milker' || id === 'henNest') {
       const icon = make('img', 'building-thumbnail');
-      icon.src = itemImages.get('building:sugarPress')!;
+      icon.src = itemImages.get(`building:${id}`)!;
       icon.alt = '';
       icon.width = icon.height = 48;
       return icon;
     }
-    if(id==='extractionStation')return make('span','building-thumbnail','⛏️');
-    if(id==='milker'||id==='henNest'||id==='pastureGate') return make('span','building-thumbnail',id==='milker'?'🥛':id==='henNest'?'🥚':'🚪');
+    if (id === 'pastureGate') return make('span', 'building-thumbnail', '🚪');
     const [column, row] = buildingIcons.tiles[id]!;
     const { columns, rows } = buildingIcons;
     const icon = make('span', 'building-thumbnail');
@@ -146,6 +150,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   let shellEl: HTMLElement | null = null;
   // 快捷栏选中的格子，只在玩家视角有意义
   let booted = false, disposed = false, lastWorldSeed = '', confirmUntil = 0, lastCardsStamp = '', lastPanelStamp = '', lastInspectorStamp = '';
+  let lastGoalsStamp = '';
   let pendingSave: SaveIntent | null = null, queuedSave: SaveIntent | null = null;
   let lastSaveTime = -Infinity, lastSavedSim = 0, lastSavedStamp = '', latestStamp = '', savingStamp = '', savingSim = 0;
   let lastSelectedFromWorld: string | null = null, lastSelectedBuilding: string | null = null, pendingLoadAt = 0;
@@ -1096,7 +1101,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   // Unity 那边只分「方块 / 非方块」两类，这里照搬
   const CATEGORY_OF: Record<string, string> = {
     wood: 'block', stone: 'block', steel: 'block', pigIron: 'block', plank: 'block', stoneBrick: 'block', dirt: 'block',
-    food: 'item', meal: 'item', medicine: 'item', cloth: 'item', silver: 'item', components: 'item',
+    medicine: 'item', cloth: 'item', silver: 'item', components: 'item',
     wheat: 'crop', corn: 'crop', blueberry: 'crop', sugarcane: 'crop',
     cabbage: 'crop', leek: 'crop', potato: 'crop', tomato: 'crop',
     friedEgg: 'dish', bread: 'dish', salad: 'dish', pasta: 'dish',
@@ -1846,7 +1851,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   function homeGoals(c: ColonySnapshot): [string, boolean][] {
     return [
       ['规划一片仓储区', c.zones.some(z => z.kind === 'stockpile')], ['规划一片农田', c.zones.some(z => z.kind === 'farm')],
-      [`为 ${c.colonists.length} 位居民准备床铺`, c.buildings.filter(b => b.complete && (b.kind === 'bed' || b.kind === 'medicalBed')).length >= c.colonists.length], ['建好炉灶，储备熟食', c.buildings.some(b => b.kind === 'stove' && b.complete) && c.resources.meal >= 6],
+      [`为 ${c.colonists.length} 位居民准备床铺`, c.buildings.filter(b => b.complete && (b.kind === 'bed' || b.kind === 'medicalBed')).length >= c.colonists.length], ['建好炉灶，储备料理', c.buildings.some(b => b.kind === 'stove' && b.complete) && DISH_TYPES.reduce((total, dish) => total + c.resources[dish], 0) >= 6],
     ];
   }
   function renderColony(c: ColonySnapshot) {
@@ -1854,7 +1859,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     get('date').textContent = `第 ${c.day} 天 · ${c.season} · ${clockText(c.hour)}`;
     get('weather').textContent = `${c.weather} · ${Math.round(c.temperature)}°C${c.speed === 0 ? ' · 已暂停' : ''}`;
     for (const b of shadow.querySelectorAll<HTMLElement>('[data-speed]')) b.classList.toggle('active', Number(b.dataset.speed) === c.speed);
-    for (const resource of RESOURCE_TYPES) { const el = get(`resource-${resource}`); el.querySelector('b')!.textContent = String(int(c.resources[resource])); el.classList.toggle('low', (resource === 'food' || resource === 'meal') && c.resources[resource] < 5); }
+    for (const resource of RESOURCE_TYPES) get(`resource-${resource}`).querySelector('b')!.textContent = String(int(c.resources[resource]));
     get('population').textContent = `${c.colonists.length} 人`;
     const stamp = JSON.stringify(c.colonists.map(p => [p.id, p.name, p.task, Math.round(p.mood)]));
     if (stamp !== lastCardsStamp) {
@@ -1880,8 +1885,16 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       }
       list.scrollTop = scrollTop;
     }
-    const goals = homeGoals(c);
-    const goalRoot = clear(get('goal-list')); for (const [text, done] of goals) { const row = make('div', `goal${done ? ' done' : ''}`); row.append(make('span', 'goal-mark', done ? '✓' : '○'), make('span', '', text)); goalRoot.append(row); }
+    const goals = homeGoals(c), goalsStamp = JSON.stringify(goals);
+    if (goalsStamp !== lastGoalsStamp) {
+      lastGoalsStamp = goalsStamp;
+      const goalRoot = clear(get('goal-list'));
+      for (const [text, done] of goals) {
+        const row = make('div', `goal${done ? ' done' : ''}`);
+        row.append(make('span', 'goal-mark', done ? '✓' : '○'), make('span', '', text));
+        goalRoot.append(row);
+      }
+    }
     const buildingId = state?.selectedBuildingId ?? null;
     if (buildingId !== lastSelectedBuilding) {
       lastSelectedBuilding = buildingId;
@@ -1945,7 +1958,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const blob = new Blob([data], { type: 'application/json;charset=utf-8' }), url = URL.createObjectURL(blob), link = doc.createElement('a');
     link.href = url; link.download = `森屿-${(state?.seed ?? '家园').replace(/[<>:"/\\|?*]/g, '_')}.json`; doc.body.append(link); link.click(); link.remove(); win.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  const hudArt: Partial<Record<Resource, string>> = { silver: '13_icon_coin', food: '15_icon_apple' };
+  const hudArt: Partial<Record<Resource, string>> = { silver: '13_icon_coin' };
   for (const resource of RESOURCE_TYPES) { const el = make('div', 'resource'); el.id = `resource-${resource}`;
     const art = hudArt[resource], url = art ? ui.resourceUrl('ui/huan/frames/slices/' + art + '.png') : undefined;
     const symbol = url?.ok ? make('img', 'resource-symbol huan-resource-icon') : itemIcon(resource, 'resource-symbol');

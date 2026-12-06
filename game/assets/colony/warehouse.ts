@@ -4,7 +4,7 @@ import { ITEM_CARD_MESHES } from './item-cards.ts';
 type PackageSize = 1 | 2 | 4;
 const LUGGAGE_SIZES: Partial<Record<Resource,PackageSize>> = {
   wood:4, stone:4, dirt:4, stoneBrick:4,
-  plank:2, steel:2, pigIron:2, cloth:2, food:2, meal:2,
+  plank:2, steel:2, pigIron:2, cloth:2,
 };
 
 export const isWarehouseCard = (resource:Resource):boolean => Object.hasOwn(ITEM_CARD_MESHES,resource);

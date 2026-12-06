@@ -1,0 +1,149 @@
+{
+  "importSettings": {
+    "defaultSceneIndex": 0,
+    "diagnostics": {
+      "matrixTrsCoexistNodes": [],
+      "nodeNames": [
+        "extractionStationIron",
+        "extractionStationStone"
+      ],
+      "unsupportedExtensions": []
+    }
+  },
+  "importer": "gltf",
+  "kind": "external-asset-package",
+  "schemaVersion": 1,
+  "source": "gathering-stations.glb",
+  "sourceOverrideDescriptors": [
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:extractionStationIron"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:extractionStationStone"
+    }
+  ],
+  "sourceOverrides": {
+    "mesh:extractionStationIron": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-a435-7831-bc1f-fc7fd69047a2",
+          "slotName": "Building palette 1.0",
+          "sourceKey": "material:Building palette 1.0"
+        }
+      ]
+    },
+    "mesh:extractionStationStone": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-a435-7831-bc1f-fc7fd69047a2",
+          "slotName": "Building palette 1.0",
+          "sourceKey": "material:Building palette 1.0"
+        }
+      ]
+    }
+  },
+  "subAssets": [
+    {
+      "guid": "01a24999-a434-74c3-9fbd-d0a0aafd69d6",
+      "kind": "mesh",
+      "name": "extractionStationIron",
+      "sourceIndex": 0,
+      "sourceKey": "mesh:extractionStationIron"
+    },
+    {
+      "guid": "01a24999-a435-7831-bc1f-fc7e64b36284",
+      "kind": "mesh",
+      "name": "extractionStationStone",
+      "sourceIndex": 1,
+      "sourceKey": "mesh:extractionStationStone"
+    },
+    {
+      "guid": "01a24999-a435-7831-bc1f-fc7fd69047a2",
+      "kind": "material",
+      "name": "Building palette 1.0",
+      "sourceIndex": 0,
+      "sourceKey": "material:Building palette 1.0"
+    },
+    {
+      "guid": "01a24999-a435-7831-bc1f-fc807dd4084c",
+      "kind": "scene",
+      "name": "Scene",
+      "sourceIndex": 0,
+      "sourceKey": "scene:Scene"
+    }
+  ]
+}

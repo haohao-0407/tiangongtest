@@ -154,9 +154,9 @@ for name, parts in json.loads((ASSETS / "colony/textile-models.json").read_text(
         ((x, -z, y), (w, d, h), part["color"])
         for part in parts for x, y, z in [part["center"]] for w, h, d in [part["size"]]
     ]
-# These three use standalone menu symbols. Preserve the existing atlas slot order.
+# Preserve the atlas slot order for entries that use the atlas.
 previous = json.loads((ASSETS / "ui/building-icons.json").read_text())["tiles"]
-kinds = [kind for kind in kinds if kind not in ("pastureGate", "milker", "henNest")]
+kinds = [kind for kind in kinds if kind not in ("extractionStation", "pastureGate", "milker", "henNest", "sugarPress")]
 kinds.sort(key=lambda k: previous[k][1] * COLUMNS + previous[k][0] if k in previous else len(kinds) + 1000)
 assert kinds and len(kinds) == len(set(kinds))
 rows = (len(kinds) + COLUMNS - 1) // COLUMNS

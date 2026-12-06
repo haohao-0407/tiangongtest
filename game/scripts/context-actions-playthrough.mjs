@@ -52,6 +52,15 @@ export default async function contextActions(play) {
   const byId = (state, id) => state.colony.buildings.find(building => building.id === id);
   const inspector = page.locator('#inspector');
   const control = id => page.getByTestId(id);
+  const assertCompactInspector = async action => {
+    const [menu, button, closeButton] = await Promise.all([
+      inspector.boundingBox(), control(action).boundingBox(), inspector.locator('#inspector-close').boundingBox(),
+    ]);
+    assert.ok(menu && button && closeButton, 'Single action and close button are visible');
+    assert.ok(menu.width < 150, `Single-action menu should fit its contents: ${menu.width}px`);
+    assert.ok(button.x + button.width <= closeButton.x, 'Close button has its own space beside the action');
+    assert.ok(closeButton.x + closeButton.width <= menu.x + menu.width, 'Close button fits inside the menu');
+  };
   const itemMenu = page.locator('#item-menu');
   const itemQuantity = page.locator('#item-amount');
   const close = async menu => {
@@ -100,9 +109,11 @@ export default async function contextActions(play) {
   await play.step('bed-demolition-and-cancellation', async () => {
     await inspect(bed.id);
     assert.equal((await control('building-inspector').innerText()).trim(), '发布拆除任务');
+    await assertCompactInspector('building-demolish');
     await screenshot('context-01-completed-bed');
     await control('building-demolish').click();
     await wait(s => s.colony.jobs.some(job => job.type === 'demolish' && job.targetId === bed.id));
+    assert.ok((await inspector.boundingBox()).width > 200, 'Demolition progress keeps the wider layout');
     await screenshot('context-02-cancel-demolition');
     await control('building-cancel-demolition').click();
     await wait(s => !s.colony.jobs.some(job => job.type === 'demolish' && job.targetId === bed.id));
@@ -155,6 +166,7 @@ export default async function contextActions(play) {
     await wait(s => s.selectedTreeId === tree.id);
     const contents = control('tree-inspector');
     assert.equal((await contents.innerText()).trim(), '安排整棵伐木');
+    await assertCompactInspector('tree-chop');
     await screenshot('context-10-tree-actions');
     const chop = s => s.colony.jobs.some(job => job.type === 'chop' && job.targetId === tree.id);
     await control('tree-chop').click();
@@ -209,5 +221,9 @@ export default async function contextActions(play) {
     await inspect(station.id);
     assert.equal(await control('extraction-amount').inputValue(), '2');
     await screenshot('context-09-station-reloaded');
+    await close(inspector);
+    await inspect(bed.id);
+    await assertCompactInspector('building-demolish');
+    await screenshot('context-11-completed-bed-reloaded');
   });
 }

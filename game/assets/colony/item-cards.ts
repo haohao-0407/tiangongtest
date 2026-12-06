@@ -1,4 +1,5 @@
 import type { CropSeed, CropType, DishType, SupplyType } from './contracts.ts';
+import heldItems from '../models/crops/held-items.glb.meta.json';
 
 const PRODUCE_MESHES: Record<CropType, string> = {
   blueberry: '01a1efdb-b959-71b1-8ad3-626e46b86571',
@@ -34,4 +35,12 @@ const FOOD_AND_SUPPLY_MESHES = {
   wool: '01a1fa01-d067-7fe2-88de-cfb55560f7a9',
 } satisfies Partial<Record<SupplyType | DishType, string>>;
 
-export const ITEM_CARD_MESHES = { ...PRODUCE_MESHES, ...SEED_ITEM_MESHES, ...FOOD_AND_SUPPLY_MESHES };
+const PROP_NAMES = new Set(['hammer', 'axe', 'pickaxe', 'medicine', 'components']);
+const importedMeshes = heldItems.subAssets.flatMap(asset =>
+  asset.kind === 'mesh' && asset.name ? [{ name: asset.name, guid: asset.guid }] : []);
+export const ITEM_CARD_MESHES: Readonly<Record<string, string>> = {
+  ...PRODUCE_MESHES, ...SEED_ITEM_MESHES, ...FOOD_AND_SUPPLY_MESHES,
+};
+// Keep the existing warehouse packing assignments even when more items gain a world-space card.
+export const CARRIED_ITEM_CARD_MESHES = new Map(importedMeshes.filter(asset => !PROP_NAMES.has(asset.name)).map(asset => [asset.name, asset.guid]));
+export const ITEM_PROP_MESHES = new Map(importedMeshes.filter(asset => PROP_NAMES.has(asset.name)).map(asset => [asset.name, asset.guid]));

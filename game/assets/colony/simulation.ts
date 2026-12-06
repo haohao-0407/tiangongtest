@@ -23,7 +23,7 @@ import {buildingProtectingVoxel} from './interaction.ts';
 import { recipeCost, recipeFor, type Recipe } from './recipes.ts';
 import { isWarehouseCard, packageMask, warehouseBayContents, warehouseBayKey, warehouseSlotContents, warehouseSlotKey } from './warehouse.ts';
 import {
-  BUILDING_DEFS, CROP_DEFS, CROP_SEEDS, DEFAULT_CROP, RESEARCH_DEFS, cropPlantingItem, cropForPlantingItem, JOB_TYPES, JOB_NAMES, RESOURCE_TYPES, SCHEDULES, SUPPLY_TYPES, isCropKind, type CropKind,
+  BUILDING_DEFS, CROP_DEFS, CROP_SEEDS, DEFAULT_CROP, DISH_TYPES, RESEARCH_DEFS, cropPlantingItem, cropForPlantingItem, JOB_TYPES, JOB_NAMES, RESOURCE_TYPES, SCHEDULES, SUPPLY_TYPES, isCropKind, type CropKind,
   CHEST_SLOTS, CHOP_WORK, HAMMER, PICKAXE, TOOL_KINDS, COLONIST_CHOP_STAMINA, ITEM_PICKUP_DELAY, ITEM_PICKUP_RANGE, PLAYER_BUILD_MULTIPLIER, PLAYER_BUILD_REACH, PLAYER_DELIVERY_TARGET, PLAYER_STAMINA_REGEN, PLAYER_WORK_REACH, RESIDENT_HEIGHT, RESIDENT_RADIUS, workPercent,
   PLAYER_SLOTS, RESOURCE_NAMES, STACK_LIMIT, inventorySpace, isToolKind, isResource, buildingItemKind, itemName,
   HAUL_LIMIT, SHELF_BAYS, STORAGE_QUARTERS, WAREHOUSE_STACK_LIMIT,
@@ -43,6 +43,8 @@ export const DAY_SECONDS = 360;
 const SPEEDS = [0, 1, 3, 6];
 const STARTER_SEED_PACKS = 9;
 const STARTER_SUPPLIES = 10;
+const RESIDENT_FOODS = ['bread', ...DISH_TYPES.filter(dish => dish !== 'bread'), 'cabbage', 'blueberry', 'tomato', 'corn', 'leek', 'milk', 'cheese'] as const;
+const LEGACY_RESOURCES = [['riceSeed','cabbageSeed'],['food','cabbage'],['meal','bread']] as const;
 const SHELF_ZONE_PREFIX = 'shelf-zone/';
 const WAREHOUSE_LAYOUT = 3;
 const EMPTY_RESOURCES = (): Resources => Object.fromEntries(RESOURCE_TYPES.map((r) => [r, 0])) as Resources;
@@ -140,6 +142,7 @@ export class ColonySimulation {
   private readonly processionPaths = new Map<string,Position[]>();
   private controlled: Colonist | null = null;
   get simulationTime(): number { return this.s.time + this.s.accumulator; }
+  get motionInterval(): number { return this.s.speed ? STEP / (this.s.finale ? 1 : this.s.speed) : 0; }
   get finale(): FinaleView | undefined {
     const f=this.s.finale;
     return f && {buildingId:f.buildingId,phase:f.phase,elapsed:f.elapsed+this.s.accumulator,guests:f.guests.length,
@@ -262,10 +265,10 @@ export class ColonySimulation {
       version: 3, type: 'peaceful-colony', worldSeed: world.seed, time: DAY_SECONDS / 3, accumulator: 0,
       rng: seed >>> 0 || 1, nextId: 1, speed: 1, decision: 0, lastDay: 1, spoilage: 0,
       resources: {
-        ...EMPTY_RESOURCES(), ...Object.fromEntries(CROP_SEEDS.map(seed => [seed, STARTER_SEED_PACKS])), wood: 140, stone: 110, steel: 60, food: 40, meal: 14, medicine: 12, cloth: 30, silver: 120, components: 8,
+        ...EMPTY_RESOURCES(), ...Object.fromEntries(CROP_SEEDS.map(seed => [seed, STARTER_SEED_PACKS])), wood: 140, stone: 110, steel: 60, medicine: 12, cloth: 30, silver: 120, components: 8,
         // 新导入的农作物和料理，先各给 10 个，方便试拖动和分类
-        wheat: 10, corn: 10, blueberry: 10, sugarcane: 10, cabbage: 10, leek: 10, potato: 10, tomato: 10,
-        friedEgg: 10, bread: 10, salad: 10, pasta: 10, pancake: 10, blueberryPie: 10, pizza: 10, perfectBreakfast: 10, lambChopStew: 10,
+        wheat: 10, corn: 10, blueberry: 10, sugarcane: 10, cabbage: 50, leek: 10, potato: 10, tomato: 10,
+        friedEgg: 10, bread: 24, salad: 10, pasta: 10, pancake: 10, blueberryPie: 10, pizza: 10, perfectBreakfast: 10, lambChopStew: 10,
         ...Object.fromEntries(SUPPLY_TYPES.map(resource => [resource, STARTER_SUPPLIES])),
       },
       warehouseLayout: WAREHOUSE_LAYOUT, warehouseStacks: [], colonists: [], buildings: [], zones: [], crops: [], items: [], jobs: [], events: [],terrainPlans:[],
@@ -370,17 +373,21 @@ export class ColonySimulation {
       return { ok: false, message: '请选择一块空地放置木箱' };
     }
     if(this.s.zones.some(zone=>zone.pasture&&containsCell(zone,x,zz)))return {ok:false,message:'牧场内请使用畜产采集设施。'};
+    const position = { x, y, z: zz };
+    if (this.occupiedByActor({ ...position, ...buildingDimensions('chest') }, 0, this.people())) {
+      return { ok: false, message: '放置位置有人，请换一格' };
+    }
     const cost = BUILDING_DEFS.chest.cost;
     if (!this.afford(cost)) return { ok: false, message: '仓库里的建箱材料不足' };
     const moveAnimals=this.planBuildingAnimalMoves([[x,zz]]);
     if(!moveAnimals)return {ok:false,message:ANIMAL_PLACEMENT_MESSAGE};
     const id = this.id('chest');
-    const chest = this.chestBuilding({ id, x, z: zz, slots: emptySlots(CHEST_SLOTS) }, {x,y,z:zz});
+    const chest = this.chestBuilding({ id, x, z: zz, slots: emptySlots(CHEST_SLOTS) }, position);
     moveAnimals();
     this.take(cost);
     chest.paidCost = {...cost};
     this.s.buildings.push(chest);
-    this.rebuildBuildings();
+    this.invalidateBuildingNavigation();
     return { ok: true, message: '已放置木箱', id };
   }
 
@@ -911,7 +918,7 @@ export class ColonySimulation {
     const building=c.id?this.s.buildings.find(b=>b.id===c.id):Number.isInteger(c.y)?this.buildingAtVoxel(c.x!,c.y!,c.z!):undefined;
     if(!building)throw new Error('未找到该位置的完整物体。');return building;
   }
-  private occupiedByActor(b:BuildingView,margin=0,actors:readonly Walker[]=this.s.colonists):boolean {
+  private occupiedByActor(b:Pick<BuildingView,'x'|'y'|'z'|'w'|'h'|'d'>,margin=0,actors:readonly Walker[]=this.s.colonists):boolean {
     const {x,y,z,w,h,d}=b, radius=RESIDENT_RADIUS+margin;
     return !!this.externalOccupancy?.(x-margin,y,z-margin,w+2*margin,h,d+2*margin) || actors.some(({position:[px,py,pz]})=>
       px+radius>x&&px-radius<x+w&&pz+radius>z&&pz-radius<z+d&&py+RESIDENT_HEIGHT>y&&py<y+h);
@@ -2313,6 +2320,18 @@ export class ColonySimulation {
     return true;
   }
 
+  private overlapsChest([x,y,z]:Position):boolean {
+    const radius = RESIDENT_RADIUS - 1e-6;
+    for (let xx = Math.floor(x-radius); xx <= Math.floor(x+radius); xx++) {
+      for (let zz = Math.floor(z-radius); zz <= Math.floor(z+radius); zz++) {
+        if (!this.world.inBounds(xx,0,zz)) continue;
+        const box = this.buildingAt.get(this.cellKey(xx,zz));
+        if (box?.kind === 'chest' && box.complete && y < box.y+box.h && y+RESIDENT_HEIGHT > box.y) return true;
+      }
+    }
+    return false;
+  }
+
   // Each contact consumes at most the incoming substep. Try the near shoulder,
   // then the contact normal when a wall leaves no lateral room.
   private pushPerson(body:Walker,from:Position,to:Position,other:Walker):boolean {
@@ -2951,12 +2970,6 @@ export class ColonySimulation {
     if(existing){addPremium(existing,premium,this.day());existing.amount+=amount;existing.age=Math.min(existing.age,30);}
     else this.s.items.push({id:this.id('item'),resource,amount,...(premium ? {premium:{day:this.day(),count:premium}} : {}),x:xx,y:pos[1],z:zz,age:0,reservedBy:null,...(scatter?{scatter:true}:{}),...(playerOnly?{playerOnly:true}:{})});
   }
-  private rawFoodCost(amount: number): Partial<Resources> {
-    const food = Math.min(amount, this.s.resources.food);
-    const cabbage = amount - food;
-    return { ...(food ? { food } : {}), ...(cabbage ? { cabbage } : {}) };
-  }
-
   private afford(cost:Partial<Resources>):boolean{return RESOURCE_TYPES.every(r=>this.s.resources[r]>=(cost[r]??0));}
   private take(cost:Partial<Resources>):QualityMap | undefined {
     let result:QualityMap | undefined;
@@ -3071,8 +3084,9 @@ export class ColonySimulation {
       return false;
     };
     if(kind==='eat'){
-      reserved = this.s.resources.meal > 0 ? { meal: 1 } : this.rawFoodCost(1);
-      if (!this.afford(reserved)) return false;
+      const dish = RESIDENT_FOODS.find(resource => this.s.resources[resource] > 0);
+      if (!dish) return false;
+      reserved = { [dish]: 1 };
       if(!useBuildings(['table'])){target=this.storageTarget(c.position);if(target)path=this.path(c.position,target);}
     }else if(kind==='sleep'||kind==='patient'){
       bed=useBuildings(kind==='patient'?['medicalBed','bed']:['bed'],true);
@@ -3134,7 +3148,8 @@ export class ColonySimulation {
       if(!this.move(c,dt)||!c.personal)return;
       const p=c.personal;p.elapsed+=dt;
       if(p.kind==='eat'&&p.elapsed>=p.duration){
-        const cooked=!!p.reserved.meal;c.hunger=clamp(c.hunger+(cooked?70:43));c.mood=clamp(c.mood+(cooked?5:-3));p.reserved={};c.personal=null;c.task='吃饱了';
+        const cooked=DISH_TYPES.some(dish => (p.reserved[dish] ?? 0) > 0);
+        c.hunger=clamp(c.hunger+(cooked?70:43));c.mood=clamp(c.mood+(cooked?5:-3));p.reserved={};c.personal=null;c.task='吃饱了';
       }else if(p.kind==='sleep'){
         c.rest=clamp(c.rest+dt*(p.duration===20?1.2:.6));c.task='睡眠中';
         if(c.rest>=98||(schedule!=='sleep'&&c.rest>=78)){c.personal=null;c.task='精神饱满';}
@@ -4057,7 +4072,8 @@ export class ColonySimulation {
 
   load(data:unknown):void {
     const legacyWarehouse = (data as {warehouseLayout?:unknown}|null)?.warehouseLayout !== WAREHOUSE_LAYOUT;
-    const validated=this.validate(data);
+    const convertedStacks: Pick<StoredStack, 'resource' | 'count' | 'premium'>[] = [];
+    const validated=this.validate(data, convertedStacks);
     this.processionPaths.clear();
     // Older completed furniture was allowed to cut individual leaves. Its new complete
     // tree model must not grow back through that furniture when upgrading the save.
@@ -4077,13 +4093,14 @@ export class ColonySimulation {
     this.navigationDirty=true;this.updateRooms();
     this.moveObstructedGroundStorage();
     if (legacyWarehouse) this.storeInitialSupplies();
+    else for (const stack of convertedStacks) this.putInAvailableStorage(stack.resource, stack.count, stack);
     for(const [i,c] of this.s.colonists.entries()){
-      if(!this.s.colonists.slice(0,i).some(other=>residentsOverlap(c.position,other.position)))continue;
+      if(!this.overlapsChest(c.position) && !this.s.colonists.slice(0,i).some(other=>residentsOverlap(c.position,other.position)))continue;
       const free=this.closestOpen(c.position[0],c.position[2],false,p=>!this.residentAt(p,c.id));
       if(free){this.releasePerson(c);c.position=free;c.task='等待工作';}
     }
     for(const walk of Object.values(this.s.specialistMarket.walks)){
-      if(!this.people().some(p=>p!==walk&&residentsOverlap(walk.position,p.position)))continue;
+      if(!this.overlapsChest(walk.position) && !this.people().some(p=>p!==walk&&residentsOverlap(walk.position,p.position)))continue;
       const goal=walk.path.at(-1);
       const free=this.closestOpen(walk.position[0],walk.position[2],false,p=>!this.residentAt(p));
       if(free){walk.position=free;walk.path=goal?this.path(free,goal,false,undefined,Infinity,true)??[]:[];}
@@ -4101,7 +4118,7 @@ export class ColonySimulation {
       }
     }
   }
-  private validate(data:unknown):SavedState {
+  private validate(data:unknown, convertedStacks: Pick<StoredStack, 'resource' | 'count' | 'premium'>[]):SavedState {
     const fail=():never=>{throw new Error('殖民地存档数据不完整、损坏或版本不兼容。');};
     if(!data||typeof data!=='object')fail();
     const s=copy(data) as Omit<SavedState,'version'|'warehouseLayout'> & {version:1|2|3;warehouseLayout?:number;chests?:ChestView[];playerBag?:PlayerInventorySlot[];bagSelected?:number;trade?:unknown;bills?:unknown};
@@ -4117,26 +4134,52 @@ export class ColonySimulation {
     s.terrainPlans??=[];
     const oldBag=legacy ? s.playerBag??[{ resource: HAMMER, count: 1 }, ...emptySlots(PLAYER_SLOTS-1)] : undefined;
 
-    // 水稻原来共用白菜的外观。保留田格、生长进度、种子库存和预留量。
-    const migrateSeedAmounts = (amounts: (Partial<Resources> & { riceSeed?: number }) | undefined) => {
-      if (!amounts || !Object.hasOwn(amounts, 'riceSeed')) return;
-      const old = amounts.riceSeed;
-      const current = amounts.cabbageSeed ?? 0;
-      if (typeof old !== 'number' || !Number.isSafeInteger(old) || old < 0
-        || !Number.isSafeInteger(current) || current < 0) fail();
-      amounts.cabbageSeed = current + old!;
-      delete amounts.riceSeed;
+    // Combine legacy stock with its named replacement without counting stored stacks twice.
+    type LegacyResource = typeof LEGACY_RESOURCES[number][0];
+    const migrateAmounts = (amounts: (Partial<Resources> & Partial<Record<LegacyResource, number>>) | undefined) => {
+      if (!amounts) return;
+      for (const [oldResource, replacement] of LEGACY_RESOURCES) {
+        if (!Object.hasOwn(amounts, oldResource)) continue;
+        const old = amounts[oldResource];
+        const current = amounts[replacement] ?? 0;
+        if (typeof old !== 'number' || !Number.isSafeInteger(old) || old < 0
+          || !Number.isSafeInteger(current) || current < 0) fail();
+        amounts[replacement] = current + old!;
+        delete amounts[oldResource];
+      }
     };
-    const migrateSeedItem = (stack: { resource?: unknown } | null | undefined) => {
-      if (stack?.resource === 'riceSeed') stack.resource = 'cabbageSeed';
+    const migrateQuality = (quality: (QualityMap & Partial<Record<LegacyResource, ColdMark>>) | undefined) => {
+      if (!quality) return;
+      for (const [oldResource, replacement] of LEGACY_RESOURCES) {
+        if (!Object.hasOwn(quality, oldResource)) continue;
+        const old = quality[oldResource];
+        if (!old || typeof old !== 'object') fail();
+        const current = quality[replacement];
+        if (!current?.premium || old?.premium && old.premium.day > current.premium.day) {
+          quality[replacement] = old;
+        } else if (old?.premium?.day === current.premium.day) {
+          current.premium.count += old.premium.count;
+        }
+        delete quality[oldResource];
+      }
     };
-    const migrateSeedSlots = (slots: unknown) => {
-      if (Array.isArray(slots)) for (const slot of slots) migrateSeedItem(slot);
+    const replacementFor = (resource: unknown) => LEGACY_RESOURCES.find(([old]) => old === resource)?.[1];
+    const migrateItem = (stack: { resource?: unknown } | null | undefined) => {
+      const replacement = replacementFor(stack?.resource);
+      if (stack && replacement) stack.resource = replacement;
     };
-    migrateSeedAmounts(s.resources);
-    migrateSeedSlots(oldBag);
-    if (Array.isArray(legacyChests)) for (const chest of legacyChests) migrateSeedSlots(chest?.slots);
-    if (Array.isArray(s.buildings)) for (const building of s.buildings) migrateSeedSlots(building?.storage);
+    const migrateSlots = (slots: unknown) => {
+      if (Array.isArray(slots)) for (const slot of slots) migrateItem(slot);
+    };
+    const migrateNames = (name: string) => name.replaceAll('水稻', '白菜').replaceAll('生食', '白菜').replaceAll('熟食', '面包');
+    migrateAmounts(s.resources);
+    migrateSlots(oldBag);
+    if (Array.isArray(legacyChests)) for (const chest of legacyChests) migrateSlots(chest?.slots);
+    if (Array.isArray(s.buildings)) for (const building of s.buildings) {
+      migrateSlots(building?.storage);
+      migrateAmounts(building?.reserved);
+      migrateAmounts(building?.paidCost);
+    }
     if (Array.isArray(s.zones)) for (const zone of s.zones) {
       if (zone && (zone.crop as string) === 'rice') zone.crop = DEFAULT_CROP;
     }
@@ -4144,17 +4187,23 @@ export class ColonySimulation {
       if (crop && (crop.kind as string) === 'rice') crop.kind = DEFAULT_CROP;
     }
     if (Array.isArray(s.colonists)) for (const person of s.colonists) {
-      migrateSeedSlots(person?.bag);
-      migrateSeedAmounts(person?.carrying);
-      migrateSeedAmounts(person?.personal?.reserved);
-      if (typeof person?.task === 'string') person.task = person.task.replaceAll('水稻', '白菜');
+      migrateSlots(person?.bag);
+      migrateAmounts(person?.carrying);
+      migrateQuality(person?.cargoQuality);
+      migrateAmounts(person?.personal?.reserved);
+      migrateQuality(person?.personal?.quality);
+      if (typeof person?.task === 'string') person.task = migrateNames(person.task);
     }
-    if (Array.isArray(s.items)) for (const item of s.items) migrateSeedItem(item);
-    if (Array.isArray(s.warehouseStacks)) for (const stack of s.warehouseStacks) migrateSeedItem(stack);
+    if (Array.isArray(s.items)) for (const item of s.items) migrateItem(item);
+    if (Array.isArray(s.events)) for (const event of s.events) {
+      if (typeof event?.text === 'string') event.text = migrateNames(event.text);
+    }
     if (Array.isArray(s.jobs)) for (const job of s.jobs) {
-      migrateSeedItem(job);
-      migrateSeedAmounts(job?.reserved);
-      if (typeof job?.label === 'string') job.label = job.label.replaceAll('水稻', '白菜');
+      migrateItem(job);
+      migrateAmounts(job?.reserved);
+      migrateQuality(job?.quality);
+      if (job?.guideSale) job.guideSale.item = replacementFor(job.guideSale.item) ?? job.guideSale.item;
+      if (typeof job?.label === 'string') job.label = migrateNames(job.label);
     }
 
     // 老存档没有作物/料理这些新资源，缺的补 0，否则面板上会显示 NaN
@@ -4206,7 +4255,8 @@ export class ColonySimulation {
     // Retire inventory-target jobs and refund reservations exactly once on import.
     const retired = new Set<string>();
     s.jobs = s.jobs.filter(job => {
-      if (!job || job.recipe !== undefined || (job.type !== 'cook' && job.type !== 'craft')) return true;
+      if (!job || (job.type !== 'cook' && job.type !== 'craft') ||
+        job.recipe !== undefined && !replacementFor(job.recipe)) return true;
       if (!text(job.id, 80) || retired.has(job.id) || !resources(job.reserved, true)) fail();
       retired.add(job.id);
       for (const resource of RESOURCE_TYPES) s.resources[resource] += job.reserved[resource] ?? 0;
@@ -4358,31 +4408,43 @@ export class ColonySimulation {
       }
     }
     s.warehouseStacks = s.warehouseStacks.flatMap(stack => {
+      const resource = replacementFor(stack?.resource) ?? stack?.resource;
+      const retiredPackage = resource !== stack?.resource && resource !== 'cabbageSeed';
       if (!stack || !integer(stack.x,0,this.world.width-1) || !integer(stack.z,0,this.world.depth-1)
-        || !isResource(stack.resource) || !integer(stack.count,1,WAREHOUSE_STACK_LIMIT)
+        || !isResource(resource) || !integer(stack.count,1,WAREHOUSE_STACK_LIMIT)
         || (stack.shelfId !== undefined && (!stack.shelfId || !text(stack.shelfId,80)))
         || !integer(stack.slot,0,(stack.shelfId ? SHELF_BAYS : 1)*STORAGE_QUARTERS-1)) fail();
-      if (!validMark(stack,stack.resource,stack.count)) fail();
-      if (stack.freezing !== undefined && (!coldEffect(stack.resource) || !list(stack.freezing,stack.count) ||
+      if (!validMark(stack,resource,stack.count)) fail();
+      if (stack.freezing !== undefined && (!coldEffect(resource) || !list(stack.freezing,stack.count) ||
         !stack.freezing.every((lot,i,lots) => lot && finite(lot.since,0,s.time) && integer(lot.count,1,stack.count) && (!i || lot.since>=lots[i-1]!.since)) ||
         stack.freezing.reduce((n,lot)=>n+lot.count,0)+premiumCount(stack,saveDay)>stack.count)) fail();
-      const key=warehouseBayKey(stack), mask=packageMask(stack.resource,stack.slot%STORAGE_QUARTERS);
-      const previous=occupiedBays.get(key), cards=isWarehouseCard(stack.resource);
+      const quarter=stack.slot%STORAGE_QUARTERS;
+      const key=warehouseBayKey(stack), mask=retiredPackage ? (quarter%2 === 0 ? 3 << quarter : 0) : packageMask(resource,quarter);
+      const previous=occupiedBays.get(key), cards=!retiredPackage && isWarehouseCard(resource);
       if (!mask || previous && (previous.cards!==cards || !cards&&(previous.mask&mask)!==0)) fail();
       occupiedBays.set(key,{mask:(previous?.mask??0)|mask,cards});
       const slot=warehouseSlotKey(stack);
       const contents=packedSlots.get(slot)??{count:0,resources:new Set<Resource>()};
-      if (contents.resources.has(stack.resource) || contents.count+stack.count>WAREHOUSE_STACK_LIMIT) fail();
-      contents.resources.add(stack.resource);
+      const packedResource = retiredPackage ? stack.resource : resource;
+      if (contents.resources.has(packedResource) || contents.count+stack.count>WAREHOUSE_STACK_LIMIT) fail();
+      contents.resources.add(packedResource);
       contents.count+=stack.count;
       packedSlots.set(slot,contents);
       const owner = stack.shelfId ? shelves.get(stack.shelfId) : undefined;
       if (stack.shelfId ? !owner || owner.x !== stack.x || owner.z !== stack.z
         : !s.zones.some(zone => zone.kind==='stockpile' && containsCell(zone,stack.x,stack.z))) return [];
-      const count=Math.min(stack.count,available[stack.resource]);
-      available[stack.resource]-=count;
-      return count ? [{...stack,count}] : [];
+      if (retiredPackage) {
+        convertedStacks.push({resource,count:stack.count,premium:stack.premium});
+        return [];
+      }
+      const count=Math.min(stack.count,available[resource]);
+      available[resource]-=count;
+      return count ? [{...stack,resource,count}] : [];
     });
+    for (const stack of convertedStacks) {
+      stack.count = Math.min(stack.count, available[stack.resource]);
+      available[stack.resource] -= stack.count;
+    }
     const targets=new Map<number,number>();
     for(const p of s.terrainPlans){
       if(p.anchorHeight!==undefined&&!integer(p.anchorHeight,1,this.world.height))fail();

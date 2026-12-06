@@ -20,6 +20,7 @@ import villager15 from './models/villagers/villager-15.glb.meta.json';
 import villager16 from './models/villagers/villager-16.glb.meta.json';
 import villager17 from './models/villagers/villager-17.glb.meta.json';
 import buildings from './models/buildings.glb.meta.json';
+import gatheringStations from './models/gathering-stations.glb.meta.json';
 import homestead from './models/homestead.glb.meta.json';
 import guide from './models/guide-merchant.glb.meta.json';
 import plaza from './models/campfire-plaza.glb.meta.json';
@@ -55,7 +56,7 @@ export default definePack({
         .map(asset=>[asset.name,{$asset:asset.guid}])),
       wildAnimals:Object.fromEntries([...wildlife.subAssets, ...homestead.subAssets.filter(asset=>asset.name==='pig')].filter(asset => asset.kind === 'mesh')
         .map(asset => [asset.name, { $asset:asset.guid }])),
-      buildings:Object.fromEntries(buildings.subAssets.filter(asset => asset.kind === 'mesh')
+      buildings:Object.fromEntries([...buildings.subAssets, ...gatheringStations.subAssets].filter(asset => asset.kind === 'mesh')
         .map(asset => [asset.name, { $asset:asset.guid }])),
       characterMaterial:{$asset:villager01.subAssets.find(asset => asset.kind === 'material')!.guid},
       characters:villagers.map(characterConfig),

@@ -28,7 +28,7 @@ export async function fixture() {
   s.zones = [{id:'food',kind:'stockpile',storageClass:'food',x:28,z:22,y:7,w:1,d:1,crop:'cabbage'},
     {id:'general',kind:'stockpile',x:30,z:20,y:7,w:5,d:4,crop:'cabbage'}];
   for(const item of Object.keys(s.resources)) s.resources[item]=0;
-  Object.assign(s.resources,{wood:180,steel:8,meal:24,silver:10,oil:128});
+  Object.assign(s.resources,{wood:180,steel:8,bread:24,silver:10,oil:128});
   s.warehouseStacks = [0,1,2,3].map(slot=>({x:28,z:22,slot,resource:'oil',count:32}));
   for(const [kind,x,z] of [['stove',33,28],['cheesePress',30,28]]) {
     s.buildings.push({id:kind,kind,x,z,y:7,...buildingDimensions(kind),rotation:0,complete:true,phase:'completed',

@@ -1,18 +1,42 @@
 import { enterWorld, reloadWorld } from './enter-world.mjs';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 export default async function overviewShadows(play) {
   await enterWorld(play);
   const read = 'voxel.world';
   const ready = () => play.waitFor(s => s.camera?.mode === 'god' && s.trees?.length > 0, { read });
   const capture = async name => assert.ok((await play.screenshot(name)).rendered);
+  const captureLitTerrain = async name => {
+    const shot = await play.screenshot(name);
+    assert.ok(shot.rendered);
+    const png = (await readFile(shot.path)).toString('base64');
+    const litShare = await play.page.evaluate(async source => {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(source), c => c.charCodeAt(0))], {type:'image/png'}));
+      const canvas = new OffscreenCanvas(320, 180), context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0, 320, 180);
+      const { data } = context.getImageData(70, 40, 230, 100);
+      let grass = 0, lit = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const red = data[i], green = data[i + 1], blue = data[i + 2];
+        if (green < 35 || green < red * 1.26 || green < blue * 1.13) continue;
+        grass++;
+        if (green >= 110) lit++;
+      }
+      return grass ? lit / grass : 0;
+    }, png);
+    assert.ok(litShare > .4, `Daylight must reach the overview terrain (${name}: ${litShare.toFixed(2)} lit green pixels)`);
+  };
   const wheel = async delta => {
     await play.page.mouse.wheel(0, delta);
     return (await play.advance(.1, { read, stepSeconds: .025 })).camera;
   };
   const checkZoomLimit = async (delta, limit, checkpoint) => {
     let camera = (await play.state(read)).camera;
-    for (let i = 0; i < 20 && camera.distance !== limit; i++) camera = await wheel(delta);
+    for (let i = 0; i < 20 && camera.distance !== limit; i++) {
+      camera = await wheel(delta);
+      assert.ok([100, 128, 160, 192].includes(camera.shadowDistance));
+    }
     assert.equal(camera.distance, limit);
     for (let i = 0; i < 4; i++) {
       const next = await wheel(delta);
@@ -20,7 +44,7 @@ export default async function overviewShadows(play) {
       assert.deepEqual(next.eye, camera.eye);
     }
     assert.equal((await play.advance(.2, { read })).camera.distance, limit);
-    await capture(checkpoint);
+    await captureLitTerrain(checkpoint);
     const reversed = await wheel(-delta);
     assert.ok((reversed.distance - limit) * delta < 0, 'Reversing the wheel leaves the limit immediately');
   };
@@ -65,6 +89,7 @@ export default async function overviewShadows(play) {
   };
   const start = await ready();
   assert.equal(start.camera.shadowDistance, 100);
+  assert.ok(start.clouds.length > 0 && start.clouds.every(cloud => !cloud.castsShadow));
   await capture('01-normal-overview');
   await play.mouse.move([.5, .45]);
   await play.step('wheel-stays-at-both-zoom-limits', async () => {
@@ -74,7 +99,25 @@ export default async function overviewShadows(play) {
   await play.page.keyboard.press('KeyF');
   await play.waitFor(s => s.camera.distance === 47, { read });
   await forestOverview();
-  await capture('02-high-overview');
+  await captureLitTerrain('02-high-overview');
+  await play.step('shallow camera keeps a bounded shadow distance', async () => {
+    const { width, height } = play.page.viewportSize();
+    const x = width * .6, y = height * .46;
+    await play.page.mouse.move(x, y);
+    await play.page.mouse.down({ button: 'middle' });
+    try {
+      await play.advance(.08, { read });
+      await play.page.mouse.move(x, y - 150, { steps: 4 });
+      const shallow = await play.advance(.18, { read });
+      assert.ok(shallow.camera.pitch < .5);
+      assert.equal(shallow.camera.shadowDistance, 192);
+      await captureLitTerrain('shallow-bounded-shadows');
+    } finally {
+      await play.page.mouse.up({ button: 'middle' });
+    }
+    await play.page.keyboard.press('KeyF');
+    await play.waitFor(s => s.camera.shadowDistance === 100 && s.camera.distance === 47, { read });
+  });
   await openOptions();
   assert.equal(await picker.inputValue(), 'auto');
   await capture('settings-sun-shadows');
@@ -95,5 +138,5 @@ export default async function overviewShadows(play) {
   await play.waitFor(s => s.camera.sunShadows === 'auto' && s.camera.shadowDistance >= 100, { read });
   await resume();
   await forestOverview();
-  await capture('03-high-overview-after-reload');
+  await captureLitTerrain('03-high-overview-after-reload');
 }

@@ -9,12 +9,13 @@ import { Materials, MeshFilter, MeshRenderer, ShadowParticipation } from '@forge
 import { Name, Transform } from '@forgeax/engine/scene';
 import { RenderQueue, type AssetHandle } from '@forgeax/engine/types';
 import { CharacterView } from './character-view.ts';
-import type { ColonyModels } from './colony-models.ts';
+import { extractionStationModel, type ColonyModels } from './colony-models.ts';
 import { FARM_SOIL_HEIGHT, type CropCards } from './crop-cards.ts';
-import type { VoxelWorld } from '../voxel/model.ts';
+import { BLOCK, depositResource, type VoxelWorld } from '../voxel/model.ts';
+import { buildChunkMesh } from '../voxel/mesh.ts';
 import type { WallPanel } from '../voxel/pcg/facade.ts';
 import { WALL_HEIGHT } from '../voxel/pcg/rules.ts';
-import { BUILDING_DEFS, STORAGE_QUARTERS, buildingItemKind, isCropSeed, type BuildingKind, type BuildingView, type CropKind, type PlayerInventorySlot, type StoredStack } from './contracts.ts';
+import { BUILDING_DEFS, STORAGE_QUARTERS, buildingItemKind, isToolKind, type BuildingKind, type BuildingView, type CropKind, type PlayerInventorySlot, type StoredStack } from './contracts.ts';
 import { buildingDimensions, CARDINALS, isRoomDoor, isRoomStructure, WALL_THICKNESS, wallSpans } from './buildings.ts';
 import { StructureMeshes } from './structure-mesh.ts';
 import { cardLayers, isWarehouseCard, packageSize, warehouseSlotContents } from './warehouse.ts';
@@ -27,6 +28,12 @@ type Rotation=[number,number,number,number];
 const IDENTITY:Rotation=[0,0,0,1];
 type Part = { material?: AssetHandle<'material'>; pendingDemolition?: true; light?: { intensity:number; range:number }; p: V3; s: V3; shadow?: boolean; receiveShadow?: boolean; rotation?: Rotation } &
   ({ c: string; mesh?: undefined } | { mesh: AssetHandle<'mesh'>; c?: undefined });
+type ItemVisual = {
+  mesh: AssetHandle<'mesh'>;
+  material?: AssetHandle<'material'>;
+  visual: 'card' | 'dirt-voxel' | 'building' | 'tool' | 'model';
+};
+type HeldItem = Pick<ItemVisual, 'mesh' | 'visual'> & { resource: string };
 type PlanningTile = { entity: EntityHandle; transform: number[] };
 type RenderPawn={id:string;name:string;position:V3;health:number;facing?:number;task?:string;job?:string;bag?:readonly PlayerInventorySlot[];bagSelected?:number;carrying?:Partial<Record<string,number>>};
 type RenderBuilding={id:string;kind:string;x:number;y:number;z:number;w?:number;d?:number;h?:number;rotation?:number;connections?:number;doorOpen?:boolean;complete:boolean;progress:number;powered?:boolean;phase?:string;previousBoundary?:BuildingView['previousBoundary'];pendingDemolition?:true};
@@ -42,14 +49,13 @@ export type ColonyRenderState={
   buildPreview?:RenderBuilding|null;
   showPlanningGrid?:boolean;
   hideClouds?:boolean;
-  controlledColonistId?:string|null;
 };
 const COLORS:Record<string,string>={
-  wood:'#a97943',plank:'#c6995c',stoneBrick:'#8c928b',pigIron:'#684f4b',dirt:'#845a3a',stone:'#9ca9a5',steel:'#899fae',food:'#e4bc63',meal:'#d4834b',medicine:'#ecf4dd',cloth:'#c2b3d9',silver:'#e5d69b',components:'#d0ad45',
+  wood:'#a97943',plank:'#c6995c',stoneBrick:'#8c928b',pigIron:'#684f4b',stone:'#9ca9a5',steel:'#899fae',medicine:'#ecf4dd',cloth:'#c2b3d9',silver:'#e5d69b',components:'#d0ad45',
   dark:'#2e4247',cream:'#f0ddba',blanket:'#568b9b',white:'#fff3d5',green:'#63935e',gold:'#e5c66f',blue:'#4d7d96',black:'#233135',
   light:'#c5e4cd',soil:'#7e563b',
   blueprint:'#75cece',zoneStock:'#75baca',selected:'#ecd78c',health:'#9fc174',bad:'#c56b55',
-  playerMark:'#ffd76e', seedPack:'#ba955c', luggageStrap:'#473327', luggageTrim:'#987044',
+  playerMark:'#ffd76e', luggageStrap:'#473327', luggageTrim:'#987044',
 };
 const rgba=(hex:string):[number,number,number,number]=>{
   const n=parseInt(hex.slice(1),16);const f=(v:number)=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
@@ -75,6 +81,9 @@ const CLOUD_OFFSETS = [
 /** Native meshes only. The simulation remains the authority; this layer never changes it. */
 export class ColonyView {
   private cube:AssetHandle<'mesh'>;
+  private readonly dirt: ItemVisual;
+  private readonly itemBounds = new Map<AssetHandle<'mesh'>, { center: V3; size: number }>();
+  private readonly residentItems = new Map<string, HeldItem>();
   private readonly structureMeshes:StructureMeshes;
   private clouds?: { seed:string; meshes:AssetHandle<'mesh'>[] };
   private materials=new Map<string,AssetHandle<'material'>>();
@@ -83,12 +92,43 @@ export class ColonyView {
   private planningPoses = new PlanningGridPoses();
   private residents = new Map<string, CharacterView>();
   private merchants = new Map<MerchantId, CharacterView>();
+  private cast?: Pick<ColonyRenderState,'colonists'|'merchants'|'selectedColonistId'|'finale'>;
   private plazaLights=new Map<string,EntityHandle[]>();
   constructor(private world:World, private assets:AssetRegistry, private terrain:()=>VoxelWorld,
     private readonly models:ColonyModels, private readonly cropCards:CropCards,
-    private readonly windowedWalls:ReadonlyMap<string,WallPanel[]>){
+    private readonly windowedWalls:ReadonlyMap<string,WallPanel[]>, terrainMaterial:AssetHandle<'material'>){
     this.cube=assets.create(createBoxGeometry(1,1,1).unwrap()).unwrap();
     this.structureMeshes=new StructureMeshes(assets);
+    const dirt = buildChunkMesh({ width: 1, height: 1, depth: 1,
+      get: (x, y, z) => x === 0 && y === 0 && z === 0 ? BLOCK.Dirt : BLOCK.Air,
+    }, { x: 0, y: 0, z: 0 })!;
+    this.dirt = { mesh: assets.create(dirt).unwrap(), material: terrainMaterial, visual: 'dirt-voxel' };
+  }
+  private inventoryModel(resource: string): ItemVisual | undefined {
+    if (resource === 'dirt') return this.dirt;
+    const building = buildingItemKind(resource);
+    if (building) {
+      const model = this.models.building(building === 'extractionStation' ? extractionStationModel() : building);
+      return model && { mesh: model.mesh, material: model.material, visual: 'building' };
+    }
+    const card = this.cropCards.carriedItemModel(resource);
+    if (card) return { mesh: card.mesh, visual: 'card' };
+    const mesh = this.cropCards.itemProp(resource);
+    return mesh === undefined ? undefined : { mesh, visual: isToolKind(resource) ? 'tool' : 'model' };
+  }
+  private itemPart(item: ItemVisual, [x, y, z]: V3, span: number, facing: number, shadow = true): Part {
+    let bounds = this.itemBounds.get(item.mesh);
+    if (!bounds) {
+      const [x0, y0, z0, x1, y1, z1] = this.assets.read(item.mesh).unwrap().aabb ?? [-.5, -.5, -.5, .5, .5, .5];
+      bounds = { center: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], size: Math.max(x1 - x0, y1 - y0, z1 - z0, .001) };
+      this.itemBounds.set(item.mesh, bounds);
+    }
+    const [cx, cy, cz] = bounds.center;
+    const scale = span / bounds.size, sin = Math.sin(facing), cos = Math.cos(facing);
+    return { mesh: item.mesh, material: item.material, shadow,
+      p: [x - scale * (cx * cos + cz * sin), y - cy * scale, z - scale * (cz * cos - cx * sin)],
+      s: [scale, scale, scale], rotation: [0, Math.sin(facing / 2), 0, Math.cos(facing / 2)],
+    };
   }
   private material(key:string):AssetHandle<'material'>{
     const existing=this.materials.get(key);if(existing)return existing;
@@ -152,6 +192,7 @@ export class ColonyView {
       s:[1,1,1],
       mesh:clouds.meshes[index]!,
       material,
+      shadow:false,
       receiveShadow:false,
     }));
     this.put('云影',parts,active,seed);
@@ -174,7 +215,12 @@ export class ColonyView {
       }
       return parts;
     }
-    const model=this.models.building(b.kind==='door'&&b.doorOpen?'doorOpen':b.kind);
+    let modelKind=b.kind;
+    if(b.kind==='extractionStation'){
+      const block=this.terrain().get(Math.floor(b.x),Math.floor(y)-1,Math.floor(b.z));
+      modelKind=extractionStationModel(depositResource(block));
+    } else if(b.kind==='door' && b.doorOpen) modelKind='doorOpen';
+    const model=this.models.building(modelKind);
     const plan=ghost || !b.complete;
     const wallPart=(mesh:AssetHandle<'mesh'>,min:V3,max:V3):Part=>({
       mesh:this.structureMeshes.wall(mesh,{min:[min[0]-x,min[1]-y,min[2]-z],max:[max[0]-x,max[1]-y,max[2]-z]}),
@@ -373,7 +419,10 @@ export class ColonyView {
     const box=(dx:number,dy:number,dz:number,w:number,h:number,d:number,c:string) =>
       parts.push({p:at(dx,dy,dz),s:[w,h,d],c});
 
-    if (isWarehouseCard(stack.resource)) {
+    if (stack.resource === 'dirt') {
+      const span = Math.min(width * .90, depth * .90, (shelf ? .37 : .55) * fit);
+      parts.push(this.itemPart(this.dirt, at(0, span / 2, 0), span, yaw));
+    } else if (isWarehouseCard(stack.resource)) {
       const cards=[...contents].sort((a,b) => b.count-a.count);
       const layers=cardLayers(contents.reduce((total,item) => total+item.count,0));
       const cardSize=width*.91;
@@ -512,6 +561,7 @@ export class ColonyView {
 
   update(state:ColonyRenderState,time:number){
     const active=new Set<string>();
+    this.cast = state;
     if (!state.finale && !state.hideClouds) this.renderClouds(time, active);
     for (const [id,lights] of this.plazaLights) if (!state.buildings.some(b=>b.id===id && b.complete)) {
       for (const e of lights) this.world.despawn(e).unwrap();
@@ -522,33 +572,13 @@ export class ColonyView {
       actor.dispose();
       this.merchants.delete(id);
     }
-    for (const {npcId:id, position} of state.merchants ?? []) {
-      const actor = this.actorFor(this.merchants, id, this.models.merchantOutfit(id));
-      actor.updateResident(position, time, Math.PI/4);
-      const [x,y,z]=position, a=actor.facing;
-      const prop=(dx:number,dy:number,dz:number,s:V3,c:string):Part=>({
-        p:[x+dx*Math.cos(a)+dz*Math.sin(a),y+dy,z-dx*Math.sin(a)+dz*Math.cos(a)],
-        s,c,rotation:[0,Math.sin(a/2),0,Math.cos(a/2)],
-      });
-      const pieces:Part[]=[];
-      if (id==='chef') pieces.push(prop(0,1.77,0,[.46,.23,.43],'white'),prop(0,1.94,0,[.61,.22,.51],'white'));
-      if (id==='tailor') pieces.push(prop(.34,.94,.09,[.28,.47,.28],'#a15e92'),
-        prop(.34,1.19,.09,[.36,.06,.36],'cream'),prop(.34,.69,.09,[.36,.06,.36],'cream'));
-      if (id==='cheesemaker') pieces.push(prop(0,1.76,0,[.68,.09,.60],'gold'),prop(0,1.86,0,[.40,.16,.37],'cream'),
-        prop(.36,.82,.1,[.32,.24,.32],'#f1b745'));
-      if (id==='blacksmith') pieces.push(prop(.38,1,.08,[.10,.65,.11],'luggageTrim'),prop(.38,1.34,.08,[.49,.26,.26],'steel'));
-      this.put('商人/'+id,pieces,active);
-    }
+    for (const {npcId:id} of state.merchants ?? []) active.add('商人/' + id);
     for (const [id, actor] of this.residents) if (!present.has(id)) {
       actor.dispose();
       this.residents.delete(id);
+      this.residentItems.delete(id);
     }
-    for (const resident of state.colonists) {
-      active.add('居民/' + resident.id);
-      if (resident.id !== state.controlledColonistId) {
-        this.drawResident(resident, time, !state.finale && resident.id === state.selectedColonistId);
-      }
-    }
+    for (const id of present) active.add('居民/' + id);
     const builtFenceCells=new Map<string,RenderBuilding>();
     for(const plan of state.buildings){
       const boundary=plan.previousBoundary ?? plan;
@@ -616,19 +646,10 @@ export class ColonyView {
         if (pose) this.movePlanningTile(tile, pose);
       });
     }
-    // 2.5D 卡片接管之后，方块只画翻好的土，植株交给 CropCards
     this.cropCards.update(state.crops);
     for(const p of state.crops){
       const x=p.x+.5,y=p.y,z=p.z+.5;
-      const parts:Part[]=[{p:[x,y+FARM_SOIL_HEIGHT/2,z],s:[.84,FARM_SOIL_HEIGHT,.84],c:'soil',shadow:false}];
-      if(p.planted!==false && !this.cropCards.hasModel(p)){
-        const g=Math.max(.01,Math.min(1,p.growth));
-        for(const [dx,dz]of[[-.22,-.2],[.22,-.2],[-.22,.2],[.22,.2]]){
-          parts.push({p:[x+dx,y+.12+g*.3,z+dz],s:[.08,.2+g*.6,.08],c:'green'});
-          if(g>.2)parts.push({p:[x+dx,y+.25+g*.42,z+dz],s:[.22,.14+g*.13,.18],c:g>.8?'gold':'green'});
-        }
-      }
-      this.put(`作物/${p.id??`${p.x},${p.z}`}`,parts,active);
+      this.put(`作物/${p.id??`${p.x},${p.z}`}`,[{p:[x,y+FARM_SOIL_HEIGHT/2,z],s:[.84,FARM_SOIL_HEIGHT,.84],c:'soil',shadow:false}],active);
     }
     const shelves=new Map(state.buildings.filter(b=>b.kind==='shelf'&&b.complete).map(b=>[b.id,b]));
     for (const contents of warehouseSlotContents(state.warehouseStacks).values()) {
@@ -674,10 +695,8 @@ export class ColonyView {
         }
         this.put(key, parts, active, '', rotation);
       } else {
-        const mesh = this.cropCards.itemMesh(item.resource);
-        const p: V3 = [x, y + scale / 2, z], s: V3 = [scale, scale, scale];
-        const part: Part = mesh ? { p, s, mesh } : { p, s, c: isCropSeed(item.resource) ? 'seedPack' : COLORS[item.resource] ? item.resource : 'gold' };
-        this.put(key, [part], active, '', rotation);
+        const visual = this.inventoryModel(item.resource);
+        if (visual) this.put(key, [this.itemPart(visual, [x, y + scale / 2, z], scale, yaw)], active);
       }
     }
     for(const [key,g]of this.groups)if(!active.has(key)){for(const e of g.entities)this.world.despawn(e).unwrap();this.groups.delete(key);}
@@ -706,12 +725,14 @@ export class ColonyView {
     this.plazaLights.clear();
     for (const actor of this.residents.values()) actor.dispose();
     this.residents.clear();
+    this.residentItems.clear();
     for (const group of this.groups.values()) for (const entity of group.entities) this.world.despawn(entity).unwrap();
     this.groups.clear();
     for (const material of this.materials.values()) this.assets.release(material).unwrap();
     this.materials.clear();
     this.structureMeshes.dispose();
     this.assets.release(this.cube).unwrap();
+    this.assets.release(this.dirt.mesh).unwrap();
     for(const mesh of this.clouds?.meshes??[]) this.assets.release(mesh).unwrap();
   }
 
@@ -725,39 +746,84 @@ export class ColonyView {
     return actor;
   }
 
-  drawResident(resident:RenderPawn, time:number, selected:boolean, control?:{ moving:boolean; grounded:boolean }) {
+  animateCharacters(time: number, interval: number, controlledId: string | null) {
+    const cast = this.cast;
+    if (!cast) return;
+    for (const resident of cast.colonists) {
+      if (resident.id !== controlledId) this.drawResident(resident, time, !cast.finale && resident.id === cast.selectedColonistId, interval);
+    }
+    for (const {npcId:id, position} of cast.merchants ?? []) {
+      const actor = this.actorFor(this.merchants, id, this.models.merchantOutfit(id));
+      actor.updateResident(position, time, interval, Math.PI/4);
+      if (id === 'guide') continue;
+      const [x,y,z]=actor.position!, a=actor.facing;
+      const sin=Math.sin(a), cos=Math.cos(a), rotation:Rotation=[0,Math.sin(a/2),0,Math.cos(a/2)];
+      const prop=(dx:number,dy:number,dz:number,s:V3,c:string):Part=>({
+        p:[x+dx*cos+dz*sin,y+dy,z-dx*sin+dz*cos],s,c,rotation,
+      });
+      const pieces:Part[]=[];
+      if (id==='chef') pieces.push(prop(0,1.77,0,[.46,.23,.43],'white'),prop(0,1.94,0,[.61,.22,.51],'white'));
+      if (id==='tailor') pieces.push(prop(.34,.94,.09,[.28,.47,.28],'#a15e92'),
+        prop(.34,1.19,.09,[.36,.06,.36],'cream'),prop(.34,.69,.09,[.36,.06,.36],'cream'));
+      if (id==='cheesemaker') pieces.push(prop(0,1.76,0,[.68,.09,.60],'gold'),prop(0,1.86,0,[.40,.16,.37],'cream'),
+        prop(.36,.82,.1,[.32,.24,.32],'#f1b745'));
+      if (id==='blacksmith') pieces.push(prop(.38,1,.08,[.10,.65,.11],'luggageTrim'),prop(.38,1.34,.08,[.49,.26,.26],'steel'));
+      this.put('商人/'+id,pieces);
+    }
+  }
+
+  drawResident(resident:RenderPawn, time:number, selected:boolean, interval:number, control?:{ moving:boolean; grounded:boolean }) {
     const actor = this.actorFor(this.residents, resident.id, this.models.residentOutfit(resident.id));
     if (control) actor.updatePlayer(resident.position, resident.facing ?? 0, control.moving && control.grounded);
-    else actor.updateResident(resident.position, time, resident.facing ?? 0);
+    else actor.updateResident(resident.position, time, interval, resident.facing ?? 0, resident.task==='围坐篝火旁');
 
-    if (!control && resident.task==='围坐篝火旁') actor.update(resident.position,resident.facing??0,-1);
-    const [x,y,z] = resident.position, {facing, attachmentScale:scale} = actor;
+    const [x,y,z] = actor.position!, {facing, attachmentScale:scale} = actor;
     const cos = Math.cos(facing), sin = Math.sin(facing);
     const at = (dx:number, dy:number, dz:number):V3 =>
       [x+(dx*cos+dz*sin)*scale, y+dy*scale, z+(-dx*sin+dz*cos)*scale];
     const parts:Part[] = [];
-    const held = control ? resident.bag?.[resident.bagSelected ?? 0]?.resource : undefined;
-    const heldMesh = held && this.cropCards.itemMesh(held);
-    if (heldMesh) parts.push({p:at(.48,.8,.12), s:[.43*scale,.43*scale,.43*scale], mesh:heldMesh, shadow:false});
-    const carried = Object.entries(resident.carrying ?? {}).find(([, amount]) => (amount ?? 0) > 0);
-    if (carried && !heldMesh) {
-      const mesh = this.cropCards.itemMesh(carried[0]);
-      const p = at(0,.87,.45);
-      parts.push(mesh ? {p,s:[.42*scale,.42*scale,.42*scale],mesh} :
-        {p,s:[.42*scale,.35*scale,.3*scale],c:COLORS[carried[0]] ? carried[0] : 'wood'});
-    }
+    const resource = control ? resident.bag?.[resident.bagSelected ?? 0]?.resource
+      : Object.entries(resident.carrying ?? {}).find(([, amount]) => (amount ?? 0) > 0)?.[0];
+    const item = resource && this.inventoryModel(resource);
+    if (resource && item) {
+      parts.push(this.itemPart(item, control ? at(.48,.8,.12) : at(0,.87,.45), .43 * scale, facing, !control));
+      const previous = this.residentItems.get(resident.id);
+      if (previous?.resource !== resource || previous.mesh !== item.mesh) {
+        this.residentItems.set(resident.id, { resource, mesh: item.mesh, visual: item.visual });
+      }
+    } else this.residentItems.delete(resident.id);
     if(selected)parts.push({p:at(0,.025,0),s:[.94,.045,.94],c:'selected',shadow:false});
     if(control)parts.push({p:at(0,2.08,0),s:[.19,.19,.19],c:'playerMark',shadow:false});
     if(resident.health<80)parts.push({p:at(0,1.95,0),s:[.65*Math.max(.05,resident.health/100),.07,.07],c:resident.health>35?'health':'bad',shadow:false});
     this.put('居民/'+resident.id,parts,undefined,'',[0,Math.sin(facing/2),0,Math.cos(facing/2)]);
   }
+  residentPosition(id:string) { return this.residents.get(id)?.position; }
+  merchantPosition(id:MerchantId) { return this.merchants.get(id)?.position; }
+
+  readClouds() {
+    const group = this.groups.get('云影');
+    return group?.entities.map((entity, index) => ({
+      position: group.transforms[index]!.slice(0, 3),
+      castsShadow: this.world.get(entity, ShadowParticipation).unwrap().cast,
+    })) ?? [];
+  }
+
   readCharacters(controlledId:string|null) {
-    const residents = [...this.residents].map(([id, actor]) => ({id, ...actor.read()}));
+    const residents = [...this.residents].map(([id, actor]) => ({id, position:actor.position, ...actor.read(), held:this.residentItems.get(id) ?? null}));
     const merchants = [...this.merchants].map(([id, actor])=>({id,position:actor.position,...actor.read()}));
     return { residents, merchants, player: residents.find(resident => resident.id === controlledId) ?? null };
   }
   readPlacementPreview() {
     const transform = this.groups.get('设施/placement-preview')?.transforms[0];
     return transform ? {position:transform.slice(0,3), scale:transform.slice(3,6), rotation:transform.slice(6)} : null;
+  }
+  readFacilityModels() {
+    return [...this.groups].flatMap(([key, group]) => {
+      const entity = group.entities[0], prefix = '设施/';
+      if (!key.startsWith(prefix) || entity === undefined) return [];
+      const mesh = this.world.get(entity, MeshFilter).unwrap().assetHandle;
+      const model = this.models.facilityModelKey(mesh);
+      return model ? [{ id: key.slice(prefix.length), model }] : [];
+    });
   }
 }

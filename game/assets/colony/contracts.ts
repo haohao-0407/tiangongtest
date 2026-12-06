@@ -21,7 +21,7 @@ export const cropForPlantingItem = (item: unknown): CropKind | undefined =>
   CROP_KINDS.find(crop => cropPlantingItem(crop) === item);
 export const isCropSeed = (value: unknown): value is CropSeed => (CROP_SEEDS as readonly unknown[]).includes(value);
 export const RESOURCE_TYPES = [
-  'wood','stone','steel','food','meal','medicine','cloth','silver','components',
+  'wood','stone','steel','medicine','cloth','silver','components',
   ...CROP_TYPES, ...CROP_SEEDS, ...DISH_TYPES, ...SUPPLY_TYPES, 'dirt', 'pigIron', 'plank', 'stoneBrick',
 ] as const;
 export type CropType = typeof CROP_TYPES[number];
@@ -80,7 +80,7 @@ export type InventoryLocation =
   | { kind: 'cargo'; id: string };
 export interface ChestView { id: string; x: number; z: number; slots: PlayerInventorySlot[]; storageClass?: StorageClass }
 export const RESOURCE_NAMES: Record<Resource,string> = {
-  wood:'木材',stone:'石材',steel:'钢铁',food:'生食',meal:'熟食',medicine:'药品',cloth:'布料',silver:'银币',components:'零件',dirt:'泥土',
+  wood:'木材',stone:'石材',steel:'钢铁',medicine:'药品',cloth:'布料',silver:'银币',components:'零件',dirt:'泥土',
   pigIron:'生铁',plank:'木板',stoneBrick:'石砖',
   wheat:'小麦',corn:'玉米',blueberry:'蓝莓',sugarcane:'甘蔗',cabbage:'白菜',leek:'韭葱',potato:'土豆',tomato:'番茄',
   cabbageSeed:'白菜种子包', tomatoSeed:'番茄种子包', sugarcaneSeed:'甘蔗种子包',
@@ -96,7 +96,7 @@ export const RESOURCE_PRICES: Partial<Record<Resource, number>> = {
   wheat:10,corn:10,blueberry:10,sugarcane:10,cabbage:10,leek:10,potato:10,tomato:10,
   friedEgg:35,bread:60,salad:110,pasta:120,pancake:80,blueberryPie:150,pizza:300,perfectBreakfast:350,
 };
-const foodForCooling = new Set<InventoryItem>(['food','meal',...CROP_TYPES,...DISH_TYPES,...SUPPLY_TYPES.filter(r => r !== 'wool')]);
+const foodForCooling = new Set<InventoryItem>([...CROP_TYPES,...DISH_TYPES,...SUPPLY_TYPES.filter(r => r !== 'wool')]);
 export function coldEffect(resource: InventoryItem) {
   if (resource === 'milk' || resource === 'blueberryWine') return '冰镇';
   return foodForCooling.has(resource) ? '保鲜' : undefined;
@@ -184,7 +184,7 @@ export const BUILDING_DEFS: Record<BuildingKind,BuildingDefinition> = {
   fence:{id:'fence',name:'栅栏',description:'轻质围挡，划分地块。',cost:balance.buildingCosts.fence,work:4,power:0,blocking:true,color:[0.70,0.56,0.34],category:'structure'},
 
   // ---- 家具类 ----
-  chest:{id:'chest',name:'木箱',description:`独立储物 · ${CHEST_SLOTS} 格`,cost:balance.buildingCosts.chest,work:8,power:0,blocking:false,color:[0.60,0.42,0.23],category:'furniture',storageSlots:CHEST_SLOTS},
+  chest:{id:'chest',name:'木箱',description:`独立储物 · ${CHEST_SLOTS} 格`,cost:balance.buildingCosts.chest,work:8,power:0,blocking:true,color:[0.60,0.42,0.23],category:'furniture',storageSlots:CHEST_SLOTS},
   bedroll:{id:'bedroll',name:'地铺',description:'最简陋的睡眠点。',cost:balance.buildingCosts.bedroll,work:6,power:0,blocking:true,color:[0.68,0.58,0.42],category:'furniture'},
   doubleBed:{id:'doubleBed',name:'双人床',description:'两位居民同住，节省空间。',cost:balance.buildingCosts.doubleBed,work:26,power:0,blocking:true,color:[0.60,0.42,0.23],footprint:[2,2],category:'furniture'},
   chair:{id:'chair',name:'椅子',description:'就餐与休闲。',cost:balance.buildingCosts.chair,work:8,power:0,blocking:true,color:[0.64,0.44,0.23],category:'furniture'},

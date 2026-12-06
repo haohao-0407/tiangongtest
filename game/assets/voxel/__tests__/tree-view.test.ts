@@ -45,6 +45,9 @@ describe('whole-tree renderer lifecycle', () => {
     expect(second!.get('renderer').materials[0]).toBe(normalMaterial);
     expect(view.read().selectedTreeId).toBe(tree.id);
     expect(view.update(source, tree.id)).toBe(false);
+    expect(view.update(source, 'second')).toBe(true);
+    expect(first!.get('renderer').materials[0]).toBe(normalMaterial);
+    expect(second!.get('renderer').materials[0]).not.toBe(normalMaterial);
     expect(assets.size).toBe(4);
     view.dispose(); expect(entities.size).toBe(0); expect(assets.size).toBe(0);
   });

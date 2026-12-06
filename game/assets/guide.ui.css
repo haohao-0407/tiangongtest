@@ -130,6 +130,16 @@
 .inspector[data-context]:hover #inspector-close,.inspector[data-context] #inspector-close:focus-visible{opacity:1}
 .inspector[data-context] .building-inspector-actions{margin:0}
 .inspector[data-context] .resident-activity{margin-bottom:6px}
+.inspector[data-context]:has(.building-inspector-actions:only-child > button:only-child){
+  display:flex;
+  flex-direction:row-reverse;
+  align-items:center;
+  gap:6px;
+  width:max-content;
+  padding:6px;
+}
+.inspector[data-context]:has(.building-inspector-actions:only-child > button:only-child)>.panel-heading{position:static}
+.inspector[data-context]:has(.building-inspector-actions:only-child > button:only-child) #inspector-close{opacity:1}
 .item-menu-quantity{display:grid;gap:3px;padding:2px 10px 5px;color:#000;font-size:10px}
 .item-menu-quantity span{display:flex;justify-content:space-between}
 .item-menu-quantity output{font-variant-numeric:tabular-nums;color:#000}

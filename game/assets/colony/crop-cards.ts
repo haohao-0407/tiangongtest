@@ -5,7 +5,7 @@ import { Name, Transform } from '@forgeax/engine/scene';
 import type { AssetHandle } from '@forgeax/engine/types';
 import type { SceneAssets } from '../shared/scene-assets.ts';
 import type { CropKind, CropView } from './contracts.ts';
-import { ITEM_CARD_MESHES } from './item-cards.ts';
+import { CARRIED_ITEM_CARD_MESHES, ITEM_CARD_MESHES, ITEM_PROP_MESHES } from './item-cards.ts';
 
 type RenderCrop = Pick<CropView, 'x' | 'y' | 'z' | 'growth'> & Partial<Pick<CropView, 'id' | 'kind' | 'planted'>>;
 export const FARM_SOIL_HEIGHT = 0.05;
@@ -58,6 +58,8 @@ const CROP_MESHES: Record<CropKind, readonly [string, string, string]> = {
 interface Entry {
   readonly entity: EntityHandle;
   mesh: AssetHandle<'mesh'>;
+  kind: CropKind;
+  stage: number;
   x: number;
   y: number;
   z: number;
@@ -69,10 +71,15 @@ export class CropCards {
 
   constructor(private readonly world: World, private readonly assets: AssetRegistry, private readonly loads: SceneAssets) {}
 
-  private cropModel(crop: Pick<RenderCrop,'kind'|'growth'>) {
-    if (!crop.kind) return;
-    const stage = crop.growth < 0.4 ? 0 : crop.growth < 0.75 ? 1 : 2;
-    return this.cutout(CROP_MESHES[crop.kind][stage]);
+  async prepareOpening(crops: readonly RenderCrop[]): Promise<void> {
+    const kinds = new Set(crops.flatMap(crop => crop.kind && crop.planted !== false ? [crop.kind] : []));
+    await Promise.all([...kinds].flatMap(kind => CROP_MESHES[kind].map(async guid => {
+      try {
+        await this.loads.preload(guid, 'mesh');
+      } catch (error) {
+        console.warn(`作物贴片 ${guid} 会在使用时重试。`, error);
+      }
+    })));
   }
 
   private cutout(guid: string) {
@@ -92,40 +99,55 @@ export class CropCards {
       return model;
     } catch (error) {
       this.models.set(guid, null);
-      console.warn(`贴片模型 ${guid} 无法显示，使用方块。`, error);
+      console.warn(`贴片模型 ${guid} 无法显示。`, error);
     }
-  }
-
-  itemMesh(resource: string): AssetHandle<'mesh'> | undefined {
-    return this.itemModel(resource)?.mesh;
   }
 
   itemModel(resource:string) {
     if (!Object.hasOwn(ITEM_CARD_MESHES, resource)) return;
-    return this.cutout(ITEM_CARD_MESHES[resource as keyof typeof ITEM_CARD_MESHES]);
+    return this.cutout(ITEM_CARD_MESHES[resource]!);
   }
 
-  hasModel(crop: Pick<RenderCrop,'kind'|'growth'>): boolean {
-    return this.cropModel(crop) !== undefined;
+  carriedItemModel(resource: string) {
+    const guid = CARRIED_ITEM_CARD_MESHES.get(resource);
+    return guid ? this.cutout(guid) : this.itemModel(resource);
+  }
+
+  itemProp(resource: string) {
+    const guid = ITEM_PROP_MESHES.get(resource);
+    return guid ? this.loads.get(guid, 'mesh') : undefined;
+  }
+
+  read() {
+    return [...this.entries].map(([id, { kind, stage, mesh }]) => ({ id, kind, stage, mesh }));
   }
 
   update(crops: readonly RenderCrop[]): void {
     const seen = new Set<string>();
     for (const crop of crops) {
       if (crop.planted === false || !crop.kind) continue;
-      const model = this.cropModel(crop);
-      if (!model) continue;
       const { x, y, z } = crop;
       const id = crop.id ?? `${x},${z}`;
+      const stage = crop.growth < 0.4 ? 0 : crop.growth < 0.75 ? 1 : 2;
+      const stages = CROP_MESHES[crop.kind];
+      const model = this.cutout(stages[stage]);
+      const entry = this.entries.get(id);
+      // Warm upcoming stages once the current card is available.
+      if (model && stage < 2) this.loads.get(stages[stage + 1]!, 'mesh');
+      if (!model) {
+        if (entry?.kind === crop.kind && entry.stage < stage && entry.x === x && entry.y === y && entry.z === z) seen.add(id);
+        continue;
+      }
       seen.add(id);
       const { mesh } = model;
       const pos: [number, number, number] = [x + 0.5, y + FARM_SOIL_HEIGHT - ROOT_EMBED_DEPTH, z + 0.5];
-      const entry = this.entries.get(id);
       if (entry) {
         if (entry.mesh !== mesh) {
           this.world.set(entry.entity, MeshFilter, { assetHandle: mesh }).unwrap();
           entry.mesh = mesh;
         }
+        entry.kind = crop.kind;
+        entry.stage = stage;
         if (entry.x !== x || entry.y !== y || entry.z !== z) {
           this.world.set(entry.entity, Transform, { pos }).unwrap();
           Object.assign(entry, { x, y, z });
@@ -139,7 +161,7 @@ export class CropCards {
         { component: MeshRenderer, data: { materials: [] } },
         { component: ShadowParticipation, data: { cast: true, receive: true } },
       ).unwrap();
-      this.entries.set(id, { entity, mesh, x, y, z });
+      this.entries.set(id, { entity, mesh, kind: crop.kind, stage, x, y, z });
     }
     for (const [id, entry] of this.entries) {
       if (seen.has(id)) continue;

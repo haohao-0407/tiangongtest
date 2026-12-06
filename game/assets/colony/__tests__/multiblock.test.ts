@@ -28,6 +28,27 @@ function finishDemolition(sim: ColonySimulation, id: string) {
   expect(sim.snapshot().buildings.some(b => b.id === id)).toBe(false);
 }
 
+it('keeps completed chests solid and frees residents and merchants inside a chest in an old save', () => {
+  const {sim} = setup();
+  const before = sim.snapshot().resources.wood;
+  expect(sim.command({action:'place-chest',x:12,z:12})).toMatchObject({ok:false,message:'放置位置有人，请换一格'});
+  expect(sim.snapshot().resources.wood).toBe(before);
+  const placed = sim.command({action:'place-chest',x:20,z:20});
+  expect(placed.ok).toBe(true);
+  expect(sim.blocksVoxel(20,6,20)).toBe(true);
+  expect(sim.blocksVoxel(20,7,20)).toBe(false);
+
+  const save:any = sim.serialize();
+  save.colonists[0]!.position = [20.5,6,20.1];
+  save.specialistMarket.walks.guide = {position:[20.5,6,21.15],path:[],retryAt:0};
+  sim.load(save);
+
+  expect(sim.snapshot().colonists[0]!.position).not.toEqual([20.5,6,20.1]);
+  expect(sim.merchantPosition('guide')).not.toEqual([20.5,6,21.15]);
+  expect(sim.snapshot().chests[0]!.id).toBe(placed.id);
+  expect(sim.blocksVoxel(20,6,20)).toBe(true);
+});
+
 describe('automatically designated storage shelves',()=>{
   it('hauls the three remaining dedicated milk spaces before five ordinary shelf spaces',()=>{
     const {sim}=setup();

@@ -1,0 +1,1776 @@
+{
+  "importSettings": {
+    "defaultSceneIndex": 0,
+    "diagnostics": {
+      "matrixTrsCoexistNodes": [],
+      "nodeNames": [
+        "blueberryPie",
+        "bread",
+        "friedEgg",
+        "pancake",
+        "pasta",
+        "perfectBreakfast",
+        "pizza",
+        "salad",
+        "cloth",
+        "pigIron",
+        "plank",
+        "silver",
+        "steel",
+        "stone",
+        "stoneBrick",
+        "wood",
+        "egg",
+        "milk",
+        "oil",
+        "hammer",
+        "axe",
+        "pickaxe",
+        "medicine",
+        "components"
+      ],
+      "unsupportedExtensions": []
+    }
+  },
+  "importer": "gltf",
+  "kind": "external-asset-package",
+  "schemaVersion": 1,
+  "source": "held-items.glb",
+  "sourceOverrideDescriptors": [
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:blueberryPie"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:bread"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:friedEgg"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:pancake"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:pasta"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:perfectBreakfast"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:pizza"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:salad"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:cloth"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:pigIron"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:plank"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:silver"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:steel"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:stone"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:stoneBrick"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:wood"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:egg"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:milk"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:oil"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:hammer"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:axe"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:pickaxe"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:medicine"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:components"
+    }
+  ],
+  "sourceOverrides": {
+    "mesh:axe": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0c77e9e6ea",
+          "slotName": "edge",
+          "sourceKey": "material:edge"
+        },
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0a781c0672",
+          "slotName": "grip",
+          "sourceKey": "material:grip"
+        },
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0ba0dc973e",
+          "slotName": "steel",
+          "sourceKey": "material:steel"
+        },
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b09d4448962",
+          "slotName": "wood",
+          "sourceKey": "material:wood"
+        }
+      ]
+    },
+    "mesh:blueberryPie": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5af6a075fecb",
+          "slotName": "blueberryPie-paper",
+          "sourceKey": "material:blueberryPie-paper"
+        }
+      ]
+    },
+    "mesh:bread": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5af71f498c97",
+          "slotName": "bread-paper",
+          "sourceKey": "material:bread-paper"
+        }
+      ]
+    },
+    "mesh:cloth": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5afe7521750f",
+          "slotName": "cloth-paper",
+          "sourceKey": "material:cloth-paper"
+        }
+      ]
+    },
+    "mesh:components": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0fd1c2941e",
+          "slotName": "gear",
+          "sourceKey": "material:gear"
+        },
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0ba0dc973e",
+          "slotName": "steel",
+          "sourceKey": "material:steel"
+        }
+      ]
+    },
+    "mesh:egg": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b06b0090c21",
+          "slotName": "egg-paper",
+          "sourceKey": "material:egg-paper"
+        }
+      ]
+    },
+    "mesh:friedEgg": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5af861589946",
+          "slotName": "friedEgg-paper",
+          "sourceKey": "material:friedEgg-paper"
+        }
+      ]
+    },
+    "mesh:hammer": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0c77e9e6ea",
+          "slotName": "edge",
+          "sourceKey": "material:edge"
+        },
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0a781c0672",
+          "slotName": "grip",
+          "sourceKey": "material:grip"
+        },
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0ba0dc973e",
+          "slotName": "steel",
+          "sourceKey": "material:steel"
+        },
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b09d4448962",
+          "slotName": "wood",
+          "sourceKey": "material:wood"
+        }
+      ]
+    },
+    "mesh:medicine": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0d45f40ac5",
+          "slotName": "case",
+          "sourceKey": "material:case"
+        },
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0ee5f8194e",
+          "slotName": "cross",
+          "sourceKey": "material:cross"
+        },
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0a781c0672",
+          "slotName": "grip",
+          "sourceKey": "material:grip"
+        }
+      ]
+    },
+    "mesh:milk": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b07b9b8d75c",
+          "slotName": "milk-paper",
+          "sourceKey": "material:milk-paper"
+        }
+      ]
+    },
+    "mesh:oil": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b08e2e30d5d",
+          "slotName": "oil-paper",
+          "sourceKey": "material:oil-paper"
+        }
+      ]
+    },
+    "mesh:pancake": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5af9ae737c45",
+          "slotName": "pancake-paper",
+          "sourceKey": "material:pancake-paper"
+        }
+      ]
+    },
+    "mesh:pasta": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5afaf56a5e8a",
+          "slotName": "pasta-paper",
+          "sourceKey": "material:pasta-paper"
+        }
+      ]
+    },
+    "mesh:perfectBreakfast": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5afbc303d17c",
+          "slotName": "perfectBreakfast-paper",
+          "sourceKey": "material:perfectBreakfast-paper"
+        }
+      ]
+    },
+    "mesh:pickaxe": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0c77e9e6ea",
+          "slotName": "edge",
+          "sourceKey": "material:edge"
+        },
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0a781c0672",
+          "slotName": "grip",
+          "sourceKey": "material:grip"
+        },
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0ba0dc973e",
+          "slotName": "steel",
+          "sourceKey": "material:steel"
+        },
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b09d4448962",
+          "slotName": "wood",
+          "sourceKey": "material:wood"
+        }
+      ]
+    },
+    "mesh:pigIron": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5aff38c64ca1",
+          "slotName": "pigIron-paper",
+          "sourceKey": "material:pigIron-paper"
+        }
+      ]
+    },
+    "mesh:pizza": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5afcf56d1afe",
+          "slotName": "pizza-paper",
+          "sourceKey": "material:pizza-paper"
+        }
+      ]
+    },
+    "mesh:plank": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b00613c57d0",
+          "slotName": "plank-paper",
+          "sourceKey": "material:plank-paper"
+        }
+      ]
+    },
+    "mesh:salad": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5afd0a69a785",
+          "slotName": "salad-paper",
+          "sourceKey": "material:salad-paper"
+        }
+      ]
+    },
+    "mesh:silver": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b01d9fb8d53",
+          "slotName": "silver-paper",
+          "sourceKey": "material:silver-paper"
+        }
+      ]
+    },
+    "mesh:steel": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b02dbfe03dc",
+          "slotName": "steel-paper",
+          "sourceKey": "material:steel-paper"
+        }
+      ]
+    },
+    "mesh:stone": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0380af46e9",
+          "slotName": "stone-paper",
+          "sourceKey": "material:stone-paper"
+        }
+      ]
+    },
+    "mesh:stoneBrick": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b04baf1e7fc",
+          "slotName": "stoneBrick-paper",
+          "sourceKey": "material:stoneBrick-paper"
+        }
+      ]
+    },
+    "mesh:wood": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a24999-44bf-7747-8d41-5b0572b99edb",
+          "slotName": "wood-paper",
+          "sourceKey": "material:wood-paper"
+        }
+      ]
+    }
+  },
+  "subAssets": [
+    {
+      "guid": "01a24999-44be-7a1d-a2a9-7e51012331d0",
+      "kind": "mesh",
+      "name": "blueberryPie",
+      "sourceIndex": 0,
+      "sourceKey": "mesh:blueberryPie"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5adf40594f4b",
+      "kind": "mesh",
+      "name": "bread",
+      "sourceIndex": 1,
+      "sourceKey": "mesh:bread"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5ae0ec749200",
+      "kind": "mesh",
+      "name": "friedEgg",
+      "sourceIndex": 2,
+      "sourceKey": "mesh:friedEgg"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5ae1a5b2739d",
+      "kind": "mesh",
+      "name": "pancake",
+      "sourceIndex": 3,
+      "sourceKey": "mesh:pancake"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5ae249802495",
+      "kind": "mesh",
+      "name": "pasta",
+      "sourceIndex": 4,
+      "sourceKey": "mesh:pasta"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5ae3d016e3ed",
+      "kind": "mesh",
+      "name": "perfectBreakfast",
+      "sourceIndex": 5,
+      "sourceKey": "mesh:perfectBreakfast"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5ae45cc86f4b",
+      "kind": "mesh",
+      "name": "pizza",
+      "sourceIndex": 6,
+      "sourceKey": "mesh:pizza"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5ae5a89df7d1",
+      "kind": "mesh",
+      "name": "salad",
+      "sourceIndex": 7,
+      "sourceKey": "mesh:salad"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5ae6746f5aca",
+      "kind": "mesh",
+      "name": "cloth",
+      "sourceIndex": 8,
+      "sourceKey": "mesh:cloth"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5ae767c8c9ff",
+      "kind": "mesh",
+      "name": "pigIron",
+      "sourceIndex": 9,
+      "sourceKey": "mesh:pigIron"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5ae8d31c3462",
+      "kind": "mesh",
+      "name": "plank",
+      "sourceIndex": 10,
+      "sourceKey": "mesh:plank"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5ae97b194c19",
+      "kind": "mesh",
+      "name": "silver",
+      "sourceIndex": 11,
+      "sourceKey": "mesh:silver"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5aea1055a909",
+      "kind": "mesh",
+      "name": "steel",
+      "sourceIndex": 12,
+      "sourceKey": "mesh:steel"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5aeb1773da90",
+      "kind": "mesh",
+      "name": "stone",
+      "sourceIndex": 13,
+      "sourceKey": "mesh:stone"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5aec7d19d43d",
+      "kind": "mesh",
+      "name": "stoneBrick",
+      "sourceIndex": 14,
+      "sourceKey": "mesh:stoneBrick"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5aed96db68ff",
+      "kind": "mesh",
+      "name": "wood",
+      "sourceIndex": 15,
+      "sourceKey": "mesh:wood"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5aee8e90d1da",
+      "kind": "mesh",
+      "name": "egg",
+      "sourceIndex": 16,
+      "sourceKey": "mesh:egg"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5aefc790f374",
+      "kind": "mesh",
+      "name": "milk",
+      "sourceIndex": 17,
+      "sourceKey": "mesh:milk"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5af0678d24b8",
+      "kind": "mesh",
+      "name": "oil",
+      "sourceIndex": 18,
+      "sourceKey": "mesh:oil"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5af1c5b7f24a",
+      "kind": "mesh",
+      "name": "hammer",
+      "sourceIndex": 19,
+      "sourceKey": "mesh:hammer"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5af2e068a163",
+      "kind": "mesh",
+      "name": "axe",
+      "sourceIndex": 20,
+      "sourceKey": "mesh:axe"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5af34add5b4a",
+      "kind": "mesh",
+      "name": "pickaxe",
+      "sourceIndex": 21,
+      "sourceKey": "mesh:pickaxe"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5af4764a11b0",
+      "kind": "mesh",
+      "name": "medicine",
+      "sourceIndex": 22,
+      "sourceKey": "mesh:medicine"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5af50e056821",
+      "kind": "mesh",
+      "name": "components",
+      "sourceIndex": 23,
+      "sourceKey": "mesh:components"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5af6a075fecb",
+      "kind": "material",
+      "name": "blueberryPie-paper",
+      "sourceIndex": 0,
+      "sourceKey": "material:blueberryPie-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5af71f498c97",
+      "kind": "material",
+      "name": "bread-paper",
+      "sourceIndex": 1,
+      "sourceKey": "material:bread-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5af861589946",
+      "kind": "material",
+      "name": "friedEgg-paper",
+      "sourceIndex": 2,
+      "sourceKey": "material:friedEgg-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5af9ae737c45",
+      "kind": "material",
+      "name": "pancake-paper",
+      "sourceIndex": 3,
+      "sourceKey": "material:pancake-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5afaf56a5e8a",
+      "kind": "material",
+      "name": "pasta-paper",
+      "sourceIndex": 4,
+      "sourceKey": "material:pasta-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5afbc303d17c",
+      "kind": "material",
+      "name": "perfectBreakfast-paper",
+      "sourceIndex": 5,
+      "sourceKey": "material:perfectBreakfast-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5afcf56d1afe",
+      "kind": "material",
+      "name": "pizza-paper",
+      "sourceIndex": 6,
+      "sourceKey": "material:pizza-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5afd0a69a785",
+      "kind": "material",
+      "name": "salad-paper",
+      "sourceIndex": 7,
+      "sourceKey": "material:salad-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5afe7521750f",
+      "kind": "material",
+      "name": "cloth-paper",
+      "sourceIndex": 8,
+      "sourceKey": "material:cloth-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5aff38c64ca1",
+      "kind": "material",
+      "name": "pigIron-paper",
+      "sourceIndex": 9,
+      "sourceKey": "material:pigIron-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b00613c57d0",
+      "kind": "material",
+      "name": "plank-paper",
+      "sourceIndex": 10,
+      "sourceKey": "material:plank-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b01d9fb8d53",
+      "kind": "material",
+      "name": "silver-paper",
+      "sourceIndex": 11,
+      "sourceKey": "material:silver-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b02dbfe03dc",
+      "kind": "material",
+      "name": "steel-paper",
+      "sourceIndex": 12,
+      "sourceKey": "material:steel-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b0380af46e9",
+      "kind": "material",
+      "name": "stone-paper",
+      "sourceIndex": 13,
+      "sourceKey": "material:stone-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b04baf1e7fc",
+      "kind": "material",
+      "name": "stoneBrick-paper",
+      "sourceIndex": 14,
+      "sourceKey": "material:stoneBrick-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b0572b99edb",
+      "kind": "material",
+      "name": "wood-paper",
+      "sourceIndex": 15,
+      "sourceKey": "material:wood-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b06b0090c21",
+      "kind": "material",
+      "name": "egg-paper",
+      "sourceIndex": 16,
+      "sourceKey": "material:egg-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b07b9b8d75c",
+      "kind": "material",
+      "name": "milk-paper",
+      "sourceIndex": 17,
+      "sourceKey": "material:milk-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b08e2e30d5d",
+      "kind": "material",
+      "name": "oil-paper",
+      "sourceIndex": 18,
+      "sourceKey": "material:oil-paper"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b09d4448962",
+      "kind": "material",
+      "name": "wood",
+      "sourceIndex": 19,
+      "sourceKey": "material:wood"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b0a781c0672",
+      "kind": "material",
+      "name": "grip",
+      "sourceIndex": 20,
+      "sourceKey": "material:grip"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b0ba0dc973e",
+      "kind": "material",
+      "name": "steel",
+      "sourceIndex": 21,
+      "sourceKey": "material:steel"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b0c77e9e6ea",
+      "kind": "material",
+      "name": "edge",
+      "sourceIndex": 22,
+      "sourceKey": "material:edge"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b0d45f40ac5",
+      "kind": "material",
+      "name": "case",
+      "sourceIndex": 23,
+      "sourceKey": "material:case"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b0ee5f8194e",
+      "kind": "material",
+      "name": "cross",
+      "sourceIndex": 24,
+      "sourceKey": "material:cross"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b0fd1c2941e",
+      "kind": "material",
+      "name": "gear",
+      "sourceIndex": 25,
+      "sourceKey": "material:gear"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b1027d6a73b",
+      "kind": "scene",
+      "sourceIndex": 0,
+      "sourceKey": "scene"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b1115dcd07a",
+      "kind": "texture",
+      "name": "blueberryPie-icon",
+      "sourceIndex": 0,
+      "sourceKey": "texture:blueberryPie-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b12c37b99f4",
+      "kind": "texture",
+      "name": "bread-icon",
+      "sourceIndex": 1,
+      "sourceKey": "texture:bread-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b13be8a00ed",
+      "kind": "texture",
+      "name": "friedEgg-icon",
+      "sourceIndex": 2,
+      "sourceKey": "texture:friedEgg-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b14db49edac",
+      "kind": "texture",
+      "name": "pancake-icon",
+      "sourceIndex": 3,
+      "sourceKey": "texture:pancake-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b151212271b",
+      "kind": "texture",
+      "name": "pasta-icon",
+      "sourceIndex": 4,
+      "sourceKey": "texture:pasta-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b16c5927518",
+      "kind": "texture",
+      "name": "perfectBreakfast-icon",
+      "sourceIndex": 5,
+      "sourceKey": "texture:perfectBreakfast-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b178e015873",
+      "kind": "texture",
+      "name": "pizza-icon",
+      "sourceIndex": 6,
+      "sourceKey": "texture:pizza-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b180686df19",
+      "kind": "texture",
+      "name": "salad-icon",
+      "sourceIndex": 7,
+      "sourceKey": "texture:salad-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b19dfdec8a9",
+      "kind": "texture",
+      "name": "cloth-icon",
+      "sourceIndex": 8,
+      "sourceKey": "texture:cloth-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b1a47c30213",
+      "kind": "texture",
+      "name": "pigIron-icon",
+      "sourceIndex": 9,
+      "sourceKey": "texture:pigIron-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b1b35a68074",
+      "kind": "texture",
+      "name": "plank-icon",
+      "sourceIndex": 10,
+      "sourceKey": "texture:plank-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b1c030a4b29",
+      "kind": "texture",
+      "name": "silver-icon",
+      "sourceIndex": 11,
+      "sourceKey": "texture:silver-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b1de74082be",
+      "kind": "texture",
+      "name": "steel-icon",
+      "sourceIndex": 12,
+      "sourceKey": "texture:steel-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b1e1a76cbfb",
+      "kind": "texture",
+      "name": "stone-icon",
+      "sourceIndex": 13,
+      "sourceKey": "texture:stone-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b1f0bfc6248",
+      "kind": "texture",
+      "name": "stoneBrick-icon",
+      "sourceIndex": 14,
+      "sourceKey": "texture:stoneBrick-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b20f86db430",
+      "kind": "texture",
+      "name": "wood-icon",
+      "sourceIndex": 15,
+      "sourceKey": "texture:wood-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b214eb74a4a",
+      "kind": "texture",
+      "name": "egg-icon",
+      "sourceIndex": 16,
+      "sourceKey": "texture:egg-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b229848af70",
+      "kind": "texture",
+      "name": "milk-icon",
+      "sourceIndex": 17,
+      "sourceKey": "texture:milk-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b23dd397330",
+      "kind": "texture",
+      "name": "oil-icon",
+      "sourceIndex": 18,
+      "sourceKey": "texture:oil-icon"
+    },
+    {
+      "guid": "01a24999-44bf-7747-8d41-5b24ecb1e97d",
+      "kind": "sampler",
+      "sourceIndex": 0,
+      "sourceKey": "sampler"
+    }
+  ]
+}

@@ -69,6 +69,17 @@ export class TreeView {
     }
   }
 
+  private materialFor(id: string): AssetHandle<'material'> {
+    return this.plannedTreeIds.has(id) ? this.chopMaterial : id === this.selectedTreeId ? this.selectedMaterial : this.material;
+  }
+
+  private updateMaterial(entry: Entry, material: AssetHandle<'material'>): boolean {
+    if (entry.material === material) return false;
+    this.world.set(entry.entity, MeshRenderer, { materials: [material] }).unwrap();
+    entry.material = material;
+    return true;
+  }
+
   update(source: VoxelWorld, selectedTreeId: string | null = null, orders: readonly TreeOrder[] = noOrders): boolean {
     if (this.disposed) return false;
     let changed = source !== this.lastSource;
@@ -82,15 +93,25 @@ export class TreeView {
       this.lastOrders = orders;
       if (plansChanged) this.plannedTreeIds = planned;
     }
-    if (!changed && !plansChanged && trees === this.lastTrees && selectedTreeId === this.selectedTreeId) return false;
+    if (!changed && !plansChanged && trees === this.lastTrees) {
+      const previous = this.selectedTreeId;
+      this.selectedTreeId = selectedTreeId && this.entries.has(selectedTreeId) ? selectedTreeId : null;
+      if (this.selectedTreeId === previous) return false;
+      // As the camera pans, only the outgoing and incoming highlight materials change.
+      for (const id of [previous, this.selectedTreeId]) {
+        const entry = id && this.entries.get(id);
+        if (entry && this.updateMaterial(entry, this.materialFor(id))) changed = true;
+      }
+      if (changed) this.revision++;
+      return changed;
+    }
     this.lastTrees = trees;
     const present = new Set(trees.map(tree => tree.id));
     this.selectedTreeId = selectedTreeId && present.has(selectedTreeId) ? selectedTreeId : null;
     for (const id of this.entries.keys()) if (!present.has(id)) { this.remove(id); changed = true; }
     for (const tree of trees) {
       const key = modelKey(tree), signature = `${key}:${tree.x}:${tree.y}:${tree.z}:${tree.rotation}`;
-      const material = this.plannedTreeIds.has(tree.id) ? this.chopMaterial
-        : tree.id === this.selectedTreeId ? this.selectedMaterial : this.material;
+      const material = this.materialFor(tree.id);
       let entry = this.entries.get(tree.id);
       if (entry && entry.model !== key) { this.remove(tree.id); entry = undefined; }
       if (!entry) {
@@ -110,10 +131,7 @@ export class TreeView {
           this.world.set(entry.entity, Transform, transform(tree)).unwrap();
           entry.signature = signature; changed = true;
         }
-        if (entry.material !== material) {
-          this.world.set(entry.entity, MeshRenderer, { materials: [material] }).unwrap();
-          entry.material = material; changed = true;
-        }
+        if (this.updateMaterial(entry, material)) changed = true;
       }
     }
     this.releaseUnusedModels();

@@ -18,7 +18,7 @@ export default async function orePlaythrough(play) {
   opening.zones=opening.zones.filter(z=>z.kind==='stockpile');
   opening.warehouseStacks=[];delete opening.warehouseLayout;
   for(const key of Object.keys(opening.resources))opening.resources[key]=0;
-  opening.resources.wood=24;opening.resources.medicine=12;opening.resources.meal=14;
+  opening.resources.wood=24;opening.resources.medicine=12;opening.resources.bread=14;
   for(const [i,c] of opening.colonists.entries()){
     c.schedule='night';c.hunger=c.rest=c.recreation=100;
     for(const key of Object.keys(c.priorities))c.priorities[key]=key==='construct'||(key==='mine'&&i!==0)||(key==='doctor'&&i===2)?1:0;

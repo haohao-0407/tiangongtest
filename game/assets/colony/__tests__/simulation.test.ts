@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BLOCK, VoxelWorld } from '../../voxel/model.ts';
 import { BUILDING_DEFS, coldEffect, coldSaleValue, premiumCount, ColonySimulation, CROP_KINDS, CROP_SEEDS, DAY_SECONDS, HAMMER, JOB_TYPES, PLAYER_DELIVERY_TARGET, RESOURCE_TYPES, SUPPLY_TYPES, TOOL_KINDS } from '../simulation.ts';
-import type { ColonySnapshot } from '../contracts.ts';
+import { DISH_TYPES, type ColonySnapshot } from '../contracts.ts';
 
 function setup(seed='colony-test') {
   const world = VoxelWorld.deserialize(JSON.stringify({ version: 1, generatorVersion: 1, seed, size: [48,24,48], edits: [] }));
@@ -58,6 +58,48 @@ describe('peaceful colony and fixed-step persistence',()=>{
     }
     sim.load(sim.serialize());
     expect(sim.snapshot().warehouseStacks).toEqual(initial.warehouseStacks);
+  });
+  it('replaces generic food in an old save without losing or duplicating stored stock',()=>{
+    const {sim}=setup();
+    const save=raw(sim);
+    const shelf=save.buildings.find((building: {kind:string})=>building.kind==='shelf');
+    const chest=save.buildings.find((building: {kind:string})=>building.kind==='chest');
+    const storage={x:shelf.x,z:shelf.z,shelfId:shelf.id};
+    save.resources.food=7;
+    save.resources.meal=6;
+    save.resources.cabbage=4;
+    save.resources.bread=2;
+    save.warehouseStacks=[
+      {...storage,slot:0,resource:'food',count:7,premium:{day:1,count:2}},
+      {...storage,slot:2,resource:'cloth',count:3},
+      {...storage,slot:4,resource:'meal',count:5},
+      {...storage,slot:8,resource:'cabbage',count:4},
+      {...storage,slot:12,resource:'bread',count:2},
+    ];
+    chest.storageClass='food';
+    chest.storage[0]={resource:'meal',count:1};
+    save.colonists[0].bag[8]={resource:'food',count:5,premium:{day:1,count:1}};
+    save.colonists[0].personal={kind:'eat',elapsed:1,duration:4,reserved:{meal:1},quality:{meal:{premium:{day:1,count:1}}}};
+    save.items.push({...save.items[0],id:'old-dinner',resource:'meal',amount:2,playerOnly:true,reservedBy:null});
+    save.events[0].text='生食和熟食已经入库';
+
+    sim.load(save);
+    const restored=sim.snapshot();
+    expect(restored.resources).toMatchObject({cabbage:11,bread:8});
+    expect(restored.resources).not.toHaveProperty('food');
+    expect(restored.resources).not.toHaveProperty('meal');
+    expect(restored.colonists[0]?.bag[8]).toEqual({resource:'cabbage',count:5,premium:{day:1,count:1}});
+    expect(raw(sim).colonists[0].personal).toMatchObject({reserved:{bread:1},quality:{bread:{premium:{day:1,count:1}}}});
+    expect(restored.items.find(item=>item.id==='old-dinner')).toMatchObject({resource:'bread',amount:2});
+    expect(restored.events[0]?.text).toBe('白菜和面包已经入库');
+    const stock=[...restored.warehouseStacks,...restored.chests.find(box=>box.id===chest.id)!.slots];
+    expect(stock.reduce((total, slot)=>total+(slot?.resource==='cabbage'?slot.count:0),0)).toBe(11);
+    expect(stock.reduce((total, slot)=>total+(slot?.resource==='bread'?slot.count:0),0)).toBe(8);
+    expect(stock.reduce((total, slot)=>total+(slot?.resource==='cabbage'?premiumCount(slot,1):0),0)).toBe(2);
+    expect(restored.warehouseStacks).toContainEqual({...storage,slot:2,resource:'cloth',count:3});
+    const migrated=sim.serialize();
+    sim.load(migrated);
+    expect(sim.serialize()).toEqual(migrated);
   });
   it('supplies ten samples per new item and preserves stock and transfers on later loads', () => {
     const { sim, world } = setup();
@@ -426,10 +468,21 @@ expect(finished.playerBag[TOOL_KINDS.length]).toEqual({ resource: 'steel', count
 });
 
 describe('resident needs and civilian production',()=>{
-  it('hungry residents walk to food and consume exactly one reserved meal',()=>{
+  it('hungry residents walk to the table and consume exactly one loaf of bread',()=>{
     const{sim}=setup();for(const c of sim.snapshot().colonists)for(const j of JOB_TYPES)sim.command({action:'priority',colonistId:c.id,job:j,value:0});
-    const data=raw(sim);data.colonists[0].hunger=10;sim.load(data);const meals=sim.snapshot().resources.meal;
-    run(sim,25);const s=sim.snapshot();expect(s.colonists[0]!.hunger).toBeGreaterThan(65);expect(s.resources.meal).toBe(meals-1);
+    const data=raw(sim);data.colonists[0].hunger=10;sim.load(data);const bread=sim.snapshot().resources.bread;
+    run(sim,25);const s=sim.snapshot();expect(s.colonists[0]!.hunger).toBeGreaterThan(65);expect(s.resources.bread).toBe(bread-1);
+  });
+  it('feeds hungry residents a named crop when there are no dishes',()=>{
+    const{sim}=setup();
+    const data=raw(sim);
+    for (const dish of DISH_TYPES) data.resources[dish]=0;
+    data.colonists[0].hunger=20;
+    sim.load(data);
+    run(sim,25);
+    const s=sim.snapshot();
+    expect(s.colonists[0]!.hunger).toBeGreaterThan(50);
+    expect(s.resources.cabbage).toBe(data.resources.cabbage-1);
   });
   it('falls back to a reachable stockpile when the dining table is enclosed',()=>{
     const{sim}=setup();onlyJob(sim,'construct');
@@ -444,13 +497,13 @@ describe('resident needs and civilian production',()=>{
     }
     run(sim,65);expect(sim.snapshot().buildings.filter(b=>b.kind==='wall'&&b.complete)).toHaveLength(4);
     for(const c of sim.snapshot().colonists)for(const j of JOB_TYPES)sim.command({action:'priority',colonistId:c.id,job:j,value:0});
-    const before=sim.snapshot().resources.meal;run(sim,500);
-    expect(sim.snapshot().colonists.every(c=>c.hunger>10)).toBe(true);expect(sim.snapshot().resources.meal).toBeLessThan(before);
+    const before=sim.snapshot().resources.bread;run(sim,500);
+    expect(sim.snapshot().colonists.every(c=>c.hunger>10)).toBe(true);expect(sim.snapshot().resources.bread).toBeLessThan(before);
   });
   it('medical rest can be interrupted to eat rather than starving beside available food',()=>{
     const{sim}=setup();for(const c of sim.snapshot().colonists)sim.command({action:'priority',colonistId:c.id,job:'doctor',value:0});
     run(sim,700);const s=sim.snapshot();expect(s.colonists.some(c=>c.disease>15)).toBe(true);
-    expect(s.colonists.every(c=>c.hunger>5)).toBe(true);expect(s.resources.food+s.resources.meal).toBeGreaterThan(0);
+    expect(s.colonists.every(c=>c.hunger>5)).toBe(true);expect(s.resources.cabbage+s.resources.bread).toBeGreaterThan(0);
   });
   it('beds improve rest more than sleeping on the ground',()=>{
     const{sim,world}=setup(),data=raw(sim);data.time=DAY_SECONDS*23/24;
@@ -616,11 +669,10 @@ describe('resident needs and civilian production',()=>{
     restored.load(sim.serialize());
     expect(restored.snapshot()).toEqual(upgraded);
   });
-  it('collects explicit recipe ingredients and cooks one order without using legacy raw food', () => {
+  it('collects each named ingredient to cook one recipe order', () => {
     const { sim } = setup();
     onlyJob(sim, 'cook');
     const saved = raw(sim);
-    saved.resources.food = 0;
     saved.resources.leek = 0;
     sim.load(saved);
     const order = sim.command({ action: 'craft', recipe: 'salad' });
@@ -716,10 +768,10 @@ describe('resident needs and civilian production',()=>{
       reserved: { food: 2 }, label: '烹饪熟食', phase: 'work', amount: 0, destination: null});
     sim.load(save);
     expect(raw(sim).bills).toBeUndefined();
-    expect(sim.snapshot().resources.food).toBe(save.resources.food + 2);
+    expect(sim.snapshot().resources.cabbage).toBe(save.resources.cabbage + 2);
     expect(sim.snapshot().colonists[0]?.jobId).toBeNull();
     sim.load(sim.serialize());
-    expect(sim.snapshot().resources.food).toBe(save.resources.food + 2);
+    expect(sim.snapshot().resources.cabbage).toBe(save.resources.cabbage + 2);
     expect(sim.snapshot().jobs.some(job => job.type === 'cook' || job.type === 'craft')).toBe(false);
   });
   it('doctors reserve medicine and treat disease at the patient location',()=>{
@@ -900,7 +952,7 @@ describe('research, shelter, electricity and colony events',()=>{
     sim.load(data);const room=sim.snapshot().rooms[0]!;expect(room.enclosed).toBe(true);expect(room.cells).toHaveLength(9);expect(room.comfort).toBeGreaterThan(0);
   });
   it('solar generation charges batteries, powers cold storage without food spoilage',()=>{
-    const{sim}=setup(),data=raw(sim);data.time=DAY_SECONDS/2;data.resources.food=500;data.resources.meal=500;
+    const{sim}=setup(),data=raw(sim);data.time=DAY_SECONDS/2;data.resources.cabbage=500;data.resources.bread=500;
     for(const[kind,x]of[['solar',33],['battery',34],['cooler',35]]as const)data.buildings.push({id:`power-${kind}`,kind,x,y:6,z:30,complete:true,progress:1,reserved:{},powered:false,comfort:0,roomId:null});
     data.research.completed=['electricity','refrigeration'];data.research.progress={electricity:110,refrigeration:130};data.colonists.forEach((c:any)=>JOB_TYPES.forEach(j=>c.priorities[j]=0));data.jobs=[];sim.load(data);
     const normal=setup().sim,unpowered=raw(sim);unpowered.buildings=unpowered.buildings.filter((b:any)=>!['solar','battery','cooler'].includes(b.kind));normal.load(unpowered);
@@ -945,7 +997,7 @@ describe('research, shelter, electricity and colony events',()=>{
     const {sim}=setup(), save=raw(sim);
     save.items.push({...save.items[0],id:'old-food',resource:'meal',amount:6,age:270,playerOnly:true,reservedBy:null});
     sim.load(save);sim.tick(.25);
-    expect(sim.snapshot().items.find(i=>i.id==='old-food')?.amount).toBe(6);
+    expect(sim.snapshot().items.find(i=>i.id==='old-food')).toMatchObject({resource:'bread',amount:6});
   });
   it('discards legacy caravans while keeping the colony resources, cargo and other events', () => {
     const { sim } = setup();
