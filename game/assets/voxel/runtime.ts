@@ -14,6 +14,7 @@ import {
 } from '@forgeax/engine/render';
 import { Name, PROPAGATE_TRANSFORMS_SYSTEM, Transform } from '@forgeax/engine/scene';
 import { skinningPlugin } from '@forgeax/engine/skinning';
+import { play as playSound, playThrottled, unlockAudio } from '../audio/sound.ts';
 import { RenderQueue, type AssetHandle } from '@forgeax/engine/types';
 import { assetGuid, guidText, PACKAGE_IDS, SUN_OUTGOING_DIRECTION } from '../shared/asset-refs.ts';
 import { SceneAssets } from '../shared/scene-assets.ts';
@@ -558,6 +559,16 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       };
       const execute = (command: ColonyCommand) => {
         const result = colony.command(command); status = result.message; colonyState = colony.snapshot(); refreshState = true;
+        // 音效：命令成功/失败按动作分支，失败统一走 error 音
+        if (!result.ok) playThrottled('ui_error', 600, { volume: 0.45 });
+        else if (command.action === 'build' || command.action === 'place-chest') playSound('ui_build_place', { volume: 0.55 });
+        else if (command.action === 'toggleDoor') {
+          const door = colonyState.buildings.find(b => b.id === command.id);
+          playSound(door?.doorOpen ? 'sfx_door_open' : 'sfx_door_close', { volume: 0.5 });
+        }
+        else if (command.action === 'guide-trade') playSound('ui_shop_buy', { volume: 0.5 });
+        else if (command.action === 'designate' && command.kind === 'harvest') playThrottled('sfx_harvest_crop', 250, { volume: 0.5 });
+        else if (command.action === 'clear') playSound('sfx_demolish', { volume: 0.45 });
         if (result.ok && (command.action === 'herdAnimal' || command.action === 'cancel')) animalView.animate(colony, true);
         if (result.ok && (command.action === 'build' || command.action === 'place-chest' ||
           command.action === 'designate' && command.kind === 'pasture')) animalView.animate(colony, true, world.getResource(Time).elapsed);
@@ -1480,6 +1491,8 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
               } else {
                 const target = `${terrainHit.cell.join(',')}:${terrainHit.block}`;
                 if (playerExcavation?.target!==target) playerExcavation={target,seconds:0};
+                // 挖掘音：铁矿用更脆的那条，石头和土用闷响。350ms 一次，和挥镐节奏对齐
+                playThrottled(terrainHit.block === BLOCK.SteelOre ? 'sfx_mine_iron' : 'sfx_mine_stone', 350, { volume: 0.55 });
                 playerExcavation.seconds+=Math.min(world.getResource(Time).delta,.1);
                 if (playerExcavation.seconds>=terrainRule.seconds) {
                   const result=colony.playerHarvestTerrain(terrainHit.cell,terrainHit.block,playerPosition);
@@ -1555,6 +1568,8 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
                 const chopDt = Math.min(world.getResource(Time).delta, 0.1);
                 const hasAxe = held === AXE;
                 const seconds = hasAxe ? PLAYER_CHOP_SECONDS_AXE : PLAYER_CHOP_SECONDS;
+                // 砍树音：每 380ms 响一下，和挥动节奏对齐。斧头音高略低一点
+                playThrottled('sfx_chop_wood', 380, { volume: 0.6, rate: hasAxe ? 0.92 : 1 });
                 const chip = colony.playerChipTree(treeId, (CHOP_WORK / seconds) * chopDt);
                 const spent = (hasAxe ? PLAYER_CHOP_STAMINA_AXE : PLAYER_CHOP_STAMINA) * (chopDt / seconds);
                 vitals.stamina = Math.max(0, vitals.stamina - spent);

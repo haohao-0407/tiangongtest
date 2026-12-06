@@ -1,4 +1,5 @@
 import { installRailMotion } from './rail-motion.ts';
+import { play as playSound, unlockAudio } from '../audio/sound.ts';
 import { installPanelMotion } from './panel-motion.ts';
 import { installOpeningMotion, revealWorld } from './opening-motion.ts';
 import { STOCK_NAMES, pastureUsed } from '../colony/pasture.ts';
@@ -86,6 +87,8 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   if (!mounted.ok) throw mounted.error;
   const ui = mounted.value, shadow = ui.host.shadowRoot!, port = host.presentationPort ?? host.port;
   const doc = host.uiRoot.ownerDocument, win = doc.defaultView!;
+  // 浏览器要求用户先交互才允许出声，第一次按下指针就解锁音频上下文
+  win.addEventListener('pointerdown', () => unlockAudio(), { once: true, capture: true });
   const itemImages = new Map<string, string>();
   let buildAtlasUrl: string;
   try {
@@ -153,6 +156,8 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   let lastGoalsStamp = '';
   let pendingSave: SaveIntent | null = null, queuedSave: SaveIntent | null = null;
   let lastSaveTime = -Infinity, lastSavedSim = 0, lastSavedStamp = '', latestStamp = '', savingStamp = '', savingSim = 0;
+  /** 上一帧已完工的建筑 ID，用于检测「刚盖好」，首次为 null 不播 */
+  let completedBaseline: Set<string> | null = null;
   let lastSelectedFromWorld: string | null = null, lastSelectedBuilding: string | null = null, pendingLoadAt = 0;
   const send = (action: string, data: Record<string, unknown> = {}) => port?.postMessage({ type: 'voxel:command', action, ...data });
   const intro = get('game-intro'), introGo = get<HTMLButtonElement>('intro-go');
@@ -546,12 +551,16 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     get('settings').hidden = !open; syncTerrainControls(); syncHover();
   };
   const openPanel = (next: string, toggle = true) => {
+    const wasOpen = !!panel;
     closeCropPicker(false);
     endWorkspaceDrag();
     cancelInventoryDrag?.();
     if (mapToolSession) chooseTool('inspect');
     if (!get('inspector').hidden && (next !== 'warehouse' || !selectedResident)) clearSelection();
     hideSidePanels(); panel = toggle && panel === next ? '' : next;
+    // 面板开合音：只在状态真的变化时响，避免同屏多次调用刷屏
+    if (panel && !wasOpen) playSound('ui_panel_open', { volume: 0.5 });
+    else if (!panel && wasOpen) playSound('ui_panel_close', { volume: 0.5 });
     get('panel-content').scrollTop = 0;
     if (next === 'sandbox' && panel) chooseTool('sandbox:build');
     workspace.dataset.panel = panel;
@@ -560,6 +569,8 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     lastPanelStamp = ''; renderPanel(true); placeWorkspace(); syncTerrainControls(); syncHover();
   };
   const startMapTool = (menu: MapToolMenu, tool: string) => {
+    unlockAudio();
+    playSound('ui_click');
     const scrollTop = get('panel-content').scrollTop;
     openPanel('', false);
     mapToolSession = { menu, scrollTop };
@@ -2172,6 +2183,17 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     get('world-size').textContent = state.worldSize ? `当前地图 ${state.worldSize[0]} × ${state.worldSize[2]} 格 · 新地图默认 250 × 250` : '新地图默认 250 × 250 格';
     const c = state.colony;
     if (c && cropPicker.open) syncCropPicker(c);
+    // 建造完成音：对比上一帧的完工建筑集合，多出来的就是刚盖好的
+    if (c) {
+      const done = new Set(c.buildings.filter(b => b.complete).map(b => b.id));
+      // 首次进入不播，避免一进游戏就把已有建筑全响一遍
+      if (completedBaseline) {
+        for (const id of done) {
+          if (!completedBaseline.has(id)) { playSound('sfx_build_complete', { volume: 0.5 }); break; }
+        }
+      }
+      completedBaseline = done;
+    }
     latestStamp = JSON.stringify([state.seed, state.revision, state.edits, state.manualCropEdits, c && [c.speed, c.buildings.map(b => [b.id, b.complete, b.phase, b.rotation, b.doorOpen,b.miningOrder,b.mining?.remaining]), c.terrainPlans?.map(p => [p.id, p.target, p.cells.length, p.state]), c.zones, c.research.active, c.playerBag, c.bagSelected, c.chests, c.colonists.map(p => [p.id, p.priorities, p.schedule, p.bag,p.bagSelected]),c.jobs.filter(j => j.type === 'demolish' || j.recipe).map(j => [j.id, j.craftPhase]),c.controlledColonistId,state.player&&[state.player.x,state.player.y,state.player.z].map(n=>Math.round(n*10)),warehouseDeliveries(c)]]);
     if (c?.finale) latestStamp+=`/晚会/${c.finale.phase}/${Math.floor(c.finale.elapsed/3)}`;
     if (c) latestStamp+=JSON.stringify([c.resources,c.warehouseStacks,c.jobs.filter(j=>j.guideSale),c.specialistMarket.flags]);
