@@ -96,8 +96,12 @@ export function residentMap(shell:HTMLElement){
       }
       cursor.hidden=!tenant || !pointer;
       const projection=camera.overhead?null:mapProjection(camera.eye,camera.target,width/height,tan);
-      for(const [id,marker] of markers)if(!flags[id]){marker.remove();markers.delete(id);}
-      for(const [id,pos] of Object.entries(flags) as [MerchantId,Position][]){
+      // 向导是常驻 NPC，他的住所旗子一直挂在大世界里挡视线，不显示。
+      // 专家旗子保留 —— 他们只在特定日子才来，旗子是找人的提示。
+      const shown=Object.entries(flags).filter(([id])=>id!=='guide') as [MerchantId,Position][];
+      const shownIds=new Set(shown.map(([id])=>id));
+      for(const [id,marker] of markers)if(!shownIds.has(id)){marker.remove();markers.delete(id);}
+      for(const [id,pos] of shown){
         let marker=markers.get(id);
         if(!marker){marker=flag(id,'');marker.dataset.homeFlag=id;layer.append(marker);markers.set(id,marker);}
         marker.textContent=name(id)+' · '+address(c,id);
