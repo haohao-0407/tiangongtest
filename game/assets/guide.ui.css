@@ -86,8 +86,15 @@
 .opt-row input[type="checkbox"]{width:12px;height:12px;margin:0;cursor:pointer}
 .opt-row span{flex:1}
 .opt-row.opt-slider{gap:10px;cursor:default}
-.opt-row input[type="range"]{flex:1;height:3px;margin:0;cursor:pointer}
-.opt-row #opt-sensitivity-value{flex:none;min-width:34px;text-align:right;color:#000;font-size:10px}
+/* 滑条行：标签和数值固定宽度，两条滑轨的起止位置才能一致 */
+.opt-row.opt-slider > span:first-child{flex:none;width:64px}
+.opt-row.opt-slider > span:last-child{flex:none;width:38px;text-align:right;color:#000;font-size:10px;font-variant-numeric:tabular-nums}
+/*
+ * height 必须够高，否则 WebKit 会把原生滑块裁切掉一部分，
+ * 看起来就拉不到两端。16px 给滑块留出完整高度，轨道仍是细线。
+ */
+.opt-row input[type="range"]{flex:1 1 auto;min-width:0;height:16px;margin:0;padding:0;cursor:pointer}
+.opt-row #opt-sensitivity-value{flex:none;min-width:38px;text-align:right;color:#000;font-size:10px}
 .options-card #options-back{margin-top:12px}
 
 /* 仓库格子面板：照 Unity 那边搬的，搜索 + 升降序 + 分类 + 七列网格。 */
