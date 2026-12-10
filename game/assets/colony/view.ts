@@ -18,9 +18,10 @@ import { WALL_HEIGHT } from '../voxel/pcg/rules.ts';
 import { BUILDING_DEFS, STORAGE_QUARTERS, buildingItemKind, isToolKind, type BuildingKind, type BuildingView, type CropKind, type PlayerInventorySlot, type StoredStack } from './contracts.ts';
 import { buildingDimensions, CARDINALS, isRoomDoor, isRoomStructure, WALL_THICKNESS, wallSpans } from './buildings.ts';
 import { StructureMeshes } from './structure-mesh.ts';
+import { RoomFloorView } from './room-floor-view.ts';
 import { cardLayers, isWarehouseCard, packageSize, warehouseSlotContents } from './warehouse.ts';
 import { PLAZA_LAYERS, plazaPoint, smooth } from './plaza.ts';
-import type { FinaleView, MerchantHousing, MerchantId, ZoneView } from './contracts.ts';
+import type { FinaleView, MerchantHousing, MerchantId, RoomFloorPlan, ZoneView } from './contracts.ts';
 import { PointLight } from '@forgeax/engine/render';
 
 type V3=[number,number,number];
@@ -39,6 +40,7 @@ type RenderPawn={id:string;name:string;position:V3;health:number;facing?:number;
 type RenderBuilding={id:string;kind:string;x:number;y:number;z:number;w?:number;d?:number;h?:number;rotation?:number;connections?:number;doorOpen?:boolean;complete:boolean;progress:number;powered?:boolean;phase?:string;previousBoundary?:BuildingView['previousBoundary'];pendingDemolition?:true};
 export type ColonyRenderState={
   merchants?: readonly MerchantHousing[];
+  roomFloor?: RoomFloorPlan;
   colonists:RenderPawn[]; buildings:RenderBuilding[]; finale?:FinaleView;
   zones:(Pick<ZoneView,'id'|'kind'|'y'|'anchorHeight'> & Footprint)[];
   crops:{id?:string;x:number;y:number;z:number;growth:number;kind?:CropKind;planted?:boolean}[];
@@ -85,6 +87,7 @@ export class ColonyView {
   private readonly itemBounds = new Map<AssetHandle<'mesh'>, { center: V3; size: number }>();
   private readonly residentItems = new Map<string, HeldItem>();
   private readonly structureMeshes:StructureMeshes;
+  readonly roomFloor: RoomFloorView;
   private clouds?: { seed:string; meshes:AssetHandle<'mesh'>[] };
   private materials=new Map<string,AssetHandle<'material'>>();
   private groups=new Map<string,{signature:string;entities:EntityHandle[];transforms:number[][]}>();
@@ -99,6 +102,7 @@ export class ColonyView {
     private readonly windowedWalls:ReadonlyMap<string,WallPanel[]>, terrainMaterial:AssetHandle<'material'>){
     this.cube=assets.create(createBoxGeometry(1,1,1).unwrap()).unwrap();
     this.structureMeshes=new StructureMeshes(assets);
+    this.roomFloor=new RoomFloorView(world,assets,terrainMaterial);
     const dirt = buildChunkMesh({ width: 1, height: 1, depth: 1,
       get: (x, y, z) => x === 0 && y === 0 && z === 0 ? BLOCK.Dirt : BLOCK.Air,
     }, { x: 0, y: 0, z: 0 })!;
@@ -561,6 +565,7 @@ export class ColonyView {
 
   update(state:ColonyRenderState,time:number){
     const active=new Set<string>();
+    this.roomFloor.update(this.terrain(), state.roomFloor, state.buildings);
     this.cast = state;
     if (!state.finale && !state.hideClouds) this.renderClouds(time, active);
     for (const [id,lights] of this.plazaLights) if (!state.buildings.some(b=>b.id===id && b.complete)) {
@@ -731,6 +736,7 @@ export class ColonyView {
     for (const material of this.materials.values()) this.assets.release(material).unwrap();
     this.materials.clear();
     this.structureMeshes.dispose();
+    this.roomFloor.dispose();
     this.assets.release(this.cube).unwrap();
     this.assets.release(this.dirt.mesh).unwrap();
     for(const mesh of this.clouds?.meshes??[]) this.assets.release(mesh).unwrap();

@@ -449,10 +449,17 @@ describe('door state owns collision, routing and shelter',()=>{
   it('updates enclosure immediately on open, close and complete demolition',()=>{
     const{sim}=setup(),walls:BuildingView[]=[];for(let z=20;z<=24;z++)for(let x=20;x<=24;x++)if(x===20||x===24||z===20||z===24)walls.push(fixture(x===22&&z===24?'door':'wall',x,z));install(sim,...walls);
     const door=walls.find(b=>b.kind==='door')!;expect(sim.snapshot().rooms).toHaveLength(1);
+    const floor = sim.roomFloor;
+    expect(floor.cells).toEqual(sim.snapshot().rooms[0]!.cells);
+    expect(sim.snapshot().buildings.some(b=>b.kind==='floor')).toBe(false);
     sim.command({action:'toggleDoor',id:door.id});expect(sim.snapshot().rooms).toHaveLength(0);
+    expect(sim.roomFloor).toBe(floor);
+    sim.load(sim.serialize());
+    expect(sim.roomFloor.cells).toEqual(floor.cells);
     sim.command({action:'toggleDoor',id:door.id});expect(sim.snapshot().rooms).toHaveLength(1);
     sim.command({action:'demolish',x:door.x,y:door.y+1,z:door.z});expect(sim.snapshot().rooms).toHaveLength(1);
     finishDemolition(sim,door.id);expect(sim.snapshot().rooms).toHaveLength(0);
+    expect(sim.roomFloor.cells).toHaveLength(0);
   });
   it('encloses mixed walls, opens a migrated stone door, and restores the room after rebuilding a breach',()=>{
     const {sim}=setup(), enclosure:BuildingView[]=[];

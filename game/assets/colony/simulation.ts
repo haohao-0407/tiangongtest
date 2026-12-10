@@ -30,7 +30,7 @@ import {
   type BuildingKind, type BuildingView, type BuildingRotation, type ColonyCommand, type ColonyEvent,
   type ColonySnapshot, type ColonistView, type CommandResult, type CropView,
   type ItemView, type InventoryItem, type JobType, type JobView, type OrderType, type Position, type Resource,
-  type Resources, type RoomView, type Schedule, type StoredStack, type WarehouseSlot, type ZoneView, type TerrainPlanView,
+  type Resources, type RoomFloorPlan, type RoomView, type Schedule, type StoredStack, type WarehouseSlot, type ZoneView, type TerrainPlanView,
   type ChestView, type InventoryLocation, type PlayerInventorySlot,
 } from './contracts.ts';
 export * from './contracts.ts';
@@ -248,6 +248,8 @@ export class ColonySimulation {
   private worldRevision = -1;
   private navigationDirty = true;
   private rooms: RoomView[] = [];
+  private decorativeFloor: RoomFloorPlan = { cells: [], boundaries: new Set() };
+  get roomFloor(): RoomFloorPlan { return this.decorativeFloor; }
   private camp!:Position;
   private merchantHomes=new Map<MerchantId,MerchantHome>();
   private roomChoices:MerchantHome[]=[];
@@ -3688,10 +3690,9 @@ export class ColonySimulation {
     return {id,cells,enclosed:true,comfort,temperature:this.s.temperature*.4+21*.6,cleanliness:100};
   }
 
-  private updateRooms():void {
-    this.navigationDirty=false;this.rooms=[];this.roomAt.fill(-1);
-    const barriers=new Set(this.s.buildings.filter(buildingSealsRoom).flatMap(b=>this.footprint(b).map(([x,z])=>this.cellKey(x,z))));
-    if(barriers.size<4){for(const b of this.s.buildings){b.roomId=null;b.comfort=0;}this.refreshMerchantHomes();return;}
+  private enclosedCells(barriers:ReadonlySet<number>):[number,number][][] {
+    if(barriers.size<4)return [];
+    const rooms:[number,number][][]=[];
     const visited=new Uint8Array(this.world.width*this.world.depth);
     for(let start=0;start<this.world.width*this.world.depth;start++){
       if(visited[start]||barriers.has(start))continue;
@@ -3699,13 +3700,36 @@ export class ColonySimulation {
       for(let i=0;i<queue.length;i++){
         const cell=queue[i]!,x=cell%this.world.width,z=Math.floor(cell/this.world.width);cells.push([x,z]);
         if(x===0||z===0||x===this.world.width-1||z===this.world.depth-1)touchesEdge=true;
-        for(const[dx,dz]of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx!,nz=z+dz!,next=nx+nz*this.world.width;if(nx<0||nz<0||nx>=this.world.width||nz>=this.world.depth||visited[next]||barriers.has(next))continue;visited[next]=1;queue.push(next);}
+        for(const[dx,dz]of CARDINAL_STEPS){const nx=x+dx,nz=z+dz,next=nx+nz*this.world.width;if(nx<0||nz<0||nx>=this.world.width||nz>=this.world.depth||visited[next]||barriers.has(next))continue;visited[next]=1;queue.push(next);}
       }
       if(touchesEdge||cells.length>120)continue;
-      const id=this.rooms.length;
-      this.rooms.push(this.describeRoom(id,cells));
-      for(const[x,z]of cells)this.roomAt[x+z*this.world.width]=id;
+      rooms.push(cells);
     }
+    return rooms;
+  }
+
+  private updateRooms():void {
+    this.navigationDirty=false;this.roomAt.fill(-1);
+    const barriers = new Set<number>();
+    const boundaries = new Set<number>();
+    for (const building of this.s.buildings) {
+      if (!buildingSealsRoom(building, true)) continue;
+      for (const [x,z] of this.footprint(building)) {
+        const key = this.cellKey(x,z);
+        boundaries.add(key);
+        if (buildingSealsRoom(building)) barriers.add(key);
+      }
+    }
+    const enclosed = this.enclosedCells(barriers);
+    if (boundaries.size !== this.decorativeFloor.boundaries.size || [...boundaries].some(key => !this.decorativeFloor.boundaries.has(key))) {
+      // Door leaves change ventilation, while a fitted floor follows the permanent enclosure.
+      const floorRooms = barriers.size === boundaries.size ? enclosed : this.enclosedCells(boundaries);
+      this.decorativeFloor = { cells: floorRooms.flat(), boundaries };
+    }
+    this.rooms = enclosed.map((cells,id) => {
+      for(const[x,z]of cells)this.roomAt[x+z*this.world.width]=id;
+      return this.describeRoom(id,cells);
+    });
     for(const b of this.s.buildings){const room=this.roomAt[b.x+b.z*this.world.width]??-1;b.roomId=room>=0?room:null;b.comfort=room>=0?this.rooms[room]!.comfort:0;}
     this.refreshMerchantHomes();
   }
@@ -3722,7 +3746,7 @@ export class ColonySimulation {
         if(seen.has(key))continue;
         seen.add(key);
         const wall=this.buildingAt.get(key);
-        if(wall && buildingSealsRoom({...wall,doorOpen:false}))continue;
+        if(wall && buildingSealsRoom(wall,true))continue;
         cells.push([nx,nz]);
       }
     }
@@ -4064,7 +4088,7 @@ export class ColonySimulation {
       const standing = isRoomStructure(b.kind) ? {...view,...structureConnection(b,at)} : view;
       return pendingDemolition ? {...standing,pendingDemolition:true as const} : standing;
     });
-    return {colonists,buildings,zones:this.zones(),crops:this.s.crops,items:this.s.items,
+    return {colonists,buildings,zones:this.zones(),crops:this.s.crops,items:this.s.items,roomFloor:this.roomFloor,
       warehouseStacks:this.s.warehouseStacks,selectedColonistId:this.s.selectedColonistId};
   }
   snapshot():ColonySnapshot {

@@ -436,8 +436,14 @@
   .guide-layout--portrait :is(.guide-heading,.guide-checkout,.guide-orders){grid-column:1/-1}
 }
 
-.market-date{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:6;white-space:nowrap;box-shadow:0 2px 8px #233a2926;color:#344b38;background:#faf7ecf5;font-weight:600}
+.world-clock{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:6px;align-items:center;white-space:nowrap}
+.market-date{box-shadow:0 2px 8px #233a2926;color:#344b38;background:#faf7ecf5;font-weight:600}
 .market-date::after{content:"集市日历";margin-left:8px;padding-left:8px;border-left:1px solid #9ea98d;font-size:10px;color:#627154}
+.clock-speed{display:flex;gap:2px;align-items:center;padding:2px;background:#faf7ecf5;border-radius:7px;box-shadow:0 2px 8px #233a2926}
+.clock-speed button{display:flex;gap:4px;align-items:center;padding:3px 5px;border-radius:5px;color:#344b38;font-weight:600}
+.clock-speed button>span{min-width:13px;padding:0 2px;text-align:center;border:1px solid #85947570;border-radius:3px;font-size:10px;line-height:1.4;color:#526644}
+@media(max-width:700px){.colony-sidebar,.shell[data-view-mode="character"] .vitals{top:52px}}
+@media(max-width:380px){.market-date{padding-inline:5px}.market-date::after{display:none}}
 .workspace[data-panel="calendar"]{--window-width:615px;--window-height:550px;background:#faf7ec}
 .workspace[data-panel="calendar"] #panel-kicker{display:none}
 .market-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}

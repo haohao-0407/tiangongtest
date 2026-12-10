@@ -64,8 +64,8 @@ export function wallSpans(mask:number,rotation:number,thickness:number) {
   if(mask&(mainX?8:4)) span(cross,-.5,-half);
   return spans;
 }
-export function buildingSealsRoom(b: Pick<BuildingView, 'kind' | 'complete' | 'doorOpen'>): boolean {
-  return b.complete && (roomWalls.has(b.kind) || (isSwingDoor(b.kind) && !b.doorOpen) || b.kind === 'autoDoor');
+export function buildingSealsRoom(b: Pick<BuildingView, 'kind' | 'complete' | 'doorOpen'>, includeOpenDoors = false): boolean {
+  return b.complete && (roomWalls.has(b.kind) || (isSwingDoor(b.kind) && (includeOpenDoors || !b.doorOpen)) || b.kind === 'autoDoor');
 }
 
 export type BuildingPart={x:number;y:number;z:number;role:string};

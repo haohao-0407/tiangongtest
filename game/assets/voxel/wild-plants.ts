@@ -37,11 +37,13 @@ export function planWildPlants(width: number, depth: number, random: (x: number,
 }
 
 import { footprintCells, type Footprint } from '../colony/zone-cells.ts';
-export type PlantLandUse = { buildings: readonly Footprint[]; zones: readonly Footprint[]; crops: readonly { x: number; z: number }[] };
+export type PlantLandUse = { buildings: readonly Footprint[]; zones: readonly Footprint[]; crops: readonly { x: number; z: number }[];
+  roomFloorCells?: readonly (readonly [number, number])[] };
 
 export function landFootprintKey(width: number, land: PlantLandUse): string {
   return [...land.buildings, ...land.zones].map(b => [b.x,b.z,b.w,b.d,b.cells?.join('/')].join(',')).join(';') +
-    '|' + land.crops.map(c => c.x + c.z * width).join(',');
+    '|' + land.crops.map(c => c.x + c.z * width).join(',') +
+    '|' + (land.roomFloorCells?.map(([x,z]) => x + z * width).join(',') ?? '');
 }
 
 export function occupiedLandCells(width: number, land: PlantLandUse): Set<number> {
@@ -56,5 +58,6 @@ export function occupiedLandCells(width: number, land: PlantLandUse): Set<number
 
 export function visibleWildPlants(source: VoxelWorld, land: PlantLandUse): WildPlant[] {
   const occupied = occupiedLandCells(source.width, land);
+  for (const [x,z] of land.roomFloorCells ?? []) occupied.add(x + z * source.width);
   return source.getWildPlants().filter(plant => !occupied.has(plant.x + plant.z * source.width) && source.supportsWildPlant(plant));
 }

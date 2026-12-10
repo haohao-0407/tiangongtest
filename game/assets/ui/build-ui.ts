@@ -395,6 +395,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   storageType.hidden = true;
   get('panel-close').before(storageType);
   const workspaceDate = get('date');
+  const clockSpeed = get('clock-speed');
   const workspaceDock = workspaceFrame.querySelector<HTMLElement>('.bottom-dock')!;
   const workspaceDockItems = [...workspaceDock.querySelectorAll<HTMLElement>(':scope > *')];
   type WorkspacePoint = { x: number; y: number };
@@ -1895,7 +1896,11 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     updateMaterials(c);
     get('date').textContent = `第 ${c.day} 天 · ${c.season} · ${clockText(c.hour)}`;
     get('weather').textContent = `${c.weather} · ${Math.round(c.temperature)}°C${c.speed === 0 ? ' · 已暂停' : ''}`;
-    for (const b of shadow.querySelectorAll<HTMLElement>('[data-speed]')) b.classList.toggle('active', Number(b.dataset.speed) === c.speed);
+    for (const b of shadow.querySelectorAll<HTMLElement>('[data-speed]')) {
+      const active = Number(b.dataset.speed) === c.speed;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', String(active));
+    }
     for (const resource of RESOURCE_TYPES) get(`resource-${resource}`).querySelector('b')!.textContent = String(int(c.resources[resource]));
     get('population').textContent = `${c.colonists.length} 人`;
     const stamp = JSON.stringify(c.colonists.map(p => [p.id, p.name, p.task, Math.round(p.mood)]));
@@ -2003,6 +2008,12 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     el.append(symbol, make('span', '', RESOURCE_NAMES[resource]), make('b', '', '—')); get('resources').append(el); }
   for (const b of shadow.querySelectorAll<HTMLElement>('[data-speed]')) b.dataset.testid = `speed-${b.dataset.speed}`;
   for (const b of shadow.querySelectorAll<HTMLElement>('[data-menu]')) b.dataset.testid = `menu-${b.dataset.menu}`;
+  on(clockSpeed, 'keydown', ((event: KeyboardEvent) => {
+    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !/^Digit[1-3]$/.test(event.code)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    clockSpeed.querySelector<HTMLButtonElement>(`[aria-keyshortcuts="${event.code.slice(-1)}"]`)?.click();
+  }) as EventListener);
   on(shadow, 'change', (event) => {
     const field = event.target as HTMLInputElement | HTMLSelectElement | null;
     if (!field) return;
@@ -2190,6 +2201,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       }
     }
     zoneMarquee.setTool(viewMode==='god' && !state.colony?.finale ? state.tool ?? '' : '');
+    clockSpeed.hidden = viewMode !== 'god' || !!state.tool?.startsWith('sandbox:');
     if(state.colony && state.camera)housingMap.update(state.colony,state.camera,state.tool??'');
     if (state.tool) { currentTool = state.tool; showTool(currentTool); }
     if ((state.mapToolReturn ?? 0) !== mapToolReturn) {

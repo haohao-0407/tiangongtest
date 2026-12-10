@@ -306,6 +306,10 @@ export interface GuideSale {
 }
 export interface JobView { guideSale?:GuideSale }
 export interface RoomView {id:number;cells:[number,number][];enclosed:boolean;comfort:number;temperature:number;cleanliness:number}
+export interface RoomFloorPlan {
+  readonly cells: readonly (readonly [number, number])[];
+  readonly boundaries: ReadonlySet<number>;
+}
 export type FinalePhase = 'gathering' | 'show' | 'departing';
 export interface FinaleView {
   buildingId:string; phase:FinalePhase; elapsed:number; arrived:number; guests:number;

@@ -16,7 +16,7 @@ import { Name, PROPAGATE_TRANSFORMS_SYSTEM, Transform } from '@forgeax/engine/sc
 import { skinningPlugin } from '@forgeax/engine/skinning';
 import { play as playSound, playThrottled, unlockAudio } from '../audio/sound.ts';
 import { RenderQueue, type AssetHandle } from '@forgeax/engine/types';
-import { assetGuid, guidText, PACKAGE_IDS, SUN_OUTGOING_DIRECTION } from '../shared/asset-refs.ts';
+import { assetGuid, guidText, PACKAGE_IDS } from '../shared/asset-refs.ts';
 import { SceneAssets } from '../shared/scene-assets.ts';
 import { BLOCK, BLOCKS, VoxelWorld } from './model.ts';
 import { buildChunkMesh } from './mesh.ts';
@@ -48,6 +48,7 @@ import { CropCards } from '../colony/crop-cards.ts';
 import { buildingDimensions, resourceProducer, type BuildingPart } from '../colony/buildings.ts';
 import { DUSK_SECONDS, PAN_SECONDS, FINALE_SECONDS, smooth } from '../colony/plaza.ts';
 import { NEAR_SUN_SHADOW_DISTANCE, stableSunShadowDistance } from './sun-shadow-range.ts';
+import { worldLighting } from './daylight.ts';
 import { raycastBuilding, raycastCrop, buildingProtectingVoxel } from '../colony/interaction.ts';
 
 type Point = [number, number, number];
@@ -389,9 +390,11 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       let shadowDistance = NEAR_SUN_SHADOW_DISTANCE;
       let shadowRevision = 0;
       let sunShadows: 'auto' | 'near' | 'off' = 'auto';
-      const sunEntity = track(world.spawn({ component: Name, data: { value: '午后暖阳' } }, { component: DirectionalLight, data: {
-        direction: SUN_OUTGOING_DIRECTION, color: [1, 0.89, 0.71], intensity: 3.2,
-        castShadow: true, cascadeCount: 2, mapSize: 1536, shadowDistance,
+      let lighting = worldLighting(colonyState.hour);
+      const sunEntity = track(world.spawn({ component: Name, data: { value: '日月主光' } }, { component: DirectionalLight, data: {
+        direction: lighting.sunDirection, color: lighting.sunColor, intensity: lighting.sunIntensity,
+        castShadow: true, cascadeCount: 2, mapSize: 1536, shadowDistance, shadowRadius: 1.65,
+        shadowIntensity: lighting.shadowIntensity,
       } }).unwrap());
       const skyGuid = config.environment ?? guidText(assetGuid(PACKAGE_IDS.environment, 'environment/daylight'));
       const [sky, , plants, animals] = await Promise.all([
@@ -405,15 +408,15 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       WILD_ANIMAL_KINDS.forEach((kind, i) => animalModels.set(kind, animals[i]!));
       colonyView = new ColonyView(world, assets, () => voxels, models, cropCards, pcgView.windowedWalls, terrainMaterial);
       const ambientEntity = track(world.spawn({ component: Name, data: { value: '柔和天光' } }, { component: Skylight, data: {
-        equirect: sky, color: [1, 0.96, 0.86], intensity: 0.85,
+        equirect: sky, color: lighting.skyColor, intensity: lighting.skyIntensity,
       } }).unwrap());
       const backdrop=track(world.spawn({ component: SkyboxBackground, data: { equirect: sky, mode: SKYBOX_MODE_CUBEMAP } }).unwrap());
       let nightSky=false;
       host.setPointerLockAllowed?.(false);
 
       const updateHabitat = (land: Pick<ReturnType<typeof colony.renderState>,'zones'|'buildings'|'crops'>) => {
-        const footprint = landFootprintKey(voxels.width, land);
-        plantView.update(voxels, land, footprint);
+        const plantLand = { ...land, roomFloorCells: colony.roomFloor.cells };
+        plantView.update(voxels, plantLand, landFootprintKey(voxels.width, plantLand));
         animalView.animate(colony, true);
       };
       const updateChunks = () => {
@@ -504,7 +507,8 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           wildPlants: plantView.read(), wildAnimals: animalView.read(), animalPoses: animalView.readPoses(), clouds: colonyView.readClouds(),
           animalGrab: animalGrab ? { id: animalGrab.id, labels: pastureLabels, releaseLanding } : null,
           characters: colonyView.readCharacters(followId), placementPreview: colonyView.readPlacementPreview(),
-          facilityModels: colonyView.readFacilityModels(), cropModels: cropCards.read(),
+          facilityModels: colonyView.readFacilityModels(), cropModels: cropCards.read(), roomFloor: colonyView.roomFloor.read(),
+          lighting: { ...lighting, sky: nightSky ? 'night' : 'day' },
           player: hud.player && { ...hud.player, embedded: blocked(player.x, player.z, player.y), chest: firstChestPosition(),
             nearChest: viewMode === 'character' ? nearChest()?.id ?? null : null,
             nearColonist: viewMode === 'character' ? nearColonist()?.id ?? null : null },
@@ -873,7 +877,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         } catch (error) { status = error instanceof Error ? error.message : '操作失败'; refreshState = true; }
       };
       port?.addEventListener('message', receive); port?.start();
-      updateChunks(); colonyView.update(colonyState,0); colonyView.animateCharacters(0,0,null); publish();
+      updateChunks(); colonyView.update(colony.renderState(),0); colonyView.animateCharacters(0,0,null); publish();
       unregister = host.gameProjection?.registerRead({ id: 'voxel.world', title: '和平殖民地',
         description: '程序化地图、居民需求、资源任务、设施农田、研究电力和相机的只读状态。',
         read: () => read() as unknown as GameProjectionValue,
@@ -984,18 +988,20 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
             publishElapsed = 0; colonyState = colony.snapshot(); refreshState = true;
             if (planningGridVisible) terrainView.update(colonyState.terrainPlans);
             updateHabitat(colonyState);
-            const day = Math.max(0, Math.sin((colonyState.hour-6)/12*Math.PI));
-            const afterSunset=colonyState.hour>=19.5 || colonyState.hour<5.5;
-            const atNight=afterSunset && colonyState.buildings.some(b=>b.kind==='campfirePlaza'&&b.complete);
-            const equirect=atNight ? sceneAssets.get(config.evening, 'equirect') : sky;
-            if (nightSky!==atNight && equirect!==undefined) {
-              nightSky=atNight;
-              world.set(backdrop,SkyboxBackground,{equirect}).unwrap();
-              world.set(ambientEntity,Skylight,{equirect}).unwrap();
+            const next = worldLighting(colonyState.hour);
+            if (next.nightSky !== nightSky) {
+              const equirect = next.nightSky ? sceneAssets.get(config.evening, 'equirect') : sky;
+              if (equirect !== undefined) {
+                nightSky = next.nightSky;
+                world.set(backdrop,SkyboxBackground,{equirect}).unwrap();
+              }
             }
-            const night=finale ? (finale.phase==='gathering'?smooth(finale.elapsed/DUSK_SECONDS):1) : Number(atNight);
-            world.set(sunEntity,DirectionalLight,{intensity:.45+day*2.75,color:[1-.46*night,.89-.23*night,.71+.29*night]}).unwrap();
-            world.set(ambientEntity,Skylight,{intensity:.38+day*.47,color:[1-.32*night,.96-.21*night,.86+.14*night]}).unwrap();
+            if (next.sunIntensity !== lighting.sunIntensity || next.sunDirection.some((v,i) => v !== lighting.sunDirection[i])) {
+              world.set(sunEntity,DirectionalLight,{direction:next.sunDirection,intensity:next.sunIntensity,
+                color:next.sunColor,shadowIntensity:next.shadowIntensity}).unwrap();
+              world.set(ambientEntity,Skylight,{intensity:next.skyIntensity,color:next.skyColor}).unwrap();
+              lighting = next;
+            }
           }
           // 注意：外层不再用 !uiHover 包住整块。
           // 鼠标停在 HUD 上只该屏蔽「鼠标操作」，键盘走照常——
