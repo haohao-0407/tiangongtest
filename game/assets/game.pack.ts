@@ -48,7 +48,6 @@ export default definePack({
   build:()=>ok({'plugin/engine':{kind:'plugin',module:{specifier:'./game.pack.ts',export:'game'},
     config:{
       environment:{$asset:guidText(assetGuid(PACKAGE_IDS.environment,'environment/daylight'))},
-      evening:{$asset:guidText(assetGuid(PACKAGE_IDS.environment,'environment/evening'))},
       plaza:Object.fromEntries(plaza.subAssets.filter(asset=>asset.kind==='mesh').map(asset=>[asset.name,{$asset:asset.guid}])),
       wildPlants:Object.fromEntries(flora.subAssets.filter(asset => asset.kind === 'mesh')
         .map(asset => [asset.name, { $asset:asset.guid }])),

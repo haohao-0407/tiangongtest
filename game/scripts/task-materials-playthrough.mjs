@@ -80,7 +80,7 @@ export default async function checkTaskMaterials(play) {
   await click('menu-production');
   await click('craft-order-pasta');
   await wait(c=>c.jobs.filter(j=>j.recipe==='pasta').length===1);
-  await page.locator('#craft-batch').selectOption('5');
+  for(let i=0;i<4;i++)await page.getByTestId('craft-amount-pasta').press('ArrowRight');
   await click('craft-order-pasta');
   await wait(c=>c.jobs.filter(j=>j.recipe==='pasta').length===2);
   await close();

@@ -161,7 +161,8 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   let state: State | undefined, panel = '', currentTool = 'inspect', selectedResident: string | null = null, selectedBuilding: string | null = null;
   let mapToolSession: { menu: MapToolMenu; scrollTop: number } | null = null, mapToolReturn = 0;
   let planningPanelOpen = false;
-  let craftBatch = 1;
+  const craftBatches = new Map<Resource, number>();
+  let refreshProduction: ((snapshot: ColonySnapshot) => void) | undefined;
   let activeMenu = '';
   let selectedTree: string | null = null, lastSelectedTree: string | null = null;
   // 视角标记挂在 .shell 上（UI 在 Shadow DOM 里，不能用 body）
@@ -195,8 +196,10 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     .extraction-order:not([hidden]){display:grid;gap:6px;margin-top:9px}
     .extraction-label{display:flex;justify-content:space-between;gap:8px}
     .extraction-label output{font-weight:700;font-variant-numeric:tabular-nums}
-    .extraction-order input{width:100%;margin:0;accent-color:#467450;cursor:pointer}
+    .extraction-order input{width:100%;accent-color:#467450}
     .extraction-order button{justify-self:start}
+    .recipe-status{text-overflow:ellipsis}
+    .workspace[data-panel="production"] .panel-content{overflow-anchor:none}
     .material-details ul{list-style:none;padding:0;margin:6px 0 0;display:grid;gap:6px}
     .material-details li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;padding:8px 10px;
       border:1px solid var(--fx-homestead-line);border-radius:8px;background:#fffdf7}
@@ -816,79 +819,115 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     root.append(note('均衡作息兼顾睡眠、工作与娱乐；日班和夜班错峰工作；休养优先恢复需求与健康。'));
   }
   function renderProduction(c: ColonySnapshot, root: HTMLElement) {
-    root.append(note('下单后，村民会从仓储区取料并到工作站制作，成品留在工作站旁等待搬运。'));
-    const batchLabel = make('label', 'schedule-row', '每次安排');
-    const batch = make('select');
-    batch.id = 'craft-batch';
-    for (const quantity of [1, 5, 10, 20]) {
-      const choice = make('option', '', `${quantity} 批`);
-      choice.value = String(quantity);
-      batch.append(choice);
-    }
-    batch.value = String(craftBatch);
-    batchLabel.append(batch);
-    root.append(batchLabel);
-
-    const queue = c.jobs.filter(job => job.recipe);
-    if (queue.length) {
-      root.append(make('h3', 'build-group-title', '制作任务'));
-      const orders = make('div', 'row-list');
-      for (const job of queue) {
-        const recipe = recipeFor(job.recipe)!;
-        const worker = c.colonists.find(resident => resident.id === job.assignedTo);
-        const row = make('div', 'production-row'), main = make('div', 'row-main');
-        row.dataset.testid = `craft-order-${job.id}`;
-        main.append(make('strong', '', `${RESOURCE_NAMES[recipe.output]} × ${recipe.count * (job.craftAmount ?? 1)}`));
-        const progress = job.state === 'blocked' ? job.label : worker ? `${worker.name} · ${worker.task}` : '等待村民';
-        const completed = workPercent(job.progress, job.work);
-        main.append(make('p', '', `${progress} · ${completed}%`));
-        const track = make('div', 'progress-track'), fill = make('span');
-        fill.style.width = `${completed}%`;
-        track.append(fill);
-        main.append(track);
-        const actions = make('div', 'row-actions');
-        actions.append(button('取消', `craft-cancel-${job.id}`, { action: 'cancel', id: job.id }));
-        row.append(main, actions);
-        orders.append(row);
-      }
-      root.append(orders);
-    }
-
-    const stationKinds = new Set(c.buildings.filter(b => b.complete).map(b => b.kind));
+    let stationKinds = new Set(c.buildings.filter(b => b.complete).map(b => b.kind));
+    const updates: Array<() => void> = [];
     for (const [category, title] of [['craft', '加工材料'], ['cook', '料理']] as const) {
       root.append(make('h3', 'build-group-title', title));
       const list = make('div', 'row-list');
       for (const recipe of RECIPES.filter(recipe => recipe.job === category)) {
-        const row = make('div', 'production-row'), main = make('div', 'row-main');
-        row.dataset.testid = `recipe-${recipe.output}`; row.tabIndex = -1;
-        const name = RESOURCE_NAMES[recipe.output];
-        const locked = recipe.requires && !c.research.completed.includes(recipe.requires);
-        const unavailable = !recipe.station || !stationKinds.has(recipe.station);
+        const { output } = recipe;
+        const row = make('div', 'production-row recipe-row'), main = make('div', 'row-main');
+        row.dataset.testid = `recipe-${output}`; row.tabIndex = -1;
+        const name = RESOURCE_NAMES[output];
         const station = recipe.station ? BUILDING_DEFS[recipe.station].name : recipe.plannedStation;
-        const cost = recipeCost(recipe, craftBatch);
-        main.append(make('strong', '', `${name} × ${recipe.count * craftBatch}`));
-        main.append(make('p', '', Object.entries(cost).map(([resource, count]) => `${RESOURCE_NAMES[resource as Resource]} × ${count}`).join(' + ')));
-        const detail = !recipe.station ? `${station} · 设施待加入`
-          : locked ? `${station} · 需研究${RESEARCH_DEFS[recipe.requires!]!.name}`
-          : unavailable ? `${station} · 待完工`
-          : `${station} · ${recipe.work * craftBatch} 工作量`;
-        main.append(make('p', '', detail));
-        const missing = Object.entries(cost).filter(([resource, count]) => c.resources[resource as Resource] < count);
-        if (!unavailable && !locked && missing.length) {
-          main.append(make('p', 'thought bad', `缺少${missing.map(([resource, count]) => `${RESOURCE_NAMES[resource as Resource]} × ${count - c.resources[resource as Resource]}`).join('、')}`));
-        }
-        const makeOrder = button('下单', `craft-order-${recipe.output}`, { action: 'craft', recipe: recipe.output, amount: craftBatch });
-        makeOrder.disabled = unavailable || !!locked;
-        const actions = make('div', 'row-actions');
-        actions.append(makeOrder);
-        row.append(itemIcon(recipe.output, 'wh-icon'), main, actions);
+        const heading = make('strong'), ingredients = make('p'), detail = make('p'), shortage = make('p', 'thought bad');
+        main.append(heading, ingredients, detail, shortage);
+
+        const controls = make('div', 'recipe-controls'), actions = make('div', 'row-actions');
+        const amount = make('input'), value = make('output');
+        amount.type = 'range';
+        amount.id = amount.dataset.testid = `craft-amount-${output}`;
+        amount.setAttribute('aria-label', name + '制作批数');
+        amount.min = '1'; amount.max = '20'; amount.step = '1';
+        amount.value = String(craftBatches.get(output) ?? 1);
+        value.htmlFor.value = amount.id;
+        const order = button('下单', `craft-order-${output}`);
+        let lastPreview = '';
+        const updateQuantity = () => {
+          const batches = amount.valueAsNumber;
+          const locked = recipe.requires && !c.research.completed.includes(recipe.requires);
+          const unavailable = !recipe.station || !stationKinds.has(recipe.station);
+          const preview = [batches, locked, unavailable, ...Object.keys(recipe.cost).map(key => c.resources[key as Resource])].join(',');
+          if (preview === lastPreview) return;
+          lastPreview = preview;
+          amount.disabled = order.disabled = unavailable || !!locked;
+          const cost = recipeCost(recipe, batches);
+          value.value = `${batches} 批`;
+          heading.textContent = `${name} × ${recipe.count * batches}`;
+          ingredients.textContent = Object.entries(cost).map(([resource, count]) => `${RESOURCE_NAMES[resource as Resource]} × ${count}`).join(' + ');
+          detail.textContent = !recipe.station ? `${station} · 设施待加入`
+            : locked ? `${station} · 需研究${RESEARCH_DEFS[recipe.requires!]!.name}`
+            : unavailable ? `${station} · 待完工`
+            : `${station} · ${recipe.work * batches} 工作量`;
+          const missing = Object.entries(cost).filter(([resource, count]) => c.resources[resource as Resource] < count);
+          shortage.hidden = order.disabled || !missing.length;
+          shortage.textContent = shortage.hidden ? '' : '缺少' + missing.map(([resource, count]) =>
+            `${RESOURCE_NAMES[resource as Resource]} × ${count - c.resources[resource as Resource]}`).join('、');
+          order.dataset.command = JSON.stringify({ action: 'craft', recipe: output, amount: batches });
+        };
+        amount.addEventListener('input', () => {
+          craftBatches.set(output, amount.valueAsNumber);
+          updateQuantity();
+        });
+        actions.append(amount, value, order);
+        controls.append(actions);
+
+        // One compact order selector per recipe, independent of queue length.
+        const current = make('div', 'row-actions recipe-job'), status = make('span', 'recipe-status');
+        const select = make('select'), cancel = button('取消', '');
+        select.setAttribute('aria-label', name + '订单');
+        select.dataset.testid = `craft-jobs-${output}`;
+        current.append(select, status, cancel);
+        controls.append(current);
+        const updateOrder = () => {
+          const jobs = c.jobs.filter(job => job.recipe === output);
+          current.hidden = !jobs.length;
+          if (!jobs.length) {
+            delete current.dataset.testid;
+            delete cancel.dataset.testid;
+            return;
+          }
+          const job = jobs.find(j => j.id === select.value) ?? jobs[0]!;
+          select.hidden = jobs.length === 1;
+          if (jobs.length !== select.length || jobs.some((j,i) => select.options[i]?.value !== j.id)) {
+            clear(select);
+            jobs.forEach((entry, index) => {
+              const option = make('option', '', `${index + 1}/${jobs.length}`);
+              option.value = entry.id;
+              select.append(option);
+            });
+            select.value = job.id;
+          }
+          if (current.dataset.testid !== `craft-order-${job.id}`) {
+            current.dataset.testid = `craft-order-${job.id}`;
+            cancel.dataset.testid = `craft-cancel-${job.id}`;
+            cancel.dataset.command = JSON.stringify({ action: 'cancel', id: job.id });
+          }
+          const progress = job.state === 'blocked' ? job.label
+            : !job.assignedTo ? '等待村民' : job.craftPhase === 'pickup' ? '取料中' : `制作中 ${workPercent(job.progress, job.work)}%`;
+          status.classList.toggle('blocked', job.state === 'blocked');
+          const text = `${job.craftAmount ?? 1} 批 · ${progress}`;
+          if (status.textContent !== text) status.textContent = status.title = text;
+        };
+        select.addEventListener('change', updateOrder);
+        updates.push(updateQuantity, updateOrder);
+        row.append(itemIcon(output, 'wh-icon'), main, controls);
         list.append(row);
       }
       root.append(list);
     }
-    const power = c.power;
-    root.append(make('h3', 'build-group-title', '电力与储存'),
-      note(`发电 ${int(power.generation)} W · 需求 ${int(power.demand)} W · 已供 ${int(power.supplied)} W · 电池 ${int(power.stored)} / ${int(power.capacity)} · ${power.coldStorage ? '冷藏运行中' : '冷藏未启用'}`));
+    const summary = note('');
+    root.append(make('h3', 'build-group-title', '电力与储存'), summary);
+    // Keep the same DOM nodes under the pointer while orders and percentages change.
+    refreshProduction = snapshot => {
+      c = snapshot;
+      stationKinds = new Set(c.buildings.filter(b => b.complete).map(b => b.kind));
+      for (const update of updates) update();
+      const power = c.power;
+      const text = `发电 ${int(power.generation)} W · 需求 ${int(power.demand)} W · 已供 ${int(power.supplied)} W · 电池 ${int(power.stored)} / ${int(power.capacity)} · ${power.coldStorage ? '冷藏运行中' : '冷藏未启用'}`;
+      if (summary.textContent !== text) summary.textContent = text;
+    };
+    refreshProduction(c);
   }
   function renderResearch(c: ColonySnapshot, root: HTMLElement) {
     root.append(note('建好研究桌，并为居民启用研究工作。选择一个项目后，研究员会在空闲且需求满足时积累进度。'));
@@ -1676,7 +1715,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     if (!panel || !state) return;
     const content = get('panel-content'), focused = shadow.activeElement;
     // A simulation snapshot must not replace a field while the player is typing.
-    if (!force && focused && content.contains(focused) && ['INPUT', 'SELECT', 'TEXTAREA'].includes(focused.tagName)) {
+    if (!force && panel !== 'production' && focused && content.contains(focused) && ['INPUT', 'SELECT', 'TEXTAREA'].includes(focused.tagName)) {
       if (panel === 'warehouse' && state.colony) refreshWarehouseCards?.(state.colony);
       return;
     }
@@ -1686,6 +1725,8 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const stamp = JSON.stringify(panel === 'guide' ? [panel,c?.resources,c?.day,c?.guideHousing.status,c?.guideHousing.quality,c?.specialistMarket.availableRooms,c?.specialistMarket.events,c?.specialistMarket.merchants.map(m=>[m.id,m.housing?.status,m.housing?.quality]),c?.warehouseStacks.map(s=>s.premium),c?.chests,c?.jobs.filter(j=>j.guideSale),c?.events[0],c?.events.at(-1)]
       : panel === 'residents' ? [panel,state.camera?.mode,c?.guideHousing.status,c?.guideHousing.roomId,c?.specialistMarket.flags,c?.specialistMarket.availableRooms.length,
           c?.specialistMarket.merchants.map(m=>[m.id,m.status,m.sold,m.arrivalDay,m.housing?.status,m.housing?.roomId])]
+      : panel === 'production' ? [panel,c?.resources,c?.research.completed,c?.power,c?.buildings.filter(b=>b.complete).map(b=>b.kind),
+        c?.jobs.filter(j=>j.recipe).map(j=>[j.id,j.state,j.label,j.craftPhase,j.assignedTo,workPercent(j.progress,j.work)])]
       : panel === 'calendar' ? [panel,state.camera?.mode,c?.day,c?.guideHousing.status,c?.specialistMarket.events,
         c?.specialistMarket.merchants.map(m => [m.id, m.sold, m.status, m.arrivalDay, m.housing?.status])]
       : panel === 'logs' ? [panel,state.camera?.mode,c && [homeGoals(c),taskMaterials(c),c.metrics,c.events.at(-1)?.id]]
@@ -1701,6 +1742,11 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       : [panel, currentTool, state.crop, state.selected, state.edits, state.undo, state.redo, state.buildHeight, state.buildRotation, state.terrain && [state.terrain.target, state.terrain.size, state.terrain.shape, state.terrain.sample], c && { resources: c.resources, priorities: c.colonists.map(p => [p.id, p.priorities, p.schedule]), research: c.research, power: c.power, events: c.events.length, buildings: c.buildings.map(b => [b.id, b.complete, b.phase, b.blockedReason, b.rotation, b.doorOpen, percent(b.progress * 100)]), terrainPlans: c.terrainPlans?.map(p => [p.id, p.state, p.remainingCut, p.remainingFill, p.blockedReason]), jobs: c.jobs.map(j => [j.id, j.state, j.label, j.recipe && workPercent(j.progress, j.work)]), zones: c.zones.length, time: Math.floor(c.time) }]);
     if (!force && stamp === lastPanelStamp) return;
     lastPanelStamp = stamp;
+    if (!force && panel === 'production' && c && refreshProduction) {
+      refreshProduction(c);
+      return;
+    }
+    refreshProduction = undefined;
     // 随从面板的标题是那个人的名字，不是栏目名
     const followerName = follower?.name;
     get('panel-title').textContent = panel === 'guide' ? guideShop.title(c)
@@ -1748,7 +1794,8 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     label.htmlFor='extraction-amount';
     const value=make('output');
     value.htmlFor.value='extraction-amount';
-    label.append(make('span','','采集石料数量'), value);
+    const caption=make('span');
+    label.append(caption, value);
     const amount=make('input');
     amount.id='extraction-amount';
     amount.dataset.testid='extraction-amount';
@@ -1761,8 +1808,10 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       current=mining;
       const text=mining?`${mining.resource==='stone'?'石料点':'铁矿点'} · 剩余 ${mining.remaining} · ${mining.status}`:'地基下的资源点已移除';
       if(status.textContent!==text)status.textContent=text;
-      order.hidden=!canOrder || mining?.resource!=='stone' || mining.remaining<1;
+      order.hidden=!canOrder || !mining || mining.remaining<1;
       if(order.hidden||!mining){draft=undefined;return;}
+      const title=mining.resource==='stone'?'采集石料数量':'采集铁矿数量';
+      if(caption.textContent!==title)caption.textContent=title;
       if(draft!==undefined)draft=Math.min(draft,mining.remaining);
       const quantity=draft??mining.requested;
       amount.max=String(mining.remaining);
@@ -2017,11 +2066,6 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   on(shadow, 'change', (event) => {
     const field = event.target as HTMLInputElement | HTMLSelectElement | null;
     if (!field) return;
-    if (field.id === 'craft-batch') {
-      craftBatch = Number(field.value);
-      renderPanel(true);
-      return;
-    }
     if (field.id === 'terrain-shape') {
       send('terrain-settings', { shape: field.value }); return;
     }

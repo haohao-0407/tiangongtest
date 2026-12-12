@@ -158,7 +158,7 @@ export type BuildingRotation = 0|1|2|3;
 export interface BuildingDefinition { id: BuildingKind; name: string; description: string; cost: Partial<Resources>; work: number; research?: string; power: number; blocking: boolean; color: [number,number,number]; footprint?:[number,number]; height?:number; category?: BuildingCategory; storageSlots?:number }
 export const BUILDING_DEFS: Record<BuildingKind,BuildingDefinition> = {
   sugarPress,
-  extractionStation:{id:'extractionStation',name:'采集站',description:'建在石料点或铁矿点上。右键采集站可设定石料采集数量。居民携石镐采集，由搬运员送仓。',cost:balance.buildingCosts.extractionStation,work:12,power:0,blocking:true,color:[.62,.48,.32],category:'production'},
+  extractionStation:{id:'extractionStation',name:'采集站',description:'建在石料点或铁矿点上。右键采集站可设定采集数量。居民携石镐采集，由搬运员送仓。',cost:balance.buildingCosts.extractionStation,work:12,power:0,blocking:true,color:[.62,.48,.32],category:'production'},
   pastureGate:{id:'pastureGate',name:'牧场门',description:'居民可以开门通行并领动物进场，也可以手动开关。',cost:balance.buildingCosts.pastureGate,work:4,power:0,blocking:true,color:[.6,.39,.2],category:'structure'},
   milker:{id:'milker',name:'挤奶器',description:'在牧场内为成年母牛挤奶。',cost:balance.buildingCosts.milker,work:12,power:0,blocking:true,color:[.7,.75,.7],category:'agriculture'},
   henNest:{id:'henNest',name:'鸡窝',description:'居民在巢内收取母鸡产下的蛋。',cost:balance.buildingCosts.henNest,work:6,power:0,blocking:true,color:[.73,.59,.27],category:'agriculture'},

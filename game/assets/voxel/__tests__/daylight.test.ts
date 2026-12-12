@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { worldLighting } from '../daylight.ts';
+import { skyNightBlend, worldLighting } from '../daylight.ts';
 
 describe('world lighting', () => {
   it('keeps night readable and gives sunset a warm color', () => {
@@ -9,9 +9,18 @@ describe('world lighting', () => {
     expect(dusk.sunColor[0]).toBeGreaterThan(dusk.sunColor[2] * 1.5);
     expect(night.sunColor[2]).toBeGreaterThan(night.sunColor[0]);
     expect(night.skyIntensity).toBeGreaterThan(.7);
-    expect(night.nightSky).toBe(true);
-    expect(noon.nightSky).toBe(false);
     expect(worldLighting(0)).toEqual(worldLighting(24));
+  });
+
+  it('blends through the middle of twilight in both directions', () => {
+    expect(skyNightBlend(17)).toBe(0);
+    expect(skyNightBlend(18)).toBeGreaterThan(0);
+    expect(skyNightBlend(19)).toBeGreaterThan(skyNightBlend(18));
+    expect(skyNightBlend(19)).toBeLessThan(1);
+    expect(skyNightBlend(20)).toBe(1);
+    expect(skyNightBlend(5)).toBeCloseTo(skyNightBlend(19));
+    expect(skyNightBlend(6)).toBeCloseTo(skyNightBlend(18));
+    expect(skyNightBlend(0)).toBe(skyNightBlend(24));
   });
 
   it('changes the direction in steps while its color and strength can continue to blend', () => {

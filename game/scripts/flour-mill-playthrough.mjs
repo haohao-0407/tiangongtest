@@ -97,7 +97,7 @@ export default async function flourMillPlaythrough(play) {
   assert.equal(c.resources.stone,0);
   await frame('03-built');
   await click('menu-production');
-  await page.locator('#craft-batch').selectOption('5');
+  for(let i=0;i<4;i++)await button('craft-amount-flour').press('ArrowRight');
   await click('craft-order-flour');
   c = (await wait(c=>job(c,'flour')?.state==='blocked')).colony;
   assert.match(job(c,'flour').label,/缺少小麦 × 8/);
@@ -107,7 +107,7 @@ export default async function flourMillPlaythrough(play) {
   await frame('04-shortage');
   await click('craft-cancel-'+job(c,'flour').id);
   await wait(c=>!job(c,'flour') && c.resources.wheat===2);
-  await page.locator('#craft-batch').selectOption('1');
+  await button('craft-amount-flour').press('Home');
   await click('craft-order-flour');
   await reach(c=>job(c,'flour')?.reserved.wheat===2,.25);
   c = await state();

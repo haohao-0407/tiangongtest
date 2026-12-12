@@ -97,7 +97,7 @@ export default async function sugarPressPlaythrough(play) {
   assert.equal(c.resources.stone,0);
   await frame('03-built');
   await click('menu-production');
-  await page.locator('#craft-batch').selectOption('5');
+  for(let i=0;i<4;i++)await button('craft-amount-sugar').press('ArrowRight');
   await click('craft-order-sugar');
   c = (await wait(c=>job(c,'sugar')?.state==='blocked')).colony;
   assert.match(job(c,'sugar').label,/缺少甘蔗 × 8/);
@@ -107,7 +107,7 @@ export default async function sugarPressPlaythrough(play) {
   await frame('04-shortage');
   await click('craft-cancel-'+job(c,'sugar').id);
   await wait(c=>!job(c,'sugar') && c.resources.sugarcane===2);
-  await page.locator('#craft-batch').selectOption('1');
+  await button('craft-amount-sugar').press('Home');
   await click('craft-order-sugar');
   await reach(c=>job(c,'sugar')?.reserved.sugarcane===2,.25);
   c = await state();

@@ -9,7 +9,7 @@ import { viewportToWorld } from '@forgeax/engine/picking';
 import type { Plugin } from '@forgeax/engine/plugin';
 import {
   ANTIALIAS_FXAA, Camera, DirectionalLight, Materials, MeshFilter, MeshRenderer,
-  orthographic, perspective, setActiveCamera, SkyboxBackground, Skylight, SKYBOX_MODE_CUBEMAP,
+  orthographic, perspective, setActiveCamera, Skylight,
   TONEMAP_ACES_FILMIC, ShadowParticipation,
 } from '@forgeax/engine/render';
 import { Name, PROPAGATE_TRANSFORMS_SYSTEM, Transform } from '@forgeax/engine/scene';
@@ -29,7 +29,7 @@ import { PastureGrabView, type PastureCapacityLabel } from './pasture-grab-view.
 import { WILD_ANIMAL_KINDS, type WildAnimalKind } from './wild-animals.ts';
 import { treeParts, type TreeInstance } from './trees.ts';
 import { overlaps, raycastTree, treesBlockBox, treeSupportHeight, treeProtectingVoxel } from './tree-interaction.ts';
-import { ColonySimulation, playerTerrainRule, withinPlayerWorkReach, withinTerrainReach } from '../colony/simulation.ts';
+import { ColonySimulation, DAY_SECONDS, playerTerrainRule, withinPlayerWorkReach, withinTerrainReach } from '../colony/simulation.ts';
 import { ColonyView } from '../colony/view.ts';
 import { PlanningGridEntrance } from '../colony/planning-grid-entrance.ts';
 import { footprintCells } from '../colony/zone-cells.ts';
@@ -48,7 +48,8 @@ import { CropCards } from '../colony/crop-cards.ts';
 import { buildingDimensions, resourceProducer, type BuildingPart } from '../colony/buildings.ts';
 import { DUSK_SECONDS, PAN_SECONDS, FINALE_SECONDS, smooth } from '../colony/plaza.ts';
 import { NEAR_SUN_SHADOW_DISTANCE, stableSunShadowDistance } from './sun-shadow-range.ts';
-import { worldLighting } from './daylight.ts';
+import { skyNightBlend, worldLighting } from './daylight.ts';
+import { createSkyDome } from './sky-dome.ts';
 import { raycastBuilding, raycastCrop, buildingProtectingVoxel } from '../colony/interaction.ts';
 
 type Point = [number, number, number];
@@ -94,7 +95,7 @@ function submittedPlanningCells(kind: PlanningKind, id: string, before: ColonySn
   return cells.filter(cell => previous.get(cell) !== (border.has(cell) ? newGates.get(cell) ?? 'fence' : 'interior'));
 }
 
-export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment?: string; evening:string; wildPlants: Record<WildPlantKind,string>; wildAnimals: Record<WildAnimalKind,string> }> = {
+export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment?: string; wildPlants: Record<WildPlantKind,string>; wildAnimals: Record<WildAnimalKind,string> }> = {
   name: 'voxel-homestead',
   inject: ['world', 'assets', 'gameHost'],
   async apply(ctx, config) {
@@ -410,8 +411,20 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       const ambientEntity = track(world.spawn({ component: Name, data: { value: '柔和天光' } }, { component: Skylight, data: {
         equirect: sky, color: lighting.skyColor, intensity: lighting.skyIntensity,
       } }).unwrap());
-      const backdrop=track(world.spawn({ component: SkyboxBackground, data: { equirect: sky, mode: SKYBOX_MODE_CUBEMAP } }).unwrap());
-      let nightSky=false;
+      let skyBlend = skyNightBlend(colonyState.hour);
+      let skyCenter: Point = [0,0,0];
+      const dome = createSkyDome(skyBlend);
+      const domeMesh = own(assets.create(dome.mesh).unwrap());
+      const domeMaterial = own(assets.create(Materials.unlit([1,1,1,1], {
+        queue: RenderQueue.Background, renderState: { cullMode:'front', depthWriteEnabled:false },
+      })).unwrap());
+      const backdrop = track(world.spawn(
+        { component: Name, data: { value:'昼夜天空' } },
+        { component: Transform, data: { scale:[850,850,850] } },
+        { component: MeshFilter, data: { assetHandle:domeMesh } },
+        { component: MeshRenderer, data: { materials:[domeMaterial] } },
+        { component: ShadowParticipation, data: { cast:false, receive:false } },
+      ).unwrap());
       host.setPointerLockAllowed?.(false);
 
       const updateHabitat = (land: Pick<ReturnType<typeof colony.renderState>,'zones'|'buildings'|'crops'>) => {
@@ -508,7 +521,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           animalGrab: animalGrab ? { id: animalGrab.id, labels: pastureLabels, releaseLanding } : null,
           characters: colonyView.readCharacters(followId), placementPreview: colonyView.readPlacementPreview(),
           facilityModels: colonyView.readFacilityModels(), cropModels: cropCards.read(), roomFloor: colonyView.roomFloor.read(),
-          lighting: { ...lighting, sky: nightSky ? 'night' : 'day' },
+          lighting: { ...lighting, skyNightBlend: skyBlend },
           player: hud.player && { ...hud.player, embedded: blocked(player.x, player.z, player.y), chest: firstChestPosition(),
             nearChest: viewMode === 'character' ? nearChest()?.id ?? null : null,
             nearColonist: viewMode === 'character' ? nearColonist()?.id ?? null : null },
@@ -989,13 +1002,6 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
             if (planningGridVisible) terrainView.update(colonyState.terrainPlans);
             updateHabitat(colonyState);
             const next = worldLighting(colonyState.hour);
-            if (next.nightSky !== nightSky) {
-              const equirect = next.nightSky ? sceneAssets.get(config.evening, 'equirect') : sky;
-              if (equirect !== undefined) {
-                nightSky = next.nightSky;
-                world.set(backdrop,SkyboxBackground,{equirect}).unwrap();
-              }
-            }
             if (next.sunIntensity !== lighting.sunIntensity || next.sunDirection.some((v,i) => v !== lighting.sunDirection[i])) {
               world.set(sunEntity,DirectionalLight,{direction:next.sunDirection,intensity:next.sunIntensity,
                 color:next.sunColor,shadowIntensity:next.shadowIntensity}).unwrap();
@@ -1217,6 +1223,16 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           }
           const rotation = quat.fromLookAt(quat.create(), eye, target, topDown?[0,0,-1]:[0,1,0]);
           world.set(camera, Transform, { pos: eye, quat: [rotation[0]!, rotation[1]!, rotation[2]!, rotation[3]!] }).unwrap();
+          if (eye.some((value,index) => value !== skyCenter[index])) {
+            world.set(backdrop,Transform,{pos:eye}).unwrap();
+            skyCenter = eye;
+          }
+          const hour = (colony.simulationTime % DAY_SECONDS) * 24 / DAY_SECONDS;
+          const nightMix = Math.round(skyNightBlend(hour) * 256) / 256;
+          if (nightMix !== skyBlend) {
+            assets.writeRange(domeMesh,{attribute:'color',first:0,values:dome.blend(nightMix)}).unwrap();
+            skyBlend = nightMix;
+          }
           if (planningGridChanged && showPlanningGrid && wantsPlanningGrid) {
             planningGridEntries++;
             planningGridEntrance = planningWave(elapsed, aspect, topDown);

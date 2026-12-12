@@ -840,7 +840,7 @@ export class ColonySimulation {
     const def=BUILDING_DEFS[kind];
     const building:BuildingView={id:'',kind,x,y,z,...buildingDimensions(kind,rotation),rotation,phase:'completed',complete:true,progress:1,
       reserved:{},paidCost:{},powered:false,comfort:0,roomId:null,...(isManualDoor(kind)?{doorOpen:false}:{}),...(def.storageSlots?{storage:emptySlots(def.storageSlots)}:{})};
-    if(deposit?.resource==='stone')building.miningOrder=0;
+    if(deposit)building.miningOrder=0;
     if(!this.withinBuildReach(position,building))return {ok:false,message:'请靠近空地后放置'};
     if(def.blocking&&this.occupiedByActor(building,0,this.people()))return {ok:false,message:'放置位置有人，请换一格'};
     const cells=this.footprint(building);
@@ -909,7 +909,7 @@ export class ColonySimulation {
     const moveAnimals=this.planBuildingAnimalMoves(cells);
     if(!moveAnimals)throw new Error(ANIMAL_PLACEMENT_MESSAGE);
     const building: BuildingView = {id:this.id('building'),kind:def.id,x,y,z:zz,w,h,d,rotation:rotationValue,...(isManualDoor(def.id)?{doorOpen:false}:{}),phase:'preparingTerrain',complete:false,progress:0,reserved:{},powered:false,comfort:0,roomId:null};
-    if(deposit?.resource==='stone')building.miningOrder=0;
+    if(deposit)building.miningOrder=0;
     this.s.buildings.push(building);this.rebuildBuildings();
     const plan=this.createLevelPlan(cells,y,building.id);building.terrainPlanId=plan.id;
     moveAnimals();this.refreshJobs();
@@ -1203,17 +1203,19 @@ export class ColonySimulation {
   private setMiningOrder(c:ColonyCommand):CommandResult {
     const station=this.commandBuilding(c);
     const point=this.depositAt(station.x,station.z);
-    if(station.kind!=='extractionStation'||point?.resource!=='stone'||station.y!==this.world.terrainHeight(station.x,station.z))
-      return {ok:false,message:'请选择石料点上的采集站'};
+    if(station.kind!=='extractionStation'||!point||station.y!==this.world.terrainHeight(station.x,station.z))
+      return {ok:false,message:'请选择石料点或铁矿点上的采集站'};
+    const name=point.resource==='stone'?'石料':'铁矿';
     if(typeof c.amount!=='number'||!Number.isSafeInteger(c.amount)||c.amount<0||c.amount>point.remaining)
-      return {ok:false,message:`石料采集数量须为 0–${point.remaining} 的整数`};
+      return {ok:false,message:`${name}采集数量须为 0–${point.remaining} 的整数`};
     station.miningOrder=c.amount;
     if(c.amount===0){
       for(const job of [...this.s.jobs])if(job.type==='mine'&&job.targetId===station.id)this.removeJob(job,false);
     }else this.refreshJobs();
-    return {ok:true,message:c.amount===0?'已停止采集石料':`还将采集 ${c.amount} 石料`};
+    return {ok:true,message:c.amount===0?`已停止采集${name}`:`还将采集 ${c.amount} ${name}`};
   }
   private miningRequested(b:BuildingView, remaining:number):number {
+    // Older saves without an explicit order were already mining the whole deposit.
     return Math.min(b.miningOrder??remaining,remaining);
   }
   private miningView(b:BuildingView):BuildingView['mining'] {

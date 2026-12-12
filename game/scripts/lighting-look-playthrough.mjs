@@ -6,7 +6,7 @@ import { enterWorld } from './enter-world.mjs';
 import { checkDecoded } from './startup-assets-playthrough.mjs';
 
 const READ = 'voxel.world';
-const PHASES = [['day',12],['dusk',17.7],['night',23]];
+const PHASES = [['day',12],['dusk',17.7],['blue-hour',18.6],['nightfall',19.15],['night',23]];
 const baseline = process.env.FORGEAX_LIGHTING_BASELINE === '1';
 
 export default async function lightingLook(play) {
@@ -52,11 +52,14 @@ export default async function lightingLook(play) {
       const image = await createImageBitmap(new Blob([Uint8Array.from(atob(source),c => c.charCodeAt(0))],{type:'image/png'}));
       const canvas = new OffscreenCanvas(320,180), context = canvas.getContext('2d');
       context.drawImage(image,0,0,320,180);
-      const { data } = context.getImageData(112,40,118,80);
       image.close();
-      let luminance = 0;
-      for (let i=0; i<data.length; i+=4) luminance += .2126*data[i]+.7152*data[i+1]+.0722*data[i+2];
-      return luminance/(data.length/4);
+      const luminance = (x,y,width,height) => {
+        const { data } = context.getImageData(x,y,width,height);
+        let sum = 0;
+        for (let i=0; i<data.length; i+=4) sum += .2126*data[i]+.7152*data[i+1]+.0722*data[i+2];
+        return sum/(data.length/4);
+      };
+      return {land:luminance(112,40,118,80),sky:luminance(294,9,18,10)};
     },(await readFile(shot.path)).toString('base64'));
   };
   await enterWorld(play);
@@ -78,15 +81,22 @@ export default async function lightingLook(play) {
     await presented();
     luminance.push(await capture(`lighting-${name}`));
   });
-  assert.ok(luminance[0]>luminance[2]*1.25,`day and night must render at visibly different levels: ${luminance}`);
+  assert.ok(luminance[0].land>luminance.at(-1).land*1.25,`day and night must render at visibly different levels: ${JSON.stringify(luminance)}`);
   if (!baseline) {
-    const [day,dusk,night] = samples;
+    const [day,dusk,blueHour,nightfall,night] = samples;
     assert.ok(day.sunIntensity>dusk.sunIntensity && dusk.sunIntensity>night.sunIntensity);
     assert.ok(dusk.sunColor[0]>dusk.sunColor[2]*1.5);
     assert.ok(night.sunColor[2]>night.sunColor[0]);
     assert.ok(night.skyIntensity>=.7);
     assert.notDeepEqual(day.sunDirection,dusk.sunDirection);
-    assert.equal(night.sky,'night');
+    assert.equal(day.skyNightBlend,0);
+    assert.equal(night.skyNightBlend,1);
+    assert.ok(dusk.skyNightBlend>0 && dusk.skyNightBlend<blueHour.skyNightBlend &&
+      blueHour.skyNightBlend<nightfall.skyNightBlend && nightfall.skyNightBlend<1);
+    for (let i=1; i<luminance.length; i++) {
+      assert.ok(Math.abs(luminance[i].sky - luminance[i-1].sky)>1,
+        `each twilight capture must show a distinct sky level: ${JSON.stringify(luminance)}`);
+    }
   }
   return {samples,luminance};
 }

@@ -30,6 +30,10 @@ export function worldLighting(hour: number) {
     skyIntensity: .76 + .20 * daylight,
     skyColor,
     shadowIntensity: .66 + .20 * daylight,
-    nightSky: sunHeight < -.35,
   };
+}
+
+export function skyNightBlend(hour: number): number {
+  const sunHeight = Math.cos((hour - 12) * Math.PI / 12);
+  return 1 - smooth((sunHeight + .45) / .66);
 }

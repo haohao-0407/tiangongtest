@@ -126,6 +126,13 @@ export default async function orePlaythrough(play) {
   await wait(s=>station(s.colony,'stone').mining.requested===stoneOrder);
   assert.match(await button('extraction-station-status').textContent(),/等待可用石镐/);
   await frame('05-wait-for-tool');await close();
+  await inspect(sites[1]);
+  assert.equal(await slider.getAttribute('max'),'18');
+  assert.equal(await slider.inputValue(),'0');
+  await slider.press('End');
+  await button('extraction-apply').click();
+  await wait(s=>station(s.colony,'pigIron').mining.requested===18);
+  await frame('05-iron-order-slider');await close();
   await clickGameControl(play, 'menu-work');const people=(await state()).colony.colonists;
   await clickGameControl(play, 'priority-'+people[0].id+'-mine');await close();
   for(let n=0;n<2;n++){

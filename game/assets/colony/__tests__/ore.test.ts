@@ -135,10 +135,8 @@ describe('finite iron ore mining',()=>{
       expect(station.ok).toBe(true);
       expect(mining(sim)).toHaveLength(0);
       until(sim,()=>sim.snapshot().buildings.some(b=>b.id===station.id&&b.complete));
-      if(resource==='stone'){
-        expect(mining(sim)).toHaveLength(0);
-        expect(sim.command({action:'mining-order',id:station.id,amount:capacity}).ok).toBe(true);
-      }
+      expect(mining(sim)).toHaveLength(0);
+      expect(sim.command({action:'mining-order',id:station.id,amount:capacity}).ok).toBe(true);
       until(sim,()=>mining(sim).some(j=>j.progress>0));
       const worker=sim.snapshot().colonists.find(c=>c.id===mining(sim)[0]!.assignedTo)!;
       expect(worker.bag.some(s=>s?.resource==='pickaxe')).toBe(true);
@@ -179,32 +177,34 @@ describe('finite iron ore mining',()=>{
     expect(loose(sim,'stone')).toBe(output);
     expect(sim.depositAt(20,20)?.remaining).toBe(remaining-output);
   });
-  it('resumes a saved stone order, extracts the exact quantity and can stop a batch',()=>{
-    const {world,sim}=setup();world.set(20,5,20,BLOCK.StoneDeposit);enable(sim,'construct','mine');
+  it.each([[BLOCK.StoneDeposit,'stone',60,2],[BLOCK.SteelOre,'pigIron',18,3]] as const)(
+    'resumes a saved order, extracts the exact quantity and can stop a batch for block %i',(block,resource,capacity,batch)=>{
+    const {world,sim}=setup();world.set(20,5,20,block);enable(sim,'construct','mine');
     const result=sim.command({action:'build',kind:'extractionStation',x:20,z:20});
     const station=(simulation:ColonySimulation)=>simulation.snapshot().buildings.find(b=>b.id===result.id)!;
     const order=(simulation:ColonySimulation,amount:number)=>simulation.command({action:'mining-order',id:result.id,amount});
-    expect(order(sim,61).ok).toBe(false);
+    expect(order(sim,capacity+1).ok).toBe(false);
     expect(order(sim,1.5).ok).toBe(false);
     expect(order(sim,5).ok).toBe(true);
-    until(sim,()=>station(sim).mining?.remaining===58);
+    until(sim,()=>station(sim).mining?.remaining===capacity-batch);
     const restored=new ColonySimulation(world);restored.load(sim.serialize());
-    expect(station(restored).mining).toMatchObject({remaining:58,requested:3});
+    expect(station(restored).mining).toMatchObject({remaining:capacity-batch,requested:5-batch});
     until(restored,()=>station(restored).mining?.requested===0);
     restored.tick(12);
-    expect(loose(restored,'stone')).toBe(5);
-    expect(station(restored).mining?.remaining).toBe(55);
+    expect(loose(restored,resource)).toBe(5);
+    expect(station(restored).mining?.remaining).toBe(capacity-5);
     expect(mining(restored)).toHaveLength(0);
     expect(order(restored,4).ok).toBe(true);
     until(restored,()=>mining(restored).some(job=>job.progress>0));
     expect(order(restored,0).ok).toBe(true);
     restored.tick(12);
     expect(mining(restored)).toHaveLength(0);
-    expect(station(restored).mining?.remaining).toBe(55);
+    expect(station(restored).mining?.remaining).toBe(capacity-5);
   });
   it('preserves a partially mined cell when its station is dismantled, saved and built again',()=>{
     const {world,sim}=setup();world.set(20,5,20,BLOCK.SteelOre);enable(sim,'construct','mine');
     const first=sim.command({action:'build',kind:'extractionStation',x:20,z:20});
+    expect(sim.command({action:'mining-order',id:first.id,amount:3}).ok).toBe(true);
     until(sim,()=>sim.depositAt(20,20)?.remaining===15);
     const balance=sim.snapshot().resources.pigIron;
     expect(sim.command({action:'demolish',id:first.id}).ok).toBe(true);

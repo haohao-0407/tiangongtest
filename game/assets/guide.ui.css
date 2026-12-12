@@ -93,7 +93,21 @@
  * height 必须够高，否则 WebKit 会把原生滑块裁切掉一部分，
  * 看起来就拉不到两端。16px 给滑块留出完整高度，轨道仍是细线。
  */
-.opt-row input[type="range"]{flex:1 1 auto;min-width:0;height:16px;margin:0;padding:0;cursor:pointer}
+.opt-row input[type="range"],.extraction-order input[type="range"],.recipe-controls input[type="range"]{flex:1 1 auto;min-width:0;height:16px;margin:0;padding:0;cursor:pointer}
+.recipe-controls{flex:0 0 50%;min-width:0;display:grid;gap:3px;font-variant-numeric:tabular-nums}
+.recipe-controls .row-actions{min-width:0;gap:8px}
+.recipe-controls input{width:0}
+.recipe-controls output{min-width:3em;text-align:right;font-weight:700}
+.recipe-controls button{flex:none}
+.recipe-controls .row-actions button{padding:3px 8px}
+.recipe-controls select{flex:none;font-size:10px;padding:1px}
+.recipe-status{flex:1;min-width:0;white-space:nowrap;overflow:hidden;font-size:10px;color:#375c39}
+.recipe-status.blocked{color:#9a472f}
+.recipe-controls .recipe-job button{font-size:10px;padding:1px 8px}
+@media(max-width:480px){
+  .production-row.recipe-row{flex-wrap:wrap;gap:6px}
+  .recipe-controls{flex-basis:100%}
+}
 .opt-row #opt-sensitivity-value{flex:none;min-width:38px;text-align:right;color:#000;font-size:10px}
 .options-card #options-back{margin-top:12px}
 

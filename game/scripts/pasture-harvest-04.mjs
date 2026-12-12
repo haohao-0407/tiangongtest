@@ -211,7 +211,7 @@ export default async function harvest(play, sourceSave=null) {
     await close();await click('menu-warehouse');
     await record('11-general-storage');await close();
     for(const [recipe,station,raw,cost] of [['cheese','cheesePress','milk',2],['friedEgg','stove','egg',1]]) {
-      await panel('production','craft-order-'+recipe);await page.locator('#craft-batch').selectOption('1');
+      await panel('production','craft-order-'+recipe);await btn('craft-amount-'+recipe).press('Home');
       await click('craft-order-'+recipe);
       await reach(recipe+' reservation',c=>c.jobs.some(j=>j.recipe===recipe&&j.reserved[raw]===cost),.5,150);
       c=await colony();const j=c.jobs.find(j=>j.recipe===recipe);

@@ -85,9 +85,10 @@ export default async function craftingPlaythrough(play) {
     assert.match(await page.locator('#panel-title').textContent(), /制作清单/);
     for (const recipe of ['sugar', 'flour', 'oil']) assert.ok(await button(`craft-order-${recipe}`).isDisabled());
     await capture('crafting-recipes');
-    await page.locator('#craft-batch').selectOption('5');
+    for (let i = 0; i < 4; i++) await button('craft-amount-plank').press('ArrowRight');
+    assert.equal(await button('craft-amount-stoneBrick').inputValue(), '1');
     await button('craft-order-plank').click();
-    await page.locator('#craft-batch').selectOption('1');
+    await button('craft-amount-plank').press('Home');
     for (const recipe of ['plank', 'stoneBrick', 'steel', 'bread']) await button(`craft-order-${recipe}`).click();
     const queued = (await wait(s => s.colony.jobs.filter(j => j.recipe).length === 5)).colony;
     assert.deepEqual(queued.resources, initial.resources);
