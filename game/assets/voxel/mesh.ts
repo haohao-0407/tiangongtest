@@ -22,6 +22,12 @@ const LINEAR_COLORS = BLOCKS.map(block => block.color.map(linear));
 // ground or remain behind when a block is mined. No additional draw calls.
 const ORE_INCLUSIONS = [[0.70, 0.79, 0.81], [0.62, 0.44, 0.27]].map(rgb => rgb.map(linear));
 
+export function dirtBlockMesh(): MeshAsset {
+  return buildChunkMesh({ width: 1, height: 1, depth: 1,
+    get: (x, y, z) => x === 0 && y === 0 && z === 0 ? BLOCK.Dirt : BLOCK.Air,
+  }, { x: 0, y: 0, z: 0 })!;
+}
+
 /** Only visible faces enter the mesh; adjacent chunks consult the same voxel data. */
 export function buildChunkMesh(world: VoxelSource, chunk: ChunkCoordinate): MeshAsset | null {
   if (![chunk.x, chunk.y, chunk.z].every(value => Number.isInteger(value) && value >= 0)) return null;

@@ -9,7 +9,7 @@ function setup(generatorVersion:1|2|3=3){
   const edits=[];
   for(let z=0;z<48;z++)for(let x=0;x<48;x++)for(let y=1;y<24;y++)edits.push({x,y,z,block:y<5?BLOCK.Dirt:y===5?BLOCK.Grass:BLOCK.Air});
   world.edit(edits);
-  const sim=new ColonySimulation(world),state:any=sim.serialize();
+  const sim=new ColonySimulation(world, 'stocked-fixture'),state:any=sim.serialize();
   state.buildings=[];state.jobs=[];state.zones=[];state.crops=[];state.items=[];state.terrainPlans=[];state.chests=[];
   state.colonists.forEach((c:any,i:number)=>{
     c.position=[12.5+i,6,12.5];c.personal=null;c.path=[];c.destination=null;c.jobId=null;
@@ -122,11 +122,12 @@ describe('finite iron ore mining',()=>{
   });
 
   it.each([[BLOCK.StoneDeposit,'stone',60,2],[BLOCK.SteelOre,'pigIron',18,3]] as const)(
-    'requires a finished station and its worker’s physical tool for block %i', (block,resource,capacity,batch)=>{
+    'requires a finished station but no tools for block %i', (block,resource,capacity,batch)=>{
       const {world,sim}=setup();
       const opening:any=sim.serialize();opening.items=[];opening.warehouseStacks=[];
       for(const r of Object.keys(opening.resources))opening.resources[r]=0;
       opening.resources.wood=16;
+      for(const resident of opening.colonists) resident.bag.fill(null);
       sim.load(opening);world.set(20,5,20,block);enable(sim,'construct','mine');
       const initial=sim.snapshot().resources[resource];
       expect(sim.command({action:'build',kind:'extractionStation',x:21,z:20}).ok).toBe(false);
@@ -139,7 +140,7 @@ describe('finite iron ore mining',()=>{
       expect(sim.command({action:'mining-order',id:station.id,amount:capacity}).ok).toBe(true);
       until(sim,()=>mining(sim).some(j=>j.progress>0));
       const worker=sim.snapshot().colonists.find(c=>c.id===mining(sim)[0]!.assignedTo)!;
-      expect(worker.bag.some(s=>s?.resource==='pickaxe')).toBe(true);
+      expect(worker.bag.some(s=>s?.resource==='pickaxe')).toBe(false);
       expect(Math.abs(Math.floor(worker.position[0])-20)+Math.abs(Math.floor(worker.position[2])-20)).toBe(1);
       expect(sim.depositAt(20,20)?.remaining).toBe(capacity);
       until(sim,()=>loose(sim,resource)===batch);
@@ -216,7 +217,7 @@ describe('finite iron ore mining',()=>{
     until(restored,()=>restored.snapshot().buildings.some(b=>b.id===second.id&&b.complete));
     expect(restored.depositAt(20,20)?.remaining).toBe(15);expect(restored.snapshot().resources.pigIron).toBe(balance);
   });
-  it('waits for the real pickaxe, fetches it from storage and pauses if it leaves the miner’s bag',()=>{
+  it('leaves stored pickaxes untouched while an unequipped resident mines',()=>{
     const {world,sim}=setup();
     world.set(20,5,20,BLOCK.StoneDeposit);
     const chest=sim.command({action:'place-chest',x:14,z:15});expect(chest.ok).toBe(true);
@@ -226,17 +227,15 @@ describe('finite iron ore mining',()=>{
     expect(result.ok).toBe(true);
     expect(sim.command({action:'mining-order',id:result.id,amount:60}).ok).toBe(true);
     const station=()=>sim.snapshot().buildings.find(b=>b.kind==='extractionStation')!;
-    until(sim,()=>station().complete);sim.tick(5);
-    expect(station().mining?.status).toContain('等待可用石镐');
+    until(sim,()=>station().complete);
     expect(station().mining?.remaining).toBe(60);
     const box={kind:'chest' as const,id:chest.id!,slot:0};
     expect(sim.transferInventory({kind:'follower',id:owner!.id,slot:2},box,'pickaxe',1).ok).toBe(true);
     until(sim,()=>mining(sim).some(j=>j.progress>0));
     const carrier=sim.snapshot().colonists.find(c=>c.id===worker!.id)!;
-    const slot=carrier.bag.findIndex(s=>s?.resource==='pickaxe');expect(slot).toBeGreaterThanOrEqual(0);
-    expect(sim.snapshot().chests.find(b=>b.id===chest.id)?.slots[0]).toBeNull();
-    expect(sim.transferInventory({kind:'follower',id:worker!.id,slot},{kind:'follower',id:owner!.id,slot:2},'pickaxe',1).ok).toBe(true);
-    sim.tick(10);expect(station().mining?.remaining).toBe(60);expect(loose(sim,'stone')).toBe(0);
+    expect(carrier.bag.some(s=>s?.resource==='pickaxe')).toBe(false);
+    until(sim,()=>loose(sim,'stone')>0);
+    expect(sim.snapshot().chests.find(b=>b.id===chest.id)?.slots[0]?.resource).toBe('pickaxe');
   });
   it('retires a legacy ground order without paying it or touching its old loose stack',()=>{
     const {world,sim}=setup();world.set(20,5,20,BLOCK.Air);

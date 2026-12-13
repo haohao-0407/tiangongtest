@@ -8,7 +8,7 @@ function setup(trees:TreeInstance[]=[tree()]){
   const generated=VoxelWorld.deserialize(JSON.stringify({version:1,generatorVersion:1,seed:'tree-colony',size:[48,24,48],edits:[]}));
   const edits=[];for(let z=0;z<48;z++)for(let x=0;x<48;x++)for(let y=1;y<24;y++)edits.push({x,y,z,block:y<5?BLOCK.Dirt:y===5?BLOCK.Grass:BLOCK.Air});generated.edit(edits);
   const saved=JSON.parse(generated.serialize());saved.trees=trees;
-  const world=VoxelWorld.deserialize(JSON.stringify(saved)),sim=new ColonySimulation(world),state:any=sim.serialize();
+  const world=VoxelWorld.deserialize(JSON.stringify(saved)),sim=new ColonySimulation(world, 'stocked-fixture'),state:any=sim.serialize();
   state.buildings=[];state.jobs=[];state.zones=[];state.crops=[];state.items=[];state.terrainPlans=[];state.chests=[];
   state.colonists.forEach((c:any,i:number)=>{c.position=[12.5+i,6,12.5];c.personal=null;c.path=[];c.destination=null;c.jobId=null;JOB_TYPES.forEach(j=>c.priorities[j]=0);});
   sim.load(state);return{world,sim};
@@ -19,6 +19,20 @@ const chopJobs=(sim:ColonySimulation)=>sim.snapshot().jobs.filter(j=>j.type==='c
 const looseWood=(sim:ColonySimulation)=>sim.snapshot().items.filter(i=>i.resource==='wood').reduce((n,i)=>n+i.amount,0);
 
 describe('whole-tree colony work',()=>{
+  it('bootstraps mining from a bare camp by cutting wood, hauling and building',()=>{
+    const {world}=setup();
+    world.set(22,5,24,BLOCK.StoneDeposit);
+    const sim=new ColonySimulation(world);
+    expect(sim.command({action:'designate',kind:'chop',id:'tree-a'}).ok).toBe(true);
+    expect(sim.command({action:'designate',kind:'stockpile',x:24,z:22,w:2,d:2}).ok).toBe(true);
+    until(sim,()=>sim.snapshot().resources.wood>=8);
+    const station=sim.command({action:'build',kind:'extractionStation',x:22,z:24});
+    expect(station.ok).toBe(true);
+    until(sim,()=>sim.snapshot().buildings.some(b=>b.id===station.id&&b.complete));
+    expect(sim.command({action:'mining-order',id:station.id,amount:4}).ok).toBe(true);
+    until(sim,()=>sim.snapshot().resources.stone===4);
+    expect(sim.snapshot().colonists.every(c=>c.bag.every(slot=>!slot))).toBe(true);
+  });
   it('resolves trunk, crown, object ID and rectangle selection to one anchored job per tree',()=>{
     const t=tree(),{sim}=setup([t]),crown=treeCells(t).find(p=>p.role==='crown'&&p.x<t.x)!;
     expect(sim.command({action:'designate',kind:'chop',...crown}).ok).toBe(true);

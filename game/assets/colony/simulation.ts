@@ -84,7 +84,7 @@ type Personal = { quality?: QualityMap; kind: 'eat'|'sleep'|'relax'|'wander'|'pa
 type Colonist = ColonistView & { cargoQuality?: QualityMap; path: Position[]; personal: Personal | null; destination: Position | null; retryAt: number };
 type TerrainPlan = TerrainPlanView & {initialWork:number};
 type Earthwork = {x:number;z:number;target:number;height:number;plans:string[];blockedReason?:string};
-type Job = JobView & { pickaxeChestId?:string; quality?: QualityMap; phase: 'work'|'pickup'|'deliver'; resource?: Resource; amount: number; destination: Position | null };
+type Job = JobView & { quality?: QualityMap; phase: 'work'|'pickup'|'deliver'; resource?: Resource; amount: number; destination: Position | null };
 type FinaleGuest = {id:string; home:Position; seat:Position; task:string; facing:number; arrived:boolean};
 type Finale = {buildingId:string; phase:FinalePhase; elapsed:number; startTime:number; nightTime:number; guests:FinaleGuest[]};
 type Building = BuildingView & {doorCloseAt?:number};
@@ -101,6 +101,7 @@ type SavedState = {
   specialistMarket: MarketSave;
   guideBedId?: string | null;
   housingFlags?: Partial<Record<MerchantId, [number, number]>>;
+  dormantMedicine?: number;
   finale?:Finale;
   version: 3; type: 'peaceful-colony'; worldSeed: string; time: number; accumulator: number; rng: number;
   nextId: number; speed: number; decision: number; lastDay: number; spoilage: number;
@@ -256,7 +257,8 @@ export class ColonySimulation {
   private housingRoomAt=new Map<number,RoomView>();
   private roomAt:Int16Array;
 
-  constructor(readonly world: VoxelWorld) {
+  constructor(readonly world: VoxelWorld, scenario: 'empty' | 'stocked-fixture' = 'empty') {
+    const stocked = scenario === 'stocked-fixture';
     const area=world.width*world.depth;
     this.ground=new Float32Array(area).fill(-1);this.roomAt=new Int16Array(area).fill(-1);
     this.pathParents=new Int32Array(area);this.pathSeen=new Uint32Array(area);this.pathCost=new Float64Array(area);
@@ -266,13 +268,13 @@ export class ColonySimulation {
       depositRemaining:{},specialistMarket:emptyMarket(),releasedAnimals:[],
       version: 3, type: 'peaceful-colony', worldSeed: world.seed, time: DAY_SECONDS / 3, accumulator: 0,
       rng: seed >>> 0 || 1, nextId: 1, speed: 1, decision: 0, lastDay: 1, spoilage: 0,
-      resources: {
-        ...EMPTY_RESOURCES(), ...Object.fromEntries(CROP_SEEDS.map(seed => [seed, STARTER_SEED_PACKS])), wood: 140, stone: 110, steel: 60, medicine: 12, cloth: 30, silver: 120, components: 8,
+      resources: stocked ? {
+        ...EMPTY_RESOURCES(), ...Object.fromEntries(CROP_SEEDS.map(seed => [seed, STARTER_SEED_PACKS])), wood: 140, stone: 110, steel: 60, cloth: 30, silver: 120, components: 8,
         // 新导入的农作物和料理，先各给 10 个，方便试拖动和分类
         wheat: 10, corn: 10, blueberry: 10, sugarcane: 10, cabbage: 50, leek: 10, potato: 10, tomato: 10,
         friedEgg: 10, bread: 24, salad: 10, pasta: 10, pancake: 10, blueberryPie: 10, pizza: 10, perfectBreakfast: 10, lambChopStew: 10,
         ...Object.fromEntries(SUPPLY_TYPES.map(resource => [resource, STARTER_SUPPLIES])),
-      },
+      } : EMPTY_RESOURCES(),
       warehouseLayout: WAREHOUSE_LAYOUT, warehouseStacks: [], colonists: [], buildings: [], zones: [], crops: [], items: [], jobs: [], events: [],terrainPlans:[],
       research: { active: null, progress: {}, completed: [] },
       power: { generation: 0, demand: 0, stored: 0, capacity: 0, supplied: 0, coldStorage: false },
@@ -280,34 +282,40 @@ export class ColonySimulation {
       selectedColonistId: null, weather: '晴朗', temperature: 22,
     };
     this.refreshGround();
-    const chest = this.starterChest();
-    const chestPosition = this.findBuildingPosition('chest', chest.x, chest.z, this.s.buildings, 0);
-    if (chestPosition) this.s.buildings.push(this.chestBuilding(chest, chestPosition));
+    if (stocked) {
+      const chest = this.starterChest();
+      const chestPosition = this.findBuildingPosition('chest', chest.x, chest.z, this.s.buildings, 0);
+      if (chestPosition) this.s.buildings.push(this.chestBuilding(chest, chestPosition));
+    }
     const midX=Math.floor(world.width/2)+3,midZ=Math.floor(world.depth/2)+3;
     const centre = this.closestOpen(midX, midZ) ?? [midX+.5, 6, midZ+.5];
     const cx = Math.floor(centre[0]), cz = Math.floor(centre[2]);
-    const west = Math.max(0, cx - 10), north = Math.max(0, cz - 6);
-    const stockpile = this.addZone('stockpile', west, north, Math.max(1, cx - 1 - west),
-      Math.min(world.depth, cz + 3) - north, DEFAULT_CROP);
-    this.rebuildBuildings();
-    this.addZone('farm', cx - 2, cz + 3, 3, 3, DEFAULT_CROP);
-    for (const [kind, dx, dz] of [
-      ['bed', 1, -3], ['bed', 2, -3], ['bed', 3, -3], ['table', 1, -1],
-      ['stove', 3, -1], ['workbench', 4, -1], ['researchDesk', 4, 1],
-    ] as [BuildingKind, number, number][]) {
-      const p = this.findBuildingPosition(kind,cx+dx,cz+dz,this.s.buildings,0);
-      if (p) this.s.buildings.push({ id: this.id('building'), kind, ...p,...buildingDimensions(kind,0),rotation:0,phase:'completed',complete: true, progress: 1, reserved: {}, paidCost: {}, powered: false, comfort: 0, roomId: null });
+    if (stocked) {
+      const west = Math.max(0, cx - 10), north = Math.max(0, cz - 6);
+      const stockpile = this.addZone('stockpile', west, north, Math.max(1, cx - 1 - west),
+        Math.min(world.depth, cz + 3) - north, DEFAULT_CROP);
       this.rebuildBuildings();
+      this.addZone('farm', cx - 2, cz + 3, 3, 3, DEFAULT_CROP);
+      for (const [kind, dx, dz] of [
+        ['bed', 1, -3], ['bed', 2, -3], ['bed', 3, -3], ['table', 1, -1],
+        ['stove', 3, -1], ['workbench', 4, -1], ['researchDesk', 4, 1],
+      ] as [BuildingKind, number, number][]) {
+        const p = this.findBuildingPosition(kind,cx+dx,cz+dz,this.s.buildings,0);
+        if (p) this.s.buildings.push({ id: this.id('building'), kind, ...p,...buildingDimensions(kind,0),rotation:0,phase:'completed',complete: true, progress: 1, reserved: {}, paidCost: {}, powered: false, comfort: 0, roomId: null });
+        this.rebuildBuildings();
+      }
+      this.addStarterShelves(stockpile);
+      this.storeInitialSupplies();
     }
-    this.addStarterShelves(stockpile);
-    this.storeInitialSupplies();
     const names = ['林夏', '阿澈', '青禾'];
     names.forEach((name, index) => this.addColonist(name, cx - 1, cz + index - 1, index));
     this.s.selectedColonistId = null;
-    this.s.colonists[0]!.bag.splice(0, TOOL_KINDS.length, ...TOOL_KINDS.map(resource=>({resource,count:1})));
-    this.drop('wood', 12, cx, cz + 2);
-    this.drop('stone', 10, cx + 2, cz + 2);
-    this.event('info', '三位旅人抵达河谷。和平营地已建立：先种田、搬运物资，再安排研究与建设。');
+    if (stocked) {
+      this.s.colonists[0]!.bag.splice(0, TOOL_KINDS.length, ...TOOL_KINDS.map(resource=>({resource,count:1})));
+      this.drop('wood', 12, cx, cz + 2);
+      this.drop('stone', 10, cx + 2, cz + 2);
+    }
+    this.event('info', '三位旅人抵达河谷。先标记树木，再划出仓储区收集木材。');
     this.navigationDirty = true;
     this.updateRooms();
     this.refreshJobs();
@@ -735,7 +743,7 @@ export class ColonySimulation {
       if (c.action === 'clear') return this.clearAt(c);
       if (c.action === 'research') {
         const def = RESEARCH_DEFS[c.id ?? ''];
-        if (!def || this.s.research.completed.includes(def.id)) throw new Error('研究不存在或已经完成。');
+        if (!def || def.id==='medicine' || this.s.research.completed.includes(def.id)) throw new Error('研究不存在或已经完成。');
         if (def.requires && !this.s.research.completed.includes(def.requires)) throw new Error('请先完成前置研究。');
         for (const job of [...this.s.jobs]) if (job.type === 'research') this.removeJob(job, true);
         this.s.research.active = def.id; this.s.research.progress[def.id] ??= 0;
@@ -1225,15 +1233,12 @@ export class ColonySimulation {
     const requested=this.miningRequested(b,remaining);
     const job=this.s.jobs.find(j=>j.type==='mine'&&j.targetId===b.id);
     const miner=this.s.colonists.find(c=>c.id===job?.assignedTo);
-    const hasTool=this.s.colonists.some(c=>c!==this.controlled && c.priorities.mine>0 && this.hasPickaxe(c))
-      ||this.s.buildings.some(box=>box.complete && box.storage?.some(s=>s?.resource===PICKAXE));
     const status=!remaining?'已采尽':!b.complete?'待完工':this.s.jobs.some(j=>j.type==='demolish'&&j.targetId===b.id)?'等待拆除':
       !requested?'等待采集指令':
-      miner?`${miner.name} · ${job?.phase==='pickup'?'去木箱取石镐':miner.path.length?'携镐前往采集站':'持镐采集中'}`:
-      !hasTool?'等待可用石镐 · 给采矿居民装备石镐，或将石镐放入木箱':job?.state==='blocked'?job.label:'等待采矿居民';
+      miner?miner.name+(miner.path.length?' · 前往采集站':' · 采集中'):
+      job?.state==='blocked'?'等待可达的采集工作位置':'等待采矿居民';
     return {resource,remaining,requested,status};
   }
-  private hasPickaxe(c:Colonist):boolean {return c.bag.some(slot=>slot?.resource===PICKAXE && slot.count>0);}
   private miningStation(job:Job):BuildingView|undefined {
     const b=this.buildingAt.get(this.cellKey(job.x,job.z));
     if(b?.kind!=='extractionStation'||!b.complete||b.id!==job.targetId||b.y!==job.y||
@@ -1243,39 +1248,22 @@ export class ColonySimulation {
   private assignMining(c:Colonist,job:Job):boolean {
     const station=this.miningStation(job);
     if(!station)return false;
-    const equipped=this.hasPickaxe(c);
-    if(!equipped && !c.bag.includes(null))return false;
-    const targets=equipped?[station]:this.s.buildings.filter(b=>b.complete && b.storage?.some(s=>s?.resource===PICKAXE));
-    for(const target of targets){
-      const path=this.buildingStand(target,c.position);
-      if(!path)continue;
-      job.phase=equipped?'work':'pickup';
-      job.pickaxeChestId=equipped?undefined:target.id;
-      c.path=path;c.destination=path.at(-1)??[...c.position];c.jobId=job.id;
-      job.assignedTo=c.id;job.state='working';job.label=equipped?'采集'+RESOURCE_NAMES[this.depositAt(station.x,station.z)!.resource]:'去木箱取石镐';
-      return true;
-    }
-    job.state='blocked';job.label=targets.length?'等待可达的采集工作位置':'等待可用石镐';
-    return false;
+    const path=this.buildingStand(station,c.position);
+    if(!path){job.state='blocked';job.label='等待可达的采集工作位置';return false;}
+    c.path=path;c.destination=path.at(-1)??[...c.position];c.jobId=job.id;
+    job.phase='work';job.assignedTo=c.id;job.state='working';
+    job.label='采集'+RESOURCE_NAMES[this.depositAt(station.x,station.z)!.resource];
+    return true;
   }
   private workMining(c:Colonist,job:Job,dt:number):void {
     const b=this.miningStation(job);
     if(!b){this.removeJob(job,false);return;}
+    // A legacy miner may still be walking to a tool chest. Redirect without touching its inventory.
+    if(job.phase==='pickup'){this.releasePerson(c);this.assignMining(c,job);return;}
     c.task=c.path.length?'前往'+job.label:job.label;
     if(!this.move(c,dt)||c.jobId!==job.id)return;
     const x=Math.floor(c.position[0]),z=Math.floor(c.position[2]);
-    if(job.phase==='pickup'){
-      const chest=this.s.buildings.find(box=>box.id===job.pickaxeChestId&&box.complete);
-      const slot=chest?.storage?.findIndex(s=>s?.resource===PICKAXE)??-1;
-      const dest=c.bag.indexOf(null);
-      if(chest?.storage && slot>=0 && dest>=0 && !this.hasPickaxe(c) && this.canWorkBeside(chest,x,z)){
-        c.bag[dest]=chest.storage[slot]!;chest.storage[slot]=null;
-      }
-      this.releasePerson(c);
-      if(this.hasPickaxe(c))this.assignMining(c,job);
-      return;
-    }
-    if(!this.hasPickaxe(c)||!this.canWorkBeside(b,x,z)){this.releasePerson(c);return;}
+    if(!this.canWorkBeside(b,x,z)){this.releasePerson(c);return;}
     job.progress+=dt*this.workRate(c,'mine');
     if(job.progress<job.work)return;
     const deposit=this.depositAt(b.x,b.z)!;
@@ -3047,7 +3035,6 @@ export class ColonySimulation {
     const complete=(kind:BuildingKind)=>this.s.buildings.find(b=>b.complete&&b.kind===kind);
     const desk=complete('researchDesk'),active=this.s.research.active;
     if(desk&&active&&!has('research',active))this.addJob('research',active,desk.x,desk.y,desk.z,RESEARCH_DEFS[active]!.work,'研究'+RESEARCH_DEFS[active]!.name).progress=this.s.research.progress[active]??0;
-    for(const c of this.s.colonists)if(c.disease>15&&!has('doctor',c.id))this.addJob('doctor',c.id,Math.floor(c.position[0]),c.position[1],Math.floor(c.position[2]),9,`治疗${c.name}`);
     for(const j of [...this.s.jobs]){
       if(j.type==='haul'&&!j.guideSale&&j.targetId!==PLAYER_DELIVERY_TARGET&&j.phase==='pickup'&&!this.s.items.some(i=>i.id===j.targetId))this.removeJob(j,true);
       if(j.type==='doctor'){const p=this.s.colonists.find(c=>c.id===j.targetId);if(!p||p.disease<=0)this.removeJob(j,true);else if(!j.assignedTo){j.x=Math.floor(p.position[0]);j.y=p.position[1];j.z=Math.floor(p.position[2]);}}
@@ -3166,7 +3153,7 @@ export class ColonySimulation {
     const ri=this.roomAt[Math.floor(c.position[0])+Math.floor(c.position[2])*this.world.width]??-1;
     c.comfort=ri>=0?this.rooms[ri]?.comfort??0:0;
     const temperature=ri>=0?this.rooms[ri]?.temperature??this.s.temperature:this.s.temperature;
-    if(temperature>34||temperature<1){c.health=clamp(c.health-dt*.018,5);c.disease=clamp(c.disease+dt*.015);}
+    if(temperature>34||temperature<1)c.health=clamp(c.health-dt*.018,5);
     if(c.hunger<8)c.health=clamp(c.health-dt*.08,5);
     else if(c.disease<10&&c.hunger>40)c.health=clamp(c.health+dt*.035);
     if(c.disease>0)c.disease=clamp(c.disease-dt*(c.personal?.kind==='patient'?.035:.008));
@@ -3179,7 +3166,6 @@ export class ColonySimulation {
     if(c.personal&&c.personal.kind!=='eat'&&c.hunger<20&&this.personal(c,'eat'))return;
     const available=!c.personal||c.personal.kind==='wander';
     if(available&&((c.hunger<34&&this.personal(c,'eat'))||(c.rest<20&&this.personal(c,'sleep'))))return;
-    if(available&&c.disease>38&&this.personal(c,'patient'))return;
     if(c.personal&&c.personal.kind!=='wander'){
       if(!this.move(c,dt)||!c.personal)return;
       const p=c.personal;p.elapsed+=dt;
@@ -4057,10 +4043,6 @@ export class ColonySimulation {
     this.s.lastDay=this.day();this.planCalendar();const roll=this.random();
     this.s.weather=roll<.1?'热浪':roll<.2?'寒潮':roll<.42?'细雨':roll<.64?'多云':'晴朗';
     this.event('weather',`第 ${this.day()} 天：${this.season()}，预计${this.s.weather}。留意居民需求与食品供应。`);
-    if(this.day()%3===2&&this.s.colonists.length){
-      const c=this.s.colonists[Math.floor(this.random()*this.s.colonists.length)]!;c.disease=Math.min(100,c.disease+45);c.health=Math.max(20,c.health-8);
-      this.event('health',`${c.name}出现季节性感冒。安排医生、药品与休养可帮助恢复。`);
-    }
     if(this.day()===4&&this.s.colonists.length<6){
       this.addColonist('远山',Math.floor(this.world.width/2)+1,Math.floor(this.world.depth/2)+3,3);this.event('arrival','旅人远山希望加入和平营地。他带来新的劳动力，也需要床位与食物。');
     }
@@ -4128,6 +4110,42 @@ export class ColonySimulation {
     return this.s.buildings.flatMap(({id,x,z,storage,storageClass})=>storage ? [{id,x,z,slots:storage,storageClass}] : []);
   }
 
+  // Keep old supplies out of circulation without occupying invisible inventory slots.
+  private suspendMedicine():void {
+    const s=this.s;
+    if(s.research.active==='medicine')s.research.active=null;
+    const drops=new Set(s.items.filter(i=>i.resource==='medicine').map(i=>i.id));
+    for(const job of [...s.jobs]){
+      if(job.type==='doctor'||(job.type==='research'&&job.targetId==='medicine')||
+        (job.type==='haul'&&(job.resource==='medicine'||drops.has(job.targetId)||!!job.reserved.medicine))){
+        const worker=s.colonists.find(c=>c.id===job.assignedTo);
+        this.removeJob(job,true);
+        if(worker)worker.task='等待工作';
+      }
+    }
+    let count=s.dormantMedicine??0;
+    const clearSlots=(slots:PlayerInventorySlot[],counted=false)=>{
+      slots.forEach((slot,i)=>{
+        if(slot?.resource!=='medicine')return;
+        if(!counted)count+=slot.count;
+        slots[i]=null;
+      });
+    };
+    for(const person of s.colonists){
+      person.disease=0;
+      if(person.personal?.kind==='patient'){this.releasePerson(person);person.task='等待工作';}
+      clearSlots(person.bag);
+    }
+    // Shared chests and shelf stacks are already included in the warehouse total.
+    for(const b of s.buildings)if(b.storage)clearSlots(b.storage,!!b.storageClass);
+    s.warehouseStacks=s.warehouseStacks.filter(stack=>stack.resource!=='medicine');
+    for(const item of s.items)if(item.resource==='medicine')count+=item.amount;
+    s.items=s.items.filter(item=>item.resource!=='medicine');
+    count+=s.resources.medicine;
+    if(count)s.dormantMedicine=count;
+    s.resources.medicine=0;
+  }
+
   load(data:unknown):void {
     const legacyWarehouse = (data as {warehouseLayout?:unknown}|null)?.warehouseLayout !== WAREHOUSE_LAYOUT;
     const convertedStacks: Pick<StoredStack, 'resource' | 'count' | 'premium'>[] = [];
@@ -4141,6 +4159,7 @@ export class ColonySimulation {
     this.deliveryMessage = undefined;
     this.controlled=null;
     this.s=validated;this.terrainCellViews.clear();this.terrainIndexDirty=true;this.rebuildBuildings();this.refreshGround();this.refreshTerrainPlans();
+    this.suspendMedicine();
     // Old pasture gates were physically open. Give any occupants room to clear the doorway.
     for(const b of this.manualDoors){
       if((b.previousBoundary?.kind??b.kind)==='pastureGate'&&!b.doorOpen&&(this.occupiedByActor(b,0,this.people())||this.doorHoldingAnimal(b))){
@@ -4151,7 +4170,7 @@ export class ColonySimulation {
     this.navigationDirty=true;this.updateRooms();
     this.moveObstructedGroundStorage();
     if (legacyWarehouse) this.storeInitialSupplies();
-    else for (const stack of convertedStacks) this.putInAvailableStorage(stack.resource, stack.count, stack);
+    else for (const stack of convertedStacks) if(stack.resource!=='medicine')this.putInAvailableStorage(stack.resource, stack.count, stack);
     for(const [i,c] of this.s.colonists.entries()){
       if(!this.overlapsChest(c.position) && !this.s.colonists.slice(0,i).some(other=>residentsOverlap(c.position,other.position)))continue;
       const free=this.closestOpen(c.position[0],c.position[2],false,p=>!this.residentAt(p,c.id));
@@ -4180,6 +4199,7 @@ export class ColonySimulation {
     const fail=():never=>{throw new Error('殖民地存档数据不完整、损坏或版本不兼容。');};
     if(!data||typeof data!=='object')fail();
     const s=copy(data) as Omit<SavedState,'version'|'warehouseLayout'> & {version:1|2|3;warehouseLayout?:number;chests?:ChestView[];playerBag?:PlayerInventorySlot[];bagSelected?:number;trade?:unknown;bills?:unknown};
+    if(s.dormantMedicine!==undefined&&(!Number.isSafeInteger(s.dormantMedicine)||s.dormantMedicine<0))fail();
     if(s.version!==1&&s.version!==2&&s.version!==3)fail();
     s.depositRemaining??={};
     if(s.releasedAnimals===undefined)s.releasedAnimals=[];

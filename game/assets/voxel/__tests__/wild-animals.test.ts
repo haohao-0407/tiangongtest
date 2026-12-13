@@ -66,7 +66,7 @@ it('moves wild animals out of the full rotated blueprint and restores their exac
 });
 
 it('rejects a blueprint, chest and carried facility before changing resources when the animal has no safe exit', () => {
-  const world = new VoxelWorld('valley', size), sim = new ColonySimulation(world);
+  const world = new VoxelWorld('valley', size), sim = new ColonySimulation(world, 'stocked-fixture');
   const animal = world.getWildAnimals().find(a => stockAnimalId(a) === 'pig-33-53')!;
   const { x, y, z } = animal;
   for (const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]) world.set(x+dx,y-1,z+dz,BLOCK.Sand);

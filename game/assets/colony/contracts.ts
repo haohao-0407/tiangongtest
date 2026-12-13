@@ -153,27 +153,31 @@ export type BuildingKind =
   // 农业类——种植区是区域标记，不走建筑
   | 'shearingStand'|'loom'
   | 'hydroponics'|'sprinkler'|'greenhouseWall'|'scarecrow'|'compostBin';
-export type BuildingCategory = 'structure'|'furniture'|'production'|'agriculture'|'core';
+export const BUILDING_CATEGORIES = {
+  core: '核心', structure: '结构', furniture: '家居',
+  production: '生产', agriculture: '农牧', facilities: '设施',
+} as const;
+export type BuildingCategory = keyof typeof BUILDING_CATEGORIES;
 export type BuildingRotation = 0|1|2|3;
-export interface BuildingDefinition { id: BuildingKind; name: string; description: string; cost: Partial<Resources>; work: number; research?: string; power: number; blocking: boolean; color: [number,number,number]; footprint?:[number,number]; height?:number; category?: BuildingCategory; storageSlots?:number }
+export interface BuildingDefinition { id: BuildingKind; name: string; description: string; cost: Partial<Resources>; work: number; research?: string; power: number; blocking: boolean; color: [number,number,number]; footprint?:[number,number]; height?:number; category: BuildingCategory; storageSlots?:number }
 export const BUILDING_DEFS: Record<BuildingKind,BuildingDefinition> = {
   sugarPress,
-  extractionStation:{id:'extractionStation',name:'采集站',description:'建在石料点或铁矿点上。右键采集站可设定采集数量。居民携石镐采集，由搬运员送仓。',cost:balance.buildingCosts.extractionStation,work:12,power:0,blocking:true,color:[.62,.48,.32],category:'production'},
-  pastureGate:{id:'pastureGate',name:'牧场门',description:'居民可以开门通行并领动物进场，也可以手动开关。',cost:balance.buildingCosts.pastureGate,work:4,power:0,blocking:true,color:[.6,.39,.2],category:'structure'},
+  extractionStation:{id:'extractionStation',name:'采集站',description:'建在石料点或铁矿点上。右键采集站可设定采集数量。居民到站采集，由搬运员送仓。',cost:balance.buildingCosts.extractionStation,work:12,power:0,blocking:true,color:[.62,.48,.32],category:'production'},
+  pastureGate:{id:'pastureGate',name:'牧场门',description:'居民可以开门通行并领动物进场，也可以手动开关。',cost:balance.buildingCosts.pastureGate,work:4,power:0,blocking:true,color:[.6,.39,.2],category:'agriculture'},
   milker:{id:'milker',name:'挤奶器',description:'在牧场内为成年母牛挤奶。',cost:balance.buildingCosts.milker,work:12,power:0,blocking:true,color:[.7,.75,.7],category:'agriculture'},
   henNest:{id:'henNest',name:'鸡窝',description:'居民在巢内收取母鸡产下的蛋。',cost:balance.buildingCosts.henNest,work:6,power:0,blocking:true,color:[.73,.59,.27],category:'agriculture'},
   shearingStand:{id:'shearingStand',name:'剪毛台',description:'建在牧场内。每只成年羊每天可剪出 2 份羊毛。',cost:balance.buildingCosts.shearingStand,work:8,power:0,blocking:true,color:[.68,.47,.29],category:'agriculture'},
   loom:{id:'loom',name:'织布机',description:'居民手工将 2 份羊毛织成 1 份布料。',cost:balance.buildingCosts.loom,work:14,power:0,blocking:true,color:[.59,.40,.24],footprint:[2,1],category:'production'},
   campfirePlaza:{id:'campfirePlaza',name:'篝火晚会广场',description:'居民整地、搭台设宴。完工当晚，全村围火相聚。',footprint:[26,22],height:4,cost:balance.buildingCosts.campfirePlaza,work:72,power:0,blocking:false,color:[.86,.52,.23],category:'core'},
-  bed:{id:'bed',name:'木床',description:'为居民提供安稳睡眠。',cost:balance.buildingCosts.bed,work:18,power:0,blocking:true,color:[0.60,0.42,0.23],footprint:[1,2]},
-  table:{id:'table',name:'餐桌',description:'就餐与休闲，改善心情。',cost:balance.buildingCosts.table,work:16,power:0,blocking:true,color:[0.64,0.44,0.23]},
-  stove:{id:'stove',name:'炉灶',description:'村民按制作清单烹饪料理。',cost:balance.buildingCosts.stove,work:24,power:0,blocking:true,color:[0.40,0.43,0.44]},
-  workbench:{id:'workbench',name:'工作台',description:'研究后可按制作清单加工零件。',cost:balance.buildingCosts.workbench,work:28,power:0,blocking:true,color:[0.58,0.40,0.23],footprint:[2,1]},
-  researchDesk:{id:'researchDesk',name:'研究桌',description:'分配研究项目，由居民逐步研究。',cost:balance.buildingCosts.researchDesk,work:25,power:0,blocking:true,color:[0.40,0.49,0.55]},
-  solar:{id:'solar',name:'太阳能板',description:'晴天白昼发电，阴雨天减产。',cost:balance.buildingCosts.solar,work:36,research:'electricity',power:-120,blocking:true,color:[0.19,0.35,0.55]},
-  battery:{id:'battery',name:'蓄电池',description:'保存白天余电，在夜间供电。',cost:balance.buildingCosts.battery,work:30,research:'electricity',power:0,blocking:true,color:[0.40,0.47,0.29]},
-  cooler:{id:'cooler',name:'冷藏机',description:'消耗 45 W。仓储食物、饮品连续冷藏满一天后获得保鲜或冰镇，售价提高 20%，到次日零点失效。',cost:balance.buildingCosts.cooler,work:35,research:'refrigeration',power:45,blocking:true,color:[0.59,0.72,0.73]},
-  medicalBed:{id:'medicalBed',name:'医护床',description:'病人休养并接受医护治疗。',cost:balance.buildingCosts.medicalBed,work:30,research:'medicine',power:0,blocking:true,color:[0.80,0.85,0.79],footprint:[1,2]},
+  bed:{id:'bed',name:'木床',description:'为居民提供安稳睡眠。',cost:balance.buildingCosts.bed,work:18,power:0,blocking:true,color:[0.60,0.42,0.23],footprint:[1,2],category:'furniture'},
+  table:{id:'table',name:'餐桌',description:'就餐与休闲，改善心情。',cost:balance.buildingCosts.table,work:16,power:0,blocking:true,color:[0.64,0.44,0.23],category:'furniture'},
+  stove:{id:'stove',name:'炉灶',description:'村民按制作清单烹饪料理。',cost:balance.buildingCosts.stove,work:24,power:0,blocking:true,color:[0.40,0.43,0.44],category:'production'},
+  workbench:{id:'workbench',name:'工作台',description:'研究后可按制作清单加工零件。',cost:balance.buildingCosts.workbench,work:28,power:0,blocking:true,color:[0.58,0.40,0.23],footprint:[2,1],category:'production'},
+  researchDesk:{id:'researchDesk',name:'研究桌',description:'分配研究项目，由居民逐步研究。',cost:balance.buildingCosts.researchDesk,work:25,power:0,blocking:true,color:[0.40,0.49,0.55],category:'facilities'},
+  solar:{id:'solar',name:'太阳能板',description:'晴天白昼发电，阴雨天减产。',cost:balance.buildingCosts.solar,work:36,research:'electricity',power:-120,blocking:true,color:[0.19,0.35,0.55],category:'facilities'},
+  battery:{id:'battery',name:'蓄电池',description:'保存白天余电，在夜间供电。',cost:balance.buildingCosts.battery,work:30,research:'electricity',power:0,blocking:true,color:[0.40,0.47,0.29],category:'facilities'},
+  cooler:{id:'cooler',name:'冷藏机',description:'消耗 45 W。仓储食物、饮品连续冷藏满一天后获得保鲜或冰镇，售价提高 20%，到次日零点失效。',cost:balance.buildingCosts.cooler,work:35,research:'refrigeration',power:45,blocking:true,color:[0.59,0.72,0.73],category:'facilities'},
+  medicalBed:{id:'medicalBed',name:'医护床',description:'病人休养并接受医护治疗。',cost:balance.buildingCosts.medicalBed,work:30,research:'medicine',power:0,blocking:true,color:[0.80,0.85,0.79],footprint:[1,2],category:'furniture'},
   wall:{id:'wall',name:'石墙',description:'原石砌成的厚墙，连续墙面可形成嵌窗。',cost:balance.buildingCosts.wall,work:9,power:0,blocking:true,color:[0.61,0.63,0.57],height:2,category:'structure'},
   door:{id:'door',name:'木门',description:'上下两格组成一扇门。打开通行，关闭围合房间。',cost:balance.buildingCosts.door,work:12,power:0,blocking:true,color:[0.54,0.36,0.20],height:2,category:'structure'},
   floor:{id:'floor',name:'木地板',description:'可通行，提升封闭房间舒适度。',cost:balance.buildingCosts.floor,work:5,power:0,blocking:false,color:[0.70,0.52,0.31],category:'structure'},
@@ -186,12 +190,12 @@ export const BUILDING_DEFS: Record<BuildingKind,BuildingDefinition> = {
   fence:{id:'fence',name:'栅栏',description:'轻质围挡，划分地块。',cost:balance.buildingCosts.fence,work:4,power:0,blocking:true,color:[0.70,0.56,0.34],category:'structure'},
 
   // ---- 家具类 ----
-  chest:{id:'chest',name:'木箱',description:`独立储物 · ${CHEST_SLOTS} 格`,cost:balance.buildingCosts.chest,work:8,power:0,blocking:true,color:[0.60,0.42,0.23],category:'furniture',storageSlots:CHEST_SLOTS},
+  chest:{id:'chest',name:'木箱',description:`独立储物 · ${CHEST_SLOTS} 格`,cost:balance.buildingCosts.chest,work:8,power:0,blocking:true,color:[0.60,0.42,0.23],category:'facilities',storageSlots:CHEST_SLOTS},
   bedroll:{id:'bedroll',name:'地铺',description:'最简陋的睡眠点。',cost:balance.buildingCosts.bedroll,work:6,power:0,blocking:true,color:[0.68,0.58,0.42],category:'furniture'},
   doubleBed:{id:'doubleBed',name:'双人床',description:'两位居民同住，节省空间。',cost:balance.buildingCosts.doubleBed,work:26,power:0,blocking:true,color:[0.60,0.42,0.23],footprint:[2,2],category:'furniture'},
   chair:{id:'chair',name:'椅子',description:'就餐与休闲。',cost:balance.buildingCosts.chair,work:8,power:0,blocking:true,color:[0.64,0.44,0.23],category:'furniture'},
   stool:{id:'stool',name:'凳子',description:'最简单的座位。',cost:balance.buildingCosts.stool,work:4,power:0,blocking:true,color:[0.66,0.47,0.27],category:'furniture'},
-  shelf:{id:'shelf',name:'储物架',description:`自动规划为仓储区 · ${SHELF_BAYS} 个分区，每区可按体积放置物资。`,cost:balance.buildingCosts.shelf,work:16,power:0,blocking:true,color:[0.56,0.39,0.22],footprint:[2,1],height:2,category:'furniture'},
+  shelf:{id:'shelf',name:'储物架',description:`自动规划为仓储区 · ${SHELF_BAYS} 个分区，每区可按体积放置物资。`,cost:balance.buildingCosts.shelf,work:16,power:0,blocking:true,color:[0.56,0.39,0.22],footprint:[2,1],height:2,category:'facilities'},
   planter:{id:'planter',name:'盆栽',description:'室内绿植，提升心情。',cost:balance.buildingCosts.planter,work:8,power:0,blocking:true,color:[0.42,0.60,0.36],category:'furniture'},
   painting:{id:'painting',name:'挂画',description:'墙上装饰，提升心情。',cost:balance.buildingCosts.painting,work:10,power:0,blocking:false,color:[0.72,0.56,0.38],category:'furniture'},
   sculpture:{id:'sculpture',name:'雕塑',description:'艺术台产物，大幅提升心情。',cost:balance.buildingCosts.sculpture,work:22,power:0,blocking:true,color:[0.72,0.70,0.64],category:'furniture'},
@@ -212,7 +216,7 @@ export const BUILDING_DEFS: Record<BuildingKind,BuildingDefinition> = {
   pickleBarrel:{id:'pickleBarrel',name:'腌制桶',description:'果蔬腌制成腌菜。',cost:balance.buildingCosts.pickleBarrel,work:18,power:0,blocking:true,color:[0.58,0.44,0.28],category:'production'},
   brewBarrel:{id:'brewBarrel',name:'酿酒桶',description:'发酵酿酒。',cost:balance.buildingCosts.brewBarrel,work:22,power:0,blocking:true,color:[0.52,0.38,0.26],category:'production'},
   cheesePress:{id:'cheesePress',name:'奶酪机',description:'牛奶加工成奶酪。',cost:balance.buildingCosts.cheesePress,work:20,power:0,blocking:true,color:[0.78,0.72,0.50],category:'production'},
-  advancedResearchDesk:{id:'advancedResearchDesk',name:'高级研究台',description:'研究速度更快。',cost:balance.buildingCosts.advancedResearchDesk,work:34,research:'electricity',power:10,blocking:true,color:[0.36,0.46,0.54],category:'production'},
+  advancedResearchDesk:{id:'advancedResearchDesk',name:'高级研究台',description:'研究速度更快。',cost:balance.buildingCosts.advancedResearchDesk,work:34,research:'electricity',power:10,blocking:true,color:[0.36,0.46,0.54],category:'facilities'},
   artBench:{id:'artBench',name:'艺术台',description:'雕刻雕塑与装饰。',cost:balance.buildingCosts.artBench,work:24,power:0,blocking:true,color:[0.68,0.56,0.42],category:'production'},
 
   // ---- 农业类 ----

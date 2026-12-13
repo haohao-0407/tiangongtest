@@ -7,7 +7,7 @@ import {cardLayers} from '../warehouse.ts';
 function setup(){
   const world=VoxelWorld.deserialize(JSON.stringify({version:1,generatorVersion:1,seed:'multiblock-test',size:[48,24,48],edits:[]}));
   const edits=[];for(let z=0;z<48;z++)for(let x=0;x<48;x++)for(let y=1;y<24;y++)edits.push({x,y,z,block:y<5?BLOCK.Dirt:y===5?BLOCK.Grass:BLOCK.Air});world.edit(edits);
-  const sim=new ColonySimulation(world),save:any=sim.serialize();
+  const sim=new ColonySimulation(world, 'stocked-fixture'),save:any=sim.serialize();
   save.resources.plank=48;
   save.buildings=[];save.jobs=[];save.zones=[];save.crops=[];save.items=[];save.terrainPlans=[];
   save.colonists.forEach((c:any,i:number)=>{c.position=[12.5+i,6,12.5];c.personal=null;c.path=[];c.destination=null;c.jobId=null;JOB_TYPES.forEach(j=>c.priorities[j]=0);});sim.load(save);
@@ -285,7 +285,7 @@ describe('one authoritative object across rotated three-dimensional cells',()=>{
     expect(sim.command({action:'build',kind:'bed',x:20,z:20,target:7}).ok).toBe(false);
   });
   it('uses full starter beds and workbenches without overlapping any voxel',()=>{
-    const{world}=setup(),sim=new ColonySimulation(world),cells=new Set<string>();
+    const{world}=setup(),sim=new ColonySimulation(world, 'stocked-fixture'),cells=new Set<string>();
     const initial=sim.snapshot();expect(initial.buildings.filter(b=>b.kind==='bed')).toHaveLength(3);
     for(const b of initial.buildings){expect({w:b.w,h:b.h,d:b.d}).toEqual(buildingDimensions(b.kind,b.rotation));for(const p of buildingParts(b)){const key=`${p.x},${p.y},${p.z}`;expect(cells.has(key)).toBe(false);cells.add(key);}}
   });

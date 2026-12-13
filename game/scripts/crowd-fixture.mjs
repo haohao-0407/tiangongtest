@@ -11,7 +11,7 @@ export async function crowdFixture(kind){
   const {VoxelWorld}=await tsImport('../assets/voxel/model.ts',import.meta.url);
   const world=VoxelWorld.deserialize(createFacadeTerrainFixture());
   for(const tree of world.getTrees())world.removeTree(tree.id,{recordHistory:false});
-  const sim=new ColonySimulation(world),save=sim.serialize();
+  const sim=new ColonySimulation(world, 'stocked-fixture'),save=sim.serialize();
   const template=save.buildings.find(b=>b.kind==='bed');
   save.buildings=[];
   const add=(kind,x,z,w,d)=>save.buildings.push({...template,id:'fixture-'+x+'-'+z,kind,x,y:5,z,w,d,h:kind==='wall'?2:1});

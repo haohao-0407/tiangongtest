@@ -11,8 +11,8 @@ import { RenderQueue, type AssetHandle } from '@forgeax/engine/types';
 import { CharacterView } from './character-view.ts';
 import { extractionStationModel, type ColonyModels } from './colony-models.ts';
 import { FARM_SOIL_HEIGHT, type CropCards } from './crop-cards.ts';
-import { BLOCK, depositResource, type VoxelWorld } from '../voxel/model.ts';
-import { buildChunkMesh } from '../voxel/mesh.ts';
+import { depositResource, type VoxelWorld } from '../voxel/model.ts';
+import { dirtBlockMesh } from '../voxel/mesh.ts';
 import type { WallPanel } from '../voxel/pcg/facade.ts';
 import { WALL_HEIGHT } from '../voxel/pcg/rules.ts';
 import { BUILDING_DEFS, STORAGE_QUARTERS, buildingItemKind, isToolKind, type BuildingKind, type BuildingView, type CropKind, type PlayerInventorySlot, type StoredStack } from './contracts.ts';
@@ -103,9 +103,7 @@ export class ColonyView {
     this.cube=assets.create(createBoxGeometry(1,1,1).unwrap()).unwrap();
     this.structureMeshes=new StructureMeshes(assets);
     this.roomFloor=new RoomFloorView(world,assets,terrainMaterial);
-    const dirt = buildChunkMesh({ width: 1, height: 1, depth: 1,
-      get: (x, y, z) => x === 0 && y === 0 && z === 0 ? BLOCK.Dirt : BLOCK.Air,
-    }, { x: 0, y: 0, z: 0 })!;
+    const dirt = dirtBlockMesh();
     this.dirt = { mesh: assets.create(dirt).unwrap(), material: terrainMaterial, visual: 'dirt-voxel' };
   }
   private inventoryModel(resource: string): ItemVisual | undefined {

@@ -1,3 +1,4 @@
+import { mark, newTutorial, restoreTutorial, tutorialAction, tutorialOrder, tutorialWorld, type Tutorial } from './tutorial.ts';
 import { isMarqueeTool, mapProjection, selectZone, zoneFace, type ZoneSelection, type ZoneGesture } from './zone-selection.ts';
 import type {} from '@forgeax/engine/app';
 import type { GameProjectionValue } from '@forgeax/engine/app';
@@ -483,7 +484,39 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         waitForLeftRelease = true;
         status = message; refreshState = true;
       };
+      let tutorial:Tutorial|null = newTutorial();
+      let marker:Point|undefined, markerKey='';
+      const tutorialMarker = ():Point|undefined => {
+        const step=tutorial?.step;
+        if (step!==4 && step!==10 && step!==11) return;
+        const x=Math.floor(target[0]), z=Math.floor(target[2]);
+        const nearest=(points:readonly {x:number;y:number;z:number}[])=>{
+          let best=Infinity, pos:Point|undefined;
+          for (const p of points) {
+            const d=(p.x-x)**2+(p.z-z)**2;
+            if(d<best){best=d;pos=[p.x,p.y,p.z];}
+          }
+          return pos;
+        };
+        if(step===10) return nearest(animalView.readPoses().filter(a=>a.state==='wild'));
+        const key=[step,Math.floor(x/6),Math.floor(z/6),voxels.revision,tutorial?.trees.length,colonyState.buildings.length].join('/');
+        if(key===markerKey) return marker;
+        markerKey=key;
+        if(step===4){
+          const tree=nearest(voxels.getTrees().filter(p=>!tutorial?.trees.includes(p.id)));
+          return marker=tree && [tree[0]+.5,tree[1]+2,tree[2]+.5];
+        }
+        const station=colonyState.buildings.find(b=>b.kind==='extractionStation' && b.mining?.remaining);
+        if(station) return marker=[station.x+.5,station.y+1,station.z+.5];
+        marker=undefined;
+        for(let r=0;r<=40;r++) for(let i=-r;i<=r;i++) for(const [a,b] of [[x+i,z-r],[x+i,z+r],[x-r,z+i],[x+r,z+i]] as const){
+          if(a>=0&&b>=0&&a<voxels.width&&b<voxels.depth&&colony.depositAt(a,b)?.remaining)
+            return marker=[a+.5,voxels.terrainHeight(a,b),b+.5];
+        }
+        return marker;
+      };
       const readHud = () => ({
+        tutorial, tutorialMarker:tutorialMarker(),
         seed: voxels.seed, selected, mode, tool, crop, colony: colonyState,
         edits: voxels.editCount, revision: voxels.revision, manualCropEdits, mapToolReturn,
         undo: tool.startsWith('sandbox:') && voxels.canUndo, redo: tool.startsWith('sandbox:') && voxels.canRedo, hoverCell: hoverCell ? [...hoverCell] : null,
@@ -529,6 +562,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         };
       };
       const publish = () => {
+        if(tutorial) tutorialWorld(tutorial,colonyState);
         port?.postMessage({ type: 'voxel:state', ...readHud() });
         refreshState = false;
         motionHudDirty = false;
@@ -576,6 +610,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       };
       const execute = (command: ColonyCommand) => {
         const result = colony.command(command); status = result.message; colonyState = colony.snapshot(); refreshState = true;
+        if(result.ok && tutorial) tutorialOrder(tutorial,command,colonyState);
         // 音效：命令成功/失败按动作分支，失败统一走 error 音
         if (!result.ok) playThrottled('ui_error', 600, { volume: 0.45 });
         else if (command.action === 'build' || command.action === 'place-chest') playSound('ui_build_place', { volume: 0.55 });
@@ -717,6 +752,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         const nextColony = new ColonySimulation(nextWorld);
         if (parsed?.version === 2) nextColony.load(parsed.colony);
         closeMerchantConversation();
+        tutorial=restoreTutorial(parsed?.tutorial); markerKey='';
         voxels = nextWorld; colony = nextColony; colonyState = colony.snapshot();
         resetCharacterInterpolation = true; simViewElapsed = SCENE_REFRESH_INTERVAL;
         connectPlayerOccupancy(); selectedBuildingId = null; hoverBuildingId = null; hoverBuildingPart = null; buildRotation = 0;
@@ -729,11 +765,15 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         chunks.clear();
         lastTerrainRevision = -1; lastEdit = null; tool = 'inspect'; mapToolMenu = null; crop = DEFAULT_CROP; home(); changed('已恢复地图、居民、任务和生产进度');
         godReturn = { target: [...target], yaw, pitch, distance };
-        port?.postMessage({ type: 'voxel:loaded', data: JSON.stringify({ version: 2, voxel: voxels.serialize(), colony: colony.serialize() }) });
+        port?.postMessage({ type: 'voxel:loaded', data: JSON.stringify({ version: 2, tutorial, voxel: voxels.serialize(), colony: colony.serialize() }) });
       };
       receive = (event: MessageEvent) => {
         const c = event.data;
         if (stopped || c?.type !== 'voxel:command') return;
+        if(c.action==='tutorial'){
+          tutorial=tutorialAction(tutorial,c.value,c.step);
+          markerKey=''; publish(); return;
+        }
         if (c.action === 'cancel-animal-grab') { stopAnimalGrab(); return; }
         if (c.action === 'animal-pointer') {
           animalPointerOutside = c.inside !== true;
@@ -865,6 +905,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           if (c.action === 'reseed' && typeof c.seed === 'string' && c.seed.trim()) {
             stopAnimalGrab();
             cancelStroke(); buildHeight = null;
+            tutorial=newTutorial(); markerKey='';
             voxels = new VoxelWorld(c.seed.trim().slice(0, 80)); colony = new ColonySimulation(voxels); colonyState = colony.snapshot();
             resetCharacterInterpolation = true; simViewElapsed = SCENE_REFRESH_INTERVAL;
             closeMerchantConversation();
@@ -881,7 +922,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           if (c.action === 'save') {
             if(followId)colony.updateControlledPose([player.x,player.y,player.z],player.facing,vitals.stamina);
             pcgView.update(voxels, colony.renderState().buildings);
-            port?.postMessage({ type: 'voxel:save', data: JSON.stringify({version:2,voxel:voxels.serialize(),colony:colony.serialize()}) });
+            port?.postMessage({ type: 'voxel:save', data: JSON.stringify({version:2,tutorial,voxel:voxels.serialize(),colony:colony.serialize()}) });
           }
           if (c.action === 'load' && typeof c.data === 'string') loadSave(c.data);
           if (c.action === 'home') home();
@@ -1135,6 +1176,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
               const back = (nextBack * dt - changeBack * progress * rampSeconds / 2) * distance * .32;
               panRight = nextRight; panBack = nextBack;
               if (right || back) {
+                if(dx || dz) mark(tutorial,'pan');
                 target[0] = clamp(target[0] + Math.cos(panYaw) * right + Math.sin(panYaw) * back, 0, voxels.width);
                 target[2] = clamp(target[2] - Math.sin(panYaw) * right + Math.cos(panYaw) * back, 0, voxels.depth);
                 motionHudDirty = true;
@@ -1166,6 +1208,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
 
             // Engine wheelDelta accumulates signed notches for the current frame.
             if (!uiHover && input.mouse.wheelDelta) {
+              mark(tutorial,'zoom');
               const [nearest, farthest] = viewMode === 'character' ? [5, 40] : [15, 100];
               const zoomFactor = Math.exp(clamp(input.mouse.wheelDelta, -3, 3) * 0.12);
               const base = zoomTarget !== null && (zoomTarget - distance) * input.mouse.wheelDelta > 0 ? zoomTarget : distance;

@@ -5,7 +5,7 @@ import { DISH_TYPES, type ColonySnapshot } from '../contracts.ts';
 
 function setup(seed='colony-test') {
   const world = VoxelWorld.deserialize(JSON.stringify({ version: 1, generatorVersion: 1, seed, size: [48,24,48], edits: [] }));
-  const sim = new ColonySimulation(world), save = raw(sim);
+  const sim = new ColonySimulation(world, 'stocked-fixture'), save = raw(sim);
   save.resources.plank = 48;
   sim.load(save);
   return { world, sim };
@@ -29,7 +29,19 @@ const chooseFirst = (sim:ColonySimulation) => {
 };
 
 describe('peaceful colony and fixed-step persistence',()=>{
-  it('starts with real residents, facilities, stores and growing jobs',()=>{
+  it('starts with exactly three empty-handed residents and no possessions even after reload',()=>{
+    const world=new VoxelWorld('bare-start');
+    const sim=new ColonySimulation(world);
+    for(let pass=0;pass<2;pass++){
+      const c=sim.snapshot();
+      expect(c.colonists).toHaveLength(3);
+      expect(c.colonists.every(p=>p.bag.every(slot=>!slot)&&!Object.keys(p.carrying).length)).toBe(true);
+      expect(Object.values(c.resources).every(n=>n===0)).toBe(true);
+      for(const list of [c.buildings,c.chests,c.zones,c.crops,c.items,c.warehouseStacks,c.jobs,c.terrainPlans]) expect(list).toHaveLength(0);
+      sim.load(sim.serialize());
+    }
+  });
+  it('supports a stocked scenario with facilities, stores and growing jobs',()=>{
     const{sim}=setup(),s=sim.snapshot();
     expect(s.colonists).toHaveLength(3);
     expect(s.buildings.filter(b=>b.kind==='bed'&&b.complete)).toHaveLength(3);
@@ -39,8 +51,8 @@ describe('peaceful colony and fixed-step persistence',()=>{
     expect(s.jobs.some(j=>j.type==='grow')).toBe(true);
     expect(s.colonists.every(c=>Object.values(c.priorities).every(p=>p>=0&&p<=4))).toBe(true);
   });
-  it('starts with a larger stockpile, two working shelves and enough slots for every starting supply',()=>{
-    const sim=new ColonySimulation(new VoxelWorld());
+  it('loads a stocked fixture with a larger stockpile, two working shelves and enough slots for every starting supply',()=>{
+    const sim=new ColonySimulation(new VoxelWorld(), 'stocked-fixture');
     const initial=sim.snapshot();
     const ground=initial.zones.find(zone=>zone.kind==='stockpile'&&!zone.shelfId)!;
     expect([ground.w,ground.d]).toEqual([9,9]);
@@ -500,9 +512,10 @@ describe('resident needs and civilian production',()=>{
     const before=sim.snapshot().resources.bread;run(sim,500);
     expect(sim.snapshot().colonists.every(c=>c.hunger>10)).toBe(true);expect(sim.snapshot().resources.bread).toBeLessThan(before);
   });
-  it('medical rest can be interrupted to eat rather than starving beside available food',()=>{
+  it('residents stay disease-free across days and still eat normally',()=>{
     const{sim}=setup();for(const c of sim.snapshot().colonists)sim.command({action:'priority',colonistId:c.id,job:'doctor',value:0});
-    run(sim,700);const s=sim.snapshot();expect(s.colonists.some(c=>c.disease>15)).toBe(true);
+    run(sim,700);const s=sim.snapshot();expect(s.colonists.every(c=>c.disease===0)).toBe(true);
+    expect(s.events.some(e=>e.type==='health')).toBe(false);
     expect(s.colonists.every(c=>c.hunger>5)).toBe(true);expect(s.resources.cabbage+s.resources.bread).toBeGreaterThan(0);
   });
   it('beds improve rest more than sleeping on the ground',()=>{
@@ -572,7 +585,7 @@ describe('resident needs and civilian production',()=>{
   });
   it('preserves planted varieties through save and harvests each crop as its own item', () => {
     const world = new VoxelWorld();
-    const sim = new ColonySimulation(world);
+    const sim = new ColonySimulation(world, 'stocked-fixture');
     const kinds = CROP_KINDS;
     const starterCrops = new Set(sim.snapshot().crops.map(crop => crop.id));
     expect(sim.command({ action: 'designate', kind: 'farm', crop: 'corn', x: 127, z: 134 }).ok).toBe(false);
@@ -697,7 +710,7 @@ describe('resident needs and civilian production',()=>{
   });
   it('grants seeds to old saves once, blocks empty farms and preserves or refunds the reserved seed', () => {
     const world = new VoxelWorld();
-    const sim = new ColonySimulation(world);
+    const sim = new ColonySimulation(world, 'stocked-fixture');
     const legacy = raw(sim);
     for (const seed of CROP_SEEDS) {
       expect(legacy.resources[seed]).toBe(9);
@@ -738,7 +751,7 @@ describe('resident needs and civilian production',()=>{
     expect(sown.resources.tomatoSeed).toBe(0);
   });
   it('uses blueberries from the warehouse to sow and refunds a cancelled planting reservation', () => {
-    const sim = new ColonySimulation(new VoxelWorld());
+    const sim = new ColonySimulation(new VoxelWorld(), 'stocked-fixture');
     const save = raw(sim);
     save.resources.blueberry = 1;
     save.resources.cabbageSeed = 0;
@@ -774,10 +787,25 @@ describe('resident needs and civilian production',()=>{
     expect(sim.snapshot().resources.cabbage).toBe(save.resources.cabbage + 2);
     expect(sim.snapshot().jobs.some(job => job.type === 'cook' || job.type === 'craft')).toBe(false);
   });
-  it('doctors reserve medicine and treat disease at the patient location',()=>{
-    const{sim}=setup();onlyJob(sim,'doctor');const data=raw(sim);data.colonists[0].disease=65;data.colonists[0].health=60;sim.load(data);const before=sim.snapshot();
-    run(sim,50);const after=sim.snapshot();expect(after.metrics.treated).toBeGreaterThan(0);expect(after.colonists[0]!.disease).toBeLessThan(20);
-    expect(after.resources.medicine).toBeLessThan(before.resources.medicine);expect(after.colonists[0]!.health).toBeGreaterThan(before.colonists[0]!.health);
+  it('suspends sickness and stores legacy medicine once without consuming slots',()=>{
+    const {sim}=setup(),data=raw(sim);
+    expect(data.resources.medicine).toBe(0);
+    data.colonists[0].disease=65;
+    data.colonists[0].bag[5]={resource:'medicine',count:3};
+    data.resources.medicine=12;
+    data.research.active='medicine';
+    data.research.progress.medicine=10;
+    sim.load(data);
+    expect(sim.command({action:'research',id:'medicine'}).ok).toBe(false);
+    sim.load(sim.serialize());
+    run(sim,50);
+    const after=sim.snapshot();
+    expect(after.colonists[0]!.disease).toBe(0);
+    expect(after.colonists[0]!.bag[5]).toBeNull();
+    expect(after.research.active).toBeNull();
+    expect(after.jobs.some(job=>job.type==='doctor')).toBe(false);
+    expect(after.resources.medicine).toBe(0);
+    expect(raw(sim).dormantMedicine).toBe(15);
   });
   it('lets the player fell a tree directly and clears the queued chop',()=>{
     const{sim,world}=setup();onlyJob(sim,'chop');
@@ -1014,10 +1042,10 @@ describe('research, shelter, electricity and colony events',()=>{
     expect(sim.command({ action: 'trade' })).toEqual({ ok: false, message: '未知营地指令。' });
     expect(sim.serialize()).toEqual(restored);
   });
-  it('advances seasons, weather, illness and peaceful arrivals without combat events',()=>{
+  it('advances seasons, weather and peaceful arrivals without illness or combat events',()=>{
     const{sim}=setup();run(sim,DAY_SECONDS*4);const s=sim.snapshot();
     expect(s.day).toBeGreaterThanOrEqual(5);expect(s.colonists).toHaveLength(4);
-    expect(s.events.some(e=>e.type==='arrival')).toBe(true);expect(s.events.some(e=>e.type==='health')).toBe(true);expect(s.events.some(e=>e.type==='weather')).toBe(true);
+    expect(s.events.some(e=>e.type==='arrival')).toBe(true);expect(s.events.some(e=>e.type==='health')).toBe(false);expect(s.events.some(e=>e.type==='weather')).toBe(true);
     expect(s.events.some(e => /商队|贸易/.test(e.text))).toBe(false);
     expect(s.events.some(e=>/袭击|敌人|战斗|武器|击杀/.test(e.text))).toBe(false);
     expect(RESOURCE_TYPES.every(r=>s.resources[r]>=0)).toBe(true);

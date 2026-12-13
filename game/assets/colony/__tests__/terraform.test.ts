@@ -7,7 +7,7 @@ function setup(){
   // A deliberately level worksite, away from the settlement's existing facilities.
   const edits=[];for(let z=18;z<=24;z++)for(let x=18;x<=24;x++)for(let y=1;y<world.height;y++)edits.push({x,y,z,block:y<5?BLOCK.Dirt:y===5?BLOCK.Grass:BLOCK.Air});
   world.edit(edits);
-  const sim = new ColonySimulation(world), save: any = sim.serialize();
+  const sim = new ColonySimulation(world, 'stocked-fixture'), save: any = sim.serialize();
   save.resources.plank = 48;
   sim.load(save);
   return { world, sim };

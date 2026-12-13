@@ -1,3 +1,4 @@
+import { dirtIcon } from './dirt-icon.ts';
 import { installRailMotion } from './rail-motion.ts';
 import { play as playSound, playThrottled, loop, stopLoop, setMasterVolume, unlockAudio } from '../audio/sound.ts';
 import { installPanelMotion } from './panel-motion.ts';
@@ -14,7 +15,7 @@ import type { MerchantId } from '../colony/contracts.ts';
 import { markLoadTimeline, type GameHost } from '@forgeax/engine/app';
 import { mountUi, type UiAsset, type UiInstance } from '@forgeax/engine/ui';
 import {
-  BUILDING_DEFS, HAMMER, AXE, PICKAXE, JOB_NAMES, JOB_TYPES, PLAYER_DELIVERY_TARGET, PLAYER_SLOTS, SHELF_BAYS, STORAGE_CLASSES, STORAGE_QUARTERS,
+  BUILDING_CATEGORIES, BUILDING_DEFS, type BuildingCategory, HAMMER, AXE, PICKAXE, JOB_NAMES, JOB_TYPES, PLAYER_DELIVERY_TARGET, PLAYER_SLOTS, SHELF_BAYS, STORAGE_CLASSES, STORAGE_QUARTERS,
   coldEffect, premiumCount, coldSaleValue, RESOURCE_PRICES, CROP_DEFS, CROP_KINDS, CROP_SEEDS, CROP_TYPES, DEFAULT_CROP, DISH_TYPES, RESEARCH_DEFS, RESOURCE_NAMES, RESOURCE_TYPES, SCHEDULES, buildingItemKind, cropPlantingItem, cropForPlantingItem, inventorySpace, isCropKind, isCropSeed, isResource, isSupplyType, itemName, workPercent,
   type ColonyCommand, type ColonySnapshot, type CropSeed, type CropType, type DishType, type ColonistView, type InventoryItem, type InventoryLocation, type PlayerInventorySlot, type Resource, type SupplyType, type MapToolMenu,
 } from '../colony/contracts.ts';
@@ -45,7 +46,8 @@ const LEGACY_KEY = 'homestead.voxel.v1';
 const SHADOW_SETTING_KEY = 'homestead.settings.sunShadows';
 /** 音量设置（0~100）的存储键 */
 const VOLUME_SETTING_KEY = 'homestead.settings.volume';
-type State = { seed: string; selected: number; mode: string; tool?: string; crop?: string; edits: number; undo: boolean; redo: boolean; hoverCell?: unknown; depositHint?:string; status?: string; revision?: number; colony?: ColonySnapshot;
+import { mountTutorial } from './tutorial.ts';
+type State = { tutorial?:import('../voxel/tutorial.ts').Tutorial|null; tutorialMarker?:[number,number,number]; seed: string; selected: number; mode: string; tool?: string; crop?: string; edits: number; undo: boolean; redo: boolean; hoverCell?: unknown; depositHint?:string; status?: string; revision?: number; colony?: ColonySnapshot;
   manualCropEdits?: number; finaleFade?:number; mapToolReturn?: number; contextPoint?:[number,number]|null;
   worldSize?: [number, number, number]; buildHeight?: number | null; buildRotation?: number; selectedBuildingId?: string | null;
   previewConnection?:{connections:number;rotation:number};
@@ -89,10 +91,12 @@ const BUILD_ICONS: Record<string, string> = {
 const SUPPLY_TEXTURES = [
   'egg', 'milk', 'oil', 'blueberryWine', 'flour', 'cheese', 'chickenMeat', 'beef', 'pork', 'sugar', 'wool', 'mutton',
 ] as const satisfies readonly SupplyType[];
-const MATERIAL_TEXTURES = ['cloth', 'steel', 'wood', 'plank', 'pigIron', 'stone', 'stoneBrick', 'silver'] as const satisfies readonly Resource[];
-const RESOURCE_ICONS: Record<Exclude<Resource, CropSeed | CropType | DishType | typeof SUPPLY_TEXTURES[number] | typeof MATERIAL_TEXTURES[number]>, string> = {
-  dirt: '▩', medicine: '+', components: '⚙',
+const MATERIAL_TEXTURES = ['components', 'cloth', 'steel', 'wood', 'plank', 'pigIron', 'stone', 'stoneBrick', 'silver'] as const satisfies readonly Resource[];
+const RESOURCE_ICONS: Record<Exclude<Resource, 'dirt' | CropSeed | CropType | DishType | typeof SUPPLY_TEXTURES[number] | typeof MATERIAL_TEXTURES[number]>, string> = {
+  medicine: '+',
 };
+const visibleJobs = JOB_TYPES.filter(job => job !== 'doctor');
+const visibleResources = RESOURCE_TYPES.filter(resource => resource !== 'medicine');
 const int = (value: number) => Math.floor(Number.isFinite(value) ? value : 0);
 const percent = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
 
@@ -107,6 +111,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   const itemImages = new Map<string, string>();
   let buildAtlasUrl: string;
   try {
+    itemImages.set('dirt', dirtIcon(doc));
     const buildAtlas = ui.resourceUrl('ui/building-icons.png');
     if (!buildAtlas.ok) throw buildAtlas.error;
     buildAtlasUrl = buildAtlas.value;
@@ -198,6 +203,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     .extraction-label output{font-weight:700;font-variant-numeric:tabular-nums}
     .extraction-order input{width:100%;accent-color:#467450}
     .extraction-order button{justify-self:start}
+    .material .sandbox-dirt{width:22px;height:22px}
     .recipe-status{text-overflow:ellipsis}
     .workspace[data-panel="production"] .panel-content{overflow-anchor:none}
     .material-details ul{list-style:none;padding:0;margin:6px 0 0;display:grid;gap:6px}
@@ -272,6 +278,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   const colonyCommand = (command: ColonyCommand) => send('colony', { command });
   const portrait = ui.resourceUrl('ui/guide-portrait.png');
   if (!portrait.ok) { ui.dispose(); throw portrait.error; }
+  const lessons=mountTutorial(worldUi,portrait.value,send);
   const guideShop = createGuideShop(doc, portrait.value, itemIcon, ()=>renderPanel(true), colonyCommand);
   const updateMaterials = materialHud(worldUi, itemIcon, () => jumpTo('logs', '#material-details-title'));
   get('vital-gold').before(itemIcon('silver', 'coin-icon'));
@@ -690,56 +697,44 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     }
   }
 
-  let buildCategory = 'all';
+  const catalogGroups = Object.entries(BUILDING_CATEGORIES).map(([key, label]) => ({
+    key: key as BuildingCategory, label,
+    defs: Object.values(BUILDING_DEFS).filter(def =>
+      def.category === key && def.id !== 'pastureGate' && def.id !== 'medicalBed'),
+  }));
+  let buildCategory: BuildingCategory | 'all' = 'all';
   function renderBuild(c: ColonySnapshot, root: HTMLElement) {
-    // 45 种建筑挤一屏太乱，按类别分组。类别来自 BUILDING_DEFS 的 category 字段，
-    // 没写的算「核心」——那是我最早做的 12 种。
-    const GROUP_ORDER: { key: string; label: string }[] = [
-      { key: 'core', label: '核心' },
-      { key: 'structure', label: '结构' },
-      { key: 'furniture', label: '家具' },
-      { key: 'production', label: '制作清单' },
-      { key: 'agriculture', label: '农业' },
-    ];
-    const grouped = new Map<string, typeof BUILDING_DEFS[keyof typeof BUILDING_DEFS][]>();
-    for (const def of Object.values(BUILDING_DEFS)) {
-      if(def.id==='pastureGate')continue;
-      const key = (def as { category?: string }).category ?? 'core';
-      if (!grouped.has(key)) grouped.set(key, []);
-      grouped.get(key)!.push(def);
-    }
     const categories = make('div', 'panel-tabs');
-    for (const category of [{ key: 'all', label: '全部' }, ...GROUP_ORDER]) {
+    for (const category of [{ key: 'all' as const, label: '全部' }, ...catalogGroups]) {
       const control = button(category.label, 'build-category-' + category.key);
       control.setAttribute('aria-pressed', String(buildCategory === category.key));
-      control.addEventListener('click', () => { buildCategory = category.key; renderPanel(true); });
+      control.addEventListener('click', () => { buildCategory = category.key; renderPanel(true); root.scrollTop = 0; });
       categories.append(control);
     }
     root.append(categories);
-    for (const group of GROUP_ORDER) {
+    for (const group of catalogGroups) {
       if (buildCategory !== 'all' && group.key !== buildCategory) continue;
-      const defs = grouped.get(group.key);
-      if (!defs?.length) continue;
+      const defs = group.defs;
       root.append(make('h4', 'build-group-title', group.label));
       const grid = make('div', 'card-grid');
-    for (const def of defs) {
-      const locked = !!def.research && !c.research.completed.includes(def.research);
-      const short = Object.entries(def.cost).some(([r, amount]) => c.resources[r as Resource] < (amount ?? 0));
-      const b = button('', `build-${def.id}`, undefined, 'build-card');
-      b.disabled = locked;
-      b.addEventListener('click', () => startMapTool('build', def.id === 'chest' ? 'place-chest' : 'build:' + def.id));
-      const title = make('span', 'card-title'); title.append(buildingCardIcon(def.id), make('span', '', def.name));
-      const dimensions = buildingDimensions(def.id, state?.buildRotation ?? 0);
-      b.append(title, make('span', 'card-description', `${dimensions.w} × ${dimensions.d} 格 · 高 ${dimensions.h} 格 · ${def.description}`),
-        make('span','card-cost',costText(def.cost) || '材料消耗 0'));
-      if (def.id==='campfirePlaza') b.title=plazaIngredients;
-      if (locked) { const lock = make('span', 'card-lock', `需研究：${RESEARCH_DEFS[def.research!]?.name ?? def.research}`); lock.prepend(actionArt('07_lock')); b.append(lock); }
-      else if (short) b.append(make('span', 'card-lock', def.id === 'chest' ? '仓库里的木材不足' : '可先规划 · 施工前等待材料'));
-      grid.append(b);
-    }
+      for (const def of defs) {
+        const locked = !!def.research && !c.research.completed.includes(def.research);
+        const short = Object.entries(def.cost).some(([r, amount]) => c.resources[r as Resource] < (amount ?? 0));
+        const b = button('', `build-${def.id}`, undefined, 'build-card');
+        b.disabled = locked;
+        b.addEventListener('click', () => startMapTool('build', def.id === 'chest' ? 'place-chest' : 'build:' + def.id));
+        const title = make('span', 'card-title'); title.append(buildingCardIcon(def.id), make('span', '', def.name));
+        const dimensions = buildingDimensions(def.id, state?.buildRotation ?? 0);
+        b.append(title, make('span', 'card-description', `${dimensions.w} × ${dimensions.d} 格 · 高 ${dimensions.h} 格 · ${def.description}`),
+          make('span','card-cost',costText(def.cost) || '材料消耗 0'));
+        if (def.id==='campfirePlaza') b.title=plazaIngredients;
+        if (locked) { const lock = make('span', 'card-lock', `需研究：${RESEARCH_DEFS[def.research!]?.name ?? def.research}`); lock.prepend(actionArt('07_lock')); b.append(lock); }
+        else if (short) b.append(make('span', 'card-lock', def.id === 'chest' ? '仓库里的木材不足' : '可先规划 · 施工前等待材料'));
+        grid.append(b);
+      }
       root.append(grid);
     }
-    const pending = c.buildings.filter(b => !b.complete);
+    const pending = c.buildings.filter(b => !b.complete && (buildCategory === 'all' || BUILDING_DEFS[b.kind].category === buildCategory));
     if (pending.length) {
       const section = make('div', 'detail-section'); section.append(make('h3', '', `待建建筑 · ${pending.length}`));
       const list = make('div', 'row-list terrain-plan-list');
@@ -802,11 +797,11 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   function renderWork(c: ColonySnapshot, root: HTMLElement) {
     root.append(note('点击数字选择优先级：1 最高，4 最低，— 禁用。相同优先级按居民当前可执行工作调度。技能等级见居民档案。'));
     const scroll = make('div', 'table-scroll'), table = make('table', 'work-table'), head = make('thead'), header = make('tr');
-    header.append(make('th', '', '居民')); for (const job of JOB_TYPES) header.append(make('th', '', JOB_NAMES[job])); head.append(header); table.append(head);
+    header.append(make('th', '', '居民')); for (const job of visibleJobs) header.append(make('th', '', JOB_NAMES[job])); head.append(header); table.append(head);
     const body = make('tbody');
     for (const person of c.colonists) {
       const row = make('tr'); row.append(make('td', '', person.name));
-      for (const job of JOB_TYPES) { const value = person.priorities[job], td = make('td'); const b = button(value ? String(value) : '—', `priority-${person.id}-${job}`, { action: 'priority', colonistId: person.id, job, value: (value + 1) % 5 }, `priority p${value}`); b.title = `${person.name} · ${JOB_NAMES[job]} · 当前 ${value || '禁用'}`; delete b.dataset.command; b.dataset.priorityOptions = JSON.stringify({ colonistId: person.id, job }); td.append(b); row.append(td); }
+      for (const job of visibleJobs) { const value = person.priorities[job], td = make('td'); const b = button(value ? String(value) : '—', `priority-${person.id}-${job}`, { action: 'priority', colonistId: person.id, job, value: (value + 1) % 5 }, `priority p${value}`); b.title = `${person.name} · ${JOB_NAMES[job]} · 当前 ${value || '禁用'}`; delete b.dataset.command; b.dataset.priorityOptions = JSON.stringify({ colonistId: person.id, job }); td.append(b); row.append(td); }
       body.append(row);
     }
     table.append(body); scroll.append(table); root.append(scroll);
@@ -933,6 +928,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     root.append(note('建好研究桌，并为居民启用研究工作。选择一个项目后，研究员会在空闲且需求满足时积累进度。'));
     const list = make('div', 'row-list');
     for (const def of Object.values(RESEARCH_DEFS)) {
+      if (def.id === 'medicine') continue;
       const complete = c.research.completed.includes(def.id), active = c.research.active === def.id;
       const locked = !!def.requires && !c.research.completed.includes(def.requires), progress = c.research.progress[def.id] ?? 0;
       const row = make('div', `research-row${active ? ' active' : ''}`), main = make('div', 'row-main');
@@ -949,10 +945,10 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
           if (target) { target.tabIndex = -1; target.focus(); target.scrollIntoView({ block: 'nearest' }); }
         }); row.append(link);
       }
-      const building = def.unlocks.find(key => Object.hasOwn(BUILDING_DEFS, key));
+      const building = def.unlocks.find((key): key is keyof typeof BUILDING_DEFS => Object.hasOwn(BUILDING_DEFS, key));
       if (complete && building) {
         const link = button('去建造', 'research-build-' + building);
-        link.addEventListener('click', () => { buildCategory = 'all'; jumpTo('build', `[data-testid="build-${building}"]`); }); row.append(link);
+        link.addEventListener('click', () => { buildCategory = BUILDING_DEFS[building].category; jumpTo('build', `[data-testid="build-${building}"]`); }); row.append(link);
       }
       list.append(row);
     }
@@ -980,15 +976,16 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       } else if ((item === 'stone' || item === 'pigIron') && !c.buildings.some(b=>b.kind==='extractionStation' && b.mining?.resource===item
           && b.mining.remaining>0 && !c.jobs.some(j=>j.type==='demolish' && j.targetId===b.id))) {
         actions.push({label:'查看采集站',run:()=>{
-          buildCategory='production';jumpTo('build','[data-testid="build-extractionStation"]');
+          buildCategory=BUILDING_DEFS.extractionStation.category;jumpTo('build','[data-testid="build-extractionStation"]');
         }});
       }
       return actions;
     });
     root.append(make('h3', '', '家园日记'));
-    root.append(note(`工作完成 ${c.metrics.jobsCompleted} · 建成 ${c.metrics.built} · 收获 ${c.metrics.harvested} · 搬运 ${c.metrics.hauled} · 烹饪 ${c.metrics.cooked} · 治疗 ${c.metrics.treated}`));
-    if (!c.events.length) { root.append(empty('家园的故事刚刚开始。')); return; }
-    for (const event of [...c.events].reverse().slice(0, 35)) { const row = make('div', `event${event.type === 'health' ? ' warn' : ''}`); row.append(make('span', 'event-time', `第 ${event.day} 天 ${clockText(event.hour)}`), make('span', '', event.text)); root.append(row); }
+    root.append(note(`工作完成 ${c.metrics.jobsCompleted} · 建成 ${c.metrics.built} · 收获 ${c.metrics.harvested} · 搬运 ${c.metrics.hauled} · 烹饪 ${c.metrics.cooked}`));
+    const events = c.events.filter(event => event.type !== 'health' && !/基础医学|医护床|药品/.test(event.text));
+    if (!events.length) { root.append(empty('家园的故事刚刚开始。')); return; }
+    for (const event of events.reverse().slice(0, 35)) { const row = make('div', 'event'); row.append(make('span', 'event-time', `第 ${event.day} 天 ${clockText(event.hour)}`), make('span', '', event.text)); root.append(row); }
   }
   function renderSandbox(root: HTMLElement) {
     root.append(note('自由编辑地形，材料无限。沙盒操作不会创建居民工作；方块历史只记录沙盒编辑，不能撤销殖民地发展。'));
@@ -997,7 +994,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const undo = button('↶', 'undo'), redo = button('↷', 'redo'); undo.id = 'undo'; redo.id = 'redo'; undo.dataset.voxelAction = 'undo'; redo.dataset.voxelAction = 'redo'; undo.disabled = !state?.undo; redo.disabled = !state?.redo; undo.title = '撤销 Ctrl+Z'; redo.title = '重做 Ctrl+Y'; history.append(undo, redo); head.append(modes, history); root.append(head);
     const materials = make('div', 'materials');
     for (const [index, [id, name, cls]] of ([[5, '木板', 'planks'], [3, '石块', 'stone'], [4, '原木', 'wood'], [6, '砖墙', 'brick'], [1, '草地', 'grass'], [2, '泥土', 'dirt'], [10, '道路', 'road']] as const).entries()) {
-      const b = button('', `block-${id}`, undefined, 'material'); b.dataset.block = String(id); b.setAttribute('aria-label', name); b.title = `${index + 1} · ${name}`; b.classList.toggle('active', state?.selected === id); b.append(make('span', `cube ${cls}`), make('span', '', name)); materials.append(b);
+      const b = button('', `block-${id}`, undefined, 'material'); b.dataset.block = String(id); b.setAttribute('aria-label', name); b.title = `${index + 1} · ${name}`; b.classList.toggle('active', state?.selected === id); b.append(id === 2 ? itemIcon('dirt','sandbox-dirt') : make('span', `cube ${cls}`), make('span', '', name)); materials.append(b);
     }
     root.append(materials, note(`当前土地 ${state?.edits ?? 0} 格改动 · 1—7 选材 · 左键执行 · 右键拆除`));
     root.append(note('连续砖墙至少三格宽、两格高时，整面墙自动安排跨格联窗与共用窗台；留空或放门的位置会避让。扩建优先保留有效窗位，撤销与读档恢复相同布局。道路点击地表铺设，两侧人行道及一格高差台阶随连接更新。'));
@@ -1256,7 +1253,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
 
     /** 只重画网格。搜索框不能跟着重建，否则每敲一个字就丢焦点。 */
     const drawGrid = () => {
-      const items = RESOURCE_TYPES
+      const items = visibleResources
         .filter((r) => whCategory === 'all' || categoryOf(r) === whCategory)
         .filter((r) => !whQuery || RESOURCE_NAMES[r].includes(whQuery))
         .map((r) => ({ kind: r, name: RESOURCE_NAMES[r], count: Math.floor((state?.colony ?? c).resources[r]) }))
@@ -1473,7 +1470,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       const row = make('div', 'production-row'), main = make('div', 'row-main');
       main.append(
         make('strong', '', p.name),
-        make('p', '', `${p.task || '待命'} · ${SCHEDULES[p.schedule]}${p.disease > 0 ? ' · 身体不适' : ''}`),
+        make('p', '', `${p.task || '待命'} · ${SCHEDULES[p.schedule]}`),
       );
       const meters = make('div', 'row-actions');
       for (const [label, value] of [['饱食', p.hunger], ['精力', p.rest], ['心情', p.mood]] as [string, number][]) {
@@ -1706,7 +1703,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const nameEl = get('hotbar-name');
     if (nameEl) {
       const cur = bag[selected];
-      const toolHints: Record<string, string> = { hammer: '锤子 · 左键蓝图施工', axe: '木斧 · 左键砍树（更快）', pickaxe: '石镐 · 居民携带后可在采集站工作' };
+      const toolHints: Record<string, string> = { hammer: '锤子 · 左键蓝图施工', axe: '木斧 · 左键砍树（更快）', pickaxe: '石镐 · 附身后可挖掘岩石' };
       nameEl.textContent = cur ? (toolHints[cur.resource] ?? (buildingItemKind(cur.resource) ? `${nameOf(cur.resource)} · 左键放置 · T 旋转` : cropForPlantingItem(cur.resource) ? `${nameOf(cur.resource)} · 右键播种` : nameOf(cur.resource))) : '';
     }
   }
@@ -1915,7 +1912,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const needs: [string, number][] = [['健康', p.health], ['饱食', p.hunger], ['精力', p.rest], ['娱乐', p.recreation], ['心情', p.mood]];
     for (const [name, value] of needs) { const row = make('div', 'need'), track = make('div', 'need-track'), fill = make('div', `need-fill${value < 25 ? ' bad' : value < 45 ? ' warn' : ''}`); fill.style.width = `${percent(value)}%`; track.append(fill); row.append(make('span', '', name), track, make('span', 'need-value', `${percent(value)}%`)); root.append(row); }
     const skills = make('div', 'detail-section'); skills.append(make('h3', '', '技能')); const grid = make('div', 'skill-grid');
-    for (const job of JOB_TYPES) { const row = make('div', 'skill'); row.append(make('span', '', JOB_NAMES[job]), make('strong', '', p.skills[job].toFixed(1))); grid.append(row); } skills.append(grid); root.append(skills);
+    for (const job of visibleJobs) { const row = make('div', 'skill'); row.append(make('span', '', JOB_NAMES[job]), make('strong', '', p.skills[job].toFixed(1))); grid.append(row); } skills.append(grid); root.append(skills);
     const thoughts = make('div', 'detail-section'); thoughts.append(make('h3', '', '生活感受'));
     const observations: [string, string][] = [];
     if (p.hunger < 30) observations.push(['饥饿：需要进食。', 'bad']);
@@ -1925,7 +1922,6 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     if (p.mood >= 65) observations.push(['对目前的生活感到满意。', 'good']);
     if (!observations.length) observations.push(['正在适应家园的生活节奏。', '']);
     for (const [text, cls] of observations) thoughts.append(make('p', `thought ${cls}`, text));
-    thoughts.append(make('p', `thought${p.disease > 0 ? ' bad' : ''}`, p.disease > 0 ? `疾病程度 ${Math.round(p.disease)}% · 医护工作与药品有助恢复` : '没有疾病症状'));
     const actions=make('div','building-inspector-actions');
     const possess=button('附身','profile-possess',undefined,'primary');
     possess.addEventListener('click',()=>send('toggle-view'));
@@ -1950,7 +1946,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       b.classList.toggle('active', active);
       b.setAttribute('aria-pressed', String(active));
     }
-    for (const resource of RESOURCE_TYPES) get(`resource-${resource}`).querySelector('b')!.textContent = String(int(c.resources[resource]));
+    for (const resource of visibleResources) get(`resource-${resource}`).querySelector('b')!.textContent = String(int(c.resources[resource]));
     get('population').textContent = `${c.colonists.length} 人`;
     const stamp = JSON.stringify(c.colonists.map(p => [p.id, p.name, p.task, Math.round(p.mood)]));
     if (stamp !== lastCardsStamp) {
@@ -2050,7 +2046,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     link.href = url; link.download = `森屿-${(state?.seed ?? '家园').replace(/[<>:"/\\|?*]/g, '_')}.json`; doc.body.append(link); link.click(); link.remove(); win.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const hudArt: Partial<Record<Resource, string>> = { silver: '13_icon_coin' };
-  for (const resource of RESOURCE_TYPES) { const el = make('div', 'resource'); el.id = `resource-${resource}`;
+  for (const resource of visibleResources) { const el = make('div', 'resource'); el.id = `resource-${resource}`;
     const art = hudArt[resource], url = art ? ui.resourceUrl('ui/huan/frames/slices/' + art + '.png') : undefined;
     const symbol = url?.ok ? make('img', 'resource-symbol huan-resource-icon') : itemIcon(resource, 'resource-symbol');
     if (symbol instanceof HTMLImageElement && url?.ok) { symbol.src = url.value; symbol.alt = ''; }
@@ -2212,6 +2208,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       if (queuedSave) { const next = queuedSave; queuedSave = null; requestSave(next); } return;
     }
     if (msg?.type !== 'voxel:state') return;
+    const previousLesson=state?.tutorial?.step;
     state = (msg.state ?? msg) as State;
     // 视角决定 HUD 形态：
     //   俯视 = 指挥官，底部要有建造/规划/研究那排菜单
@@ -2285,8 +2282,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       const latest = c.events.at(-1);
       if (latest && eventBaseline !== latest.id) {
         if (eventBaseline !== null) {
-          if (latest.type === 'health') playSound('evt_disease', { volume: 0.55 });
-          else if (latest.type === 'research') playSound('evt_research_done', { volume: 0.55 });
+          if (latest.type === 'research') playSound('evt_research_done', { volume: 0.55 });
           else if (latest.type === 'arrival') playSound('evt_arrival', { volume: 0.5 });
         }
         eventBaseline = latest.id;
@@ -2347,12 +2343,14 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       if (c.finale && !finaleBaseline) playSound('evt_plaza_finale', { volume: 0.65 });
       finaleBaseline = !!c.finale;
     }
-    latestStamp = JSON.stringify([state.seed, state.revision, state.edits, state.manualCropEdits, c && [c.speed, c.buildings.map(b => [b.id, b.complete, b.phase, b.rotation, b.doorOpen,b.miningOrder,b.mining?.remaining]), c.terrainPlans?.map(p => [p.id, p.target, p.cells.length, p.state]), c.zones, c.research.active, c.playerBag, c.bagSelected, c.chests, c.colonists.map(p => [p.id, p.priorities, p.schedule, p.bag,p.bagSelected]),c.jobs.filter(j => j.type === 'demolish' || j.recipe).map(j => [j.id, j.craftPhase]),c.controlledColonistId,state.player&&[state.player.x,state.player.y,state.player.z].map(n=>Math.round(n*10)),warehouseDeliveries(c)]]);
+    latestStamp = JSON.stringify([state.seed,state.tutorial, state.revision, state.edits, state.manualCropEdits, c && [c.speed, c.buildings.map(b => [b.id, b.complete, b.phase, b.rotation, b.doorOpen,b.miningOrder,b.mining?.remaining]), c.terrainPlans?.map(p => [p.id, p.target, p.cells.length, p.state]), c.zones, c.research.active, c.playerBag, c.bagSelected, c.chests, c.colonists.map(p => [p.id, p.priorities, p.schedule, p.bag,p.bagSelected]),c.jobs.filter(j => j.type === 'demolish' || j.recipe).map(j => [j.id, j.craftPhase]),c.controlledColonistId,state.player&&[state.player.x,state.player.y,state.player.z].map(n=>Math.round(n*10)),warehouseDeliveries(c)]]);
     if (c?.finale) latestStamp+=`/晚会/${c.finale.phase}/${Math.floor(c.finale.elapsed/3)}`;
     if (c) latestStamp+=JSON.stringify([c.resources,c.warehouseStacks,c.jobs.filter(j=>j.guideSale),c.specialistMarket.flags]);
     updateItemAmount();
     if (c) renderColony(c); else renderPanel();
     if (c) renderHotbar();
+    lessons.update(state,panel);
+    if (booted && intro.hidden && !pendingLoadAt && previousLesson!==state.tutorial?.step) requestSave('auto');
     renderVitals();
     renderInteractHint();
     renderConstruction();
@@ -2435,6 +2433,14 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     choiceLayer.hidden = false; get('ui-confirm-cancel').focus({ preventScroll: true });
   }
   on(get('ui-confirm-cancel'), 'click', closeUiChoices);
+  const restartTutorial=button('重新开始新手引导','tutorial-restart');
+  get('options-world').before(restartTutorial);
+  on(restartTutorial,'click',()=>{
+    optionsLayer.hidden=true;
+    setPaused(false);
+    syncSettingsHighlight();
+    send('tutorial',{value:'restart'});
+  });
   on(get('pause-resume'), 'click', () => setPaused(false));
   on(get('open-pause'), 'click', () => { openPanel('', false); setPaused(true); });
   on(get('main-settings'), 'click', () => { openPanel('', false); setPaused(true); optionsLayer.hidden = false; syncSettingsHighlight(); });

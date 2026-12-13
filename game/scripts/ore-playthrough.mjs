@@ -12,7 +12,7 @@ export default async function orePlaythrough(play) {
   const sites=[[16,20,BLOCK.StoneDeposit,'stone',60,2],[21,17,BLOCK.SteelOre,'pigIron',18,3]];
   const stoneOrder=5;
   for(const [x,z,block] of sites)world.set(x,4,z,block);
-  const sim=new ColonySimulation(world),opening=sim.serialize();
+  const sim=new ColonySimulation(world,'stocked-fixture'),opening=sim.serialize();
   opening.speed=0;opening.time=325;opening.crops=[];opening.items=[];opening.jobs=[];
   opening.buildings=opening.buildings.filter(b=>b.kind==='chest');
   opening.zones=opening.zones.filter(z=>z.kind==='stockpile');
@@ -20,8 +20,8 @@ export default async function orePlaythrough(play) {
   for(const key of Object.keys(opening.resources))opening.resources[key]=0;
   opening.resources.wood=24;opening.resources.medicine=12;opening.resources.bread=14;
   for(const [i,c] of opening.colonists.entries()){
-    c.schedule='night';c.hunger=c.rest=c.recreation=100;
-    for(const key of Object.keys(c.priorities))c.priorities[key]=key==='construct'||(key==='mine'&&i!==0)||(key==='doctor'&&i===2)?1:0;
+    c.bag.fill(null);c.schedule='night';c.hunger=c.rest=c.recreation=100;
+    for(const key of Object.keys(c.priorities))c.priorities[key]=key==='construct'||(key==='doctor'&&i===2)?1:0;
   }
   sim.load(opening);
   const read='voxel.world',saveKey='homestead.colony.v2',page=play.page;
@@ -124,8 +124,8 @@ export default async function orePlaythrough(play) {
   await frame('05-stone-order-slider');
   await button('extraction-apply').click();
   await wait(s=>station(s.colony,'stone').mining.requested===stoneOrder);
-  assert.match(await button('extraction-station-status').textContent(),/等待可用石镐/);
-  await frame('05-wait-for-tool');await close();
+  assert.doesNotMatch(await button('extraction-station-status').textContent(),/石镐/);
+  await frame('05-order-accepted');await close();
   await inspect(sites[1]);
   assert.equal(await slider.getAttribute('max'),'18');
   assert.equal(await slider.inputValue(),'0');
@@ -141,7 +141,7 @@ export default async function orePlaythrough(play) {
     function stationResource(c,j){return stations(c).find(b=>b.id===j.targetId)?.mining.resource;}
     await reach(c=>!!working(c));
     const c=(await state()).colony,j=working(c),resource=stationResource(c,j),worker=c.colonists.find(p=>p.id===j.assignedTo);
-    assert.ok(worker.bag.some(s=>s?.resource==='pickaxe'));assert.equal(Math.abs(Math.floor(worker.position[0])-j.x)+Math.abs(Math.floor(worker.position[2])-j.z),1);
+    assert.ok(!worker.bag.some(s=>s?.resource==='pickaxe'));assert.equal(Math.abs(Math.floor(worker.position[0])-j.x)+Math.abs(Math.floor(worker.position[2])-j.z),1);
     await frame('06-miner-'+resource);
     if(!n){
       await reach(c=>c.items.some(i=>i.resource===resource));
