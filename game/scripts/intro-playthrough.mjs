@@ -11,6 +11,13 @@ export default async function openingPlaythrough(play) {
   const color = el => getComputedStyle(el).color;
   const green = 'rgb(87, 255, 140)';
   await go.waitFor();
+  const loading = page.locator('#forgeax-loading');
+  await loading.waitFor({ state: 'hidden' });
+  assert.equal(await loading.locator('[role=progressbar]').getAttribute('aria-valuenow'), '100');
+  assert.equal(await loading.locator('[role=progressbar]').textContent(), '100%');
+  assert.equal(await go.locator('.intro-go-text').textContent(), 'GO');
+  assert.ok(await go.isEnabled());
+  assert.ok((await play.state('voxel.world')).seed);
   assert.equal(await hud.isVisible(), false);
   assert.equal(await opening.evaluate(el => getComputedStyle(el).backgroundColor), green);
   assert.equal(await go.locator('.intro-go-text').evaluate(color), green);

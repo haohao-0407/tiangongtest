@@ -1,0 +1,147 @@
+{
+  "importSettings": {
+    "defaultSceneIndex": 0,
+    "diagnostics": {
+      "matrixTrsCoexistNodes": [],
+      "nodeNames": [
+        "Head",
+        "Neck",
+        "Hand.L",
+        "Forearm.L",
+        "UpperArm.L",
+        "Shoulder.L",
+        "Hand.R",
+        "Forearm.R",
+        "UpperArm.R",
+        "Shoulder.R",
+        "Chest",
+        "Spine",
+        "Toe.L",
+        "Foot.L",
+        "Shin.L",
+        "Thigh.L",
+        "Toe.R",
+        "Foot.R",
+        "Shin.R",
+        "Thigh.R",
+        "Hips",
+        "Root",
+        "Villager-09",
+        "Villager_Rig"
+      ],
+      "unsupportedExtensions": []
+    }
+  },
+  "importer": "gltf",
+  "kind": "external-asset-package",
+  "schemaVersion": 1,
+  "source": "tailor-merchant.glb",
+  "sourceOverrideDescriptors": [
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:Villager-09"
+    }
+  ],
+  "sourceOverrides": {
+    "mesh:Villager-09": {
+      "materialSlots": [
+        {
+          "slotName": "Default",
+          "sourceKey": "gltf:default"
+        }
+      ]
+    }
+  },
+  "subAssets": [
+    {
+      "guid": "01a27572-307e-74df-84b1-63331ffbf65b",
+      "kind": "mesh",
+      "name": "Villager-09",
+      "sourceIndex": 0,
+      "sourceKey": "mesh:Villager-09"
+    },
+    {
+      "guid": "01a27572-307e-74df-84b1-6334941d83b4",
+      "kind": "scene",
+      "name": "Villager-09",
+      "sourceIndex": 0,
+      "sourceKey": "scene:Villager-09"
+    },
+    {
+      "guid": "01a27572-307e-74df-84b1-633507bc0f3b",
+      "kind": "skeleton",
+      "sourceIndex": 0,
+      "sourceKey": "skeleton"
+    },
+    {
+      "guid": "01a27572-307e-74df-84b1-6336478bbc7e",
+      "kind": "skin",
+      "sourceIndex": 0,
+      "sourceKey": "skin"
+    },
+    {
+      "guid": "01a27572-307e-74df-84b1-6337a3aa9647",
+      "kind": "animation-clip",
+      "name": "Walk_Backward",
+      "sourceIndex": 0,
+      "sourceKey": "animation-clip:Walk_Backward"
+    },
+    {
+      "guid": "01a27572-307e-74df-84b1-633893aa1751",
+      "kind": "animation-clip",
+      "name": "Walk_Forward",
+      "sourceIndex": 1,
+      "sourceKey": "animation-clip:Walk_Forward"
+    },
+    {
+      "guid": "01a27572-307e-74df-84b1-63395235777e",
+      "kind": "animation-clip",
+      "name": "Walk_Left",
+      "sourceIndex": 2,
+      "sourceKey": "animation-clip:Walk_Left"
+    },
+    {
+      "guid": "01a27572-307f-74bf-8a97-98c6d94f1397",
+      "kind": "animation-clip",
+      "name": "Walk_Right",
+      "sourceIndex": 3,
+      "sourceKey": "animation-clip:Walk_Right"
+    }
+  ]
+}

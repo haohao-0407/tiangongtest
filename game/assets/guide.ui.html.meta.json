@@ -5,7 +5,10 @@
   "source": "guide.ui.html",
   "importSettings": {
     "resources": [
-      "ui/guide-portrait.png",
+      "ui/guide-portrait.webp",
+      "ui/chef-portrait.webp",
+      "ui/tailor-portrait.webp",
+      "ui/blacksmith-portrait.webp",
       "ui/building-icons.png",
       "ui/sugar-press.png",
       "ui/facility-icons/extractionStation.png",
@@ -41,8 +44,6 @@
       "ui/dish-icons/pizza.png",
       "ui/dish-icons/salad.png",
       "ui/huan/frames/dark-brown-star-frame.png",
-      "ui/huan/frames/ddfdbf7ec0d6e6257d8eba9511df4c3.png",
-      "ui/huan/frames/image-20261120-144506.png",
       "ui/huan/frames/slices/01_panel_wide_header.png",
       "ui/huan/frames/slices/02_panel_compact_header.png",
       "ui/huan/frames/slices/03_resource_gold_row.png",

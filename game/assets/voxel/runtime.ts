@@ -104,7 +104,9 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
     const world = ctx.world, assets = ctx.assets!, host = ctx.gameHost!;
     const port = host.port;
     await ctx.effect(async function* () {
-      let voxels = new VoxelWorld();
+      const random = crypto.getRandomValues(new Uint32Array(4));
+      const seed = '森屿-' + Array.from(random, n => n.toString(16).padStart(8, '0')).join('');
+      let voxels = new VoxelWorld(seed);
       let colony = new ColonySimulation(voxels);
       let colonyState = colony.snapshot();
       const sceneAssets = new SceneAssets(assets);
@@ -127,7 +129,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       let unregister: (() => void) | undefined;
       let receive: (event: MessageEvent) => void = () => {};
       let selected = 5, mode: 'build' | 'remove' = 'build', uiHover = false;
-      let opening = false;
+      let opening = true, platformPaused = false;
       // 右键拖动平移：水平和垂直各自可反转，灵敏度可调（都在暂停 → 设置里）
       let invertPanX = false, invertPanY = false, panSensitivity = 0.009;
       const vitals = { maxHealth: 100, stamina: 100, maxStamina: 100 };
@@ -138,7 +140,6 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       let conversation: { id: MerchantId; mode: typeof viewMode } | null = null;
       let mapToolMenu: MapToolMenu | null = null, mapToolReturn = 0;
       let planningPanelOpen = false, planningPanelClosing = false, planningGridVisible = false;
-      let planningPanelReturnUntil = -Infinity;
       let planningGridEntrance: PlanningGridEntrance | undefined;
       let planningGridEntries = 0;
       let pendingPlanningSubmission: (PlanningSubmission & { cells: ReadonlySet<number> }) | undefined;
@@ -517,7 +518,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       };
       const readHud = () => ({
         tutorial, tutorialMarker:tutorialMarker(),
-        seed: voxels.seed, selected, mode, tool, crop, colony: colonyState,
+        seed: voxels.seed, platformPaused, selected, mode, tool, crop, colony: colonyState,
         edits: voxels.editCount, revision: voxels.revision, manualCropEdits, mapToolReturn,
         undo: tool.startsWith('sandbox:') && voxels.canUndo, redo: tool.startsWith('sandbox:') && voxels.canRedo, hoverCell: hoverCell ? [...hoverCell] : null,
         depositHint: tool==='build:extractionStation' && hoverCell ? colony.depositHint(hoverCell[0],hoverCell[2]) : undefined,
@@ -639,9 +640,15 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           : mapProjection(eye, target, aspect, TAN_HALF_FOV).project;
         return new PlanningGridEntrance(elapsed, aspect, project);
       };
+      const runPlanTool = (command: ColonyCommand) => {
+        const result = execute(command);
+        if (result.ok && mapToolMenu === 'plan') finishMapTool();
+        return result;
+      };
       const commitPlanning = (kind: PlanningKind, command: ColonyCommand) => {
         const before = colony.snapshot();
-        const result = execute(command);
+        const topDown = overhead();
+        const result = runPlanTool(command);
         if (!result.ok || !result.id) return;
         const cells = submittedPlanningCells(kind, result.id, before, colonyState, voxels.width);
         if (!cells.length) return;
@@ -649,7 +656,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         const aspect = size && size.height ? size.width / size.height : 16 / 9;
         pendingPlanningSubmission = {
           kind, cells: new Set(cells),
-          wave: planningWave(world.getResource(Time).elapsed, aspect, overhead()),
+          wave: planningWave(world.getResource(Time).elapsed, aspect, topDown),
         };
       };
       const rotateBuild = () => {
@@ -693,8 +700,6 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       };
       const cancelStroke = () => { clearZoneDrag(); stroke = null; terrainView.clearPreview(); previewKey = ''; terrainPreview = { cells: 0, cut: 0, fill: 0 }; };
       const finishMapTool = () => {
-        // Keep the overlay while the HUD receives mapToolReturn and reopens the planning panel.
-        if (mapToolMenu === 'plan') planningPanelReturnUntil = world.getResource(Time).elapsed + .15;
         mapToolMenu = null;
         tool = 'inspect';
         mapToolReturn++;
@@ -741,7 +746,6 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       };
       const resetPlanningGrid = () => {
         settlePlanningGrid();
-        planningPanelReturnUntil = -Infinity;
         terrainView.clear();
         if (planningGridVisible) terrainView.update(colonyState.terrainPlans);
       };
@@ -770,6 +774,14 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       receive = (event: MessageEvent) => {
         const c = event.data;
         if (stopped || c?.type !== 'voxel:command') return;
+        if (c.action === 'platform-pause') {
+          platformPaused = c.value === true;
+          if (platformPaused) { stopAnimalGrab(); zoneDrag = null; }
+          waitForLeftRelease = true;
+          publish();
+          return;
+        }
+        if (platformPaused && !['opening','sync','load','save','setting'].includes(c.action)) return;
         if(c.action==='tutorial'){
           tutorial=tutorialAction(tutorial,c.value,c.step);
           markerKey=''; publish(); return;
@@ -801,7 +813,6 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           if (c.action === 'tool' && typeof c.value === 'string') {
             if (c.value !== 'inspect') stopAnimalGrab();
             cancelStroke(); terrainSample = false;
-            planningPanelReturnUntil = -Infinity;
             tool = c.value==='mine'?'inspect':c.value; hoverKey = '';
             mapToolMenu = housingToolResident(tool) ? 'residents' : c.menu === 'plan' ? 'plan'
               : c.menu === 'build' && (tool.startsWith('build:') || tool === 'place-chest') ? 'build' : null;
@@ -814,7 +825,6 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           if (c.action === 'planning-panel') {
             planningPanelOpen = c.open === true;
             planningPanelClosing = !planningPanelOpen;
-            planningPanelReturnUntil = -Infinity;
           }
           if (c.action === 'rotateBuild') rotateBuild();
           if (c.action === 'clearSelection') execute({action:'select'});
@@ -928,7 +938,10 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
           if (c.action === 'home') home();
           if (c.action === 'status' && typeof c.value === 'string') status = c.value.slice(0, 120);
           refreshState = true;
-        } catch (error) { status = error instanceof Error ? error.message : '操作失败'; refreshState = true; }
+        } catch (error) {
+          if (c.action === 'load') port?.postMessage({ type: 'voxel:load-failed' });
+          status = error instanceof Error ? error.message : '操作失败'; refreshState = true;
+        }
       };
       port?.addEventListener('message', receive); port?.start();
       updateChunks(); colonyView.update(colony.renderState(),0); colonyView.animateCharacters(0,0,null); publish();
@@ -942,6 +955,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
         fn: () => {
           if (!firstUpdate) sceneAssets.update();
           firstUpdate = false;
+          if (platformPaused) return;
           const input = world.getResource<InputSnapshot>(INPUT_SNAPSHOT_RESOURCE_KEY);
           const { elapsed, delta } = world.getResource(Time);
           const dt = Math.min(delta, 0.1);
@@ -989,7 +1003,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
             port?.postMessage({ type: 'voxel:inventory-status', message: delivery });
           }
           // The HUD closes the panel and selects its map tool in separate messages.
-          const wantsPlanningGrid = planningPanelOpen || mapToolMenu === 'plan' || elapsed < planningPanelReturnUntil
+          const wantsPlanningGrid = planningPanelOpen || mapToolMenu === 'plan'
             || (planningGridVisible && planningPanelClosing);
           if ((viewMode !== 'god' || finale) && (planningGridEntrance || pendingPlanningSubmission || planningSubmissions.length)) settlePlanningGrid();
           const submission = pendingPlanningSubmission;
@@ -1315,6 +1329,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
       world.addSystem(Update, {
         name: EDIT_SYSTEM, after: [PROPAGATE_TRANSFORMS_SYSTEM], queries: [],
         fn: () => {
+          if (platformPaused) return;
           const input = world.getResource<InputSnapshot>(INPUT_SNAPSHOT_RESOURCE_KEY);
           const size = host.drawingBufferSize?.() ?? { width: host.canvas?.width ?? 1280, height: host.canvas?.height ?? 720 };
           const elapsed = world.getResource(Time).elapsed;
@@ -1348,7 +1363,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
                 const kind = tool === 'chop' ? 'chop' : tool.slice(5);
                 const command = {action:'designate',kind,cells,crop,anchorHeight};
                 if (kind === 'farm' || kind === 'stockpile' || kind === 'pasture') commitPlanning(kind, command);
-                else execute(command);
+                else runPlanTool(command);
               }
             }
           }
@@ -1414,7 +1429,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
                   status = '请点击牧场里已经安顿的动物。';
                   refreshState = true;
                 } else {
-                  const result = execute({ action: 'designate', kind: 'slaughter', id: animal.id });
+                  const result = runPlanTool({ action: 'designate', kind: 'slaughter', id: animal.id });
                   if (!result.ok) port?.postMessage({ type: 'voxel:inventory-status', message: result.message });
                 }
                 publishIfNeeded(elapsed);
@@ -1422,7 +1437,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
               }
               if (tool.startsWith('herd:') && !waitForLeftRelease && input.mouse.justPressed(0)) {
                 const animal = pickAnimal();
-                if (animal?.state === 'wild') execute({ action: 'herdAnimal', id: tool.slice(5), animalId: animal.id });
+                if (animal?.state === 'wild') runPlanTool({ action: 'herdAnimal', id: tool.slice(5), animalId: animal.id });
                 else { status = '请点击可领入的野生动物。'; refreshState = true; }
                 publishIfNeeded(elapsed);
                 return;
@@ -1714,9 +1729,7 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
               if (input.mouse.justPressed(2)) { cancelStroke(); terrainSample = false; tool = 'inspect'; status = '已取消当前工具'; refreshState = true; }
               else if (input.mouse.justPressed(0)) {
                 if (terrainSample || k.downCode('ShiftLeft') || k.downCode('ShiftRight')) {
-                  const samplingOnly = terrainSample;
                   terrainTarget = clamp(y, 1, voxels.height - 2); terrainSample = false; previewKey = ''; status = `已取样地面标高 ${terrainTarget}`; refreshState = true;
-                  if (samplingOnly && mapToolMenu === 'plan') finishMapTool();
                 } else {
                   stroke = { target: terrainTarget, anchorHeight: y, size: terrainSize, shape: terrainShape, start: [x, z], last: [x, z], cells: new Map() }; extendStroke(x, z);
                 }
@@ -1774,16 +1787,17 @@ export const voxelGame: Plugin.Object<ColonyModelConfig & { readonly environment
               else if (tool === 'place-chest' || tool.startsWith('build:')) {
                 const result = tool === 'place-chest' ? execute({ action: 'place-chest', x, z })
                   : execute({ action: 'build', kind: tool.slice(6), x, z, target: buildHeight ?? voxels.terrainHeight(x, z), rotation: buildRotation });
-                if (result.ok && mapToolMenu === 'build' && !ctrl) finishMapTool();
+                if (result.ok && mapToolMenu === 'build' && tool.startsWith('build:')
+                    && BUILDING_DEFS[tool.slice(6) as BuildingKind].category === 'core') finishMapTool();
               }
-              else if(tool==='pasture-gate')execute({action:'pastureGate',x,z});
-              else if(['chop','harvest'].includes(tool))execute({action:'designate',kind:tool,x,z,...(tool==='chop'&&treeHit?{id:treeHit.tree.id}: {})});
+              else if(tool==='pasture-gate')runPlanTool({action:'pastureGate',x,z});
+              else if(['chop','harvest'].includes(tool))runPlanTool({action:'designate',kind:tool,x,z,...(tool==='chop'&&treeHit?{id:treeHit.tree.id}: {})});
               else if(tool==='interact'){
-                if(objectHit)execute({action:'toggleDoor',id:objectHit.building.id});
+                if(objectHit)runPlanTool({action:'toggleDoor',id:objectHit.building.id});
                 else{status='点击门的任一部分开关门';refreshState=true;}
               }
               else if(tool==='clear'){
-                execute({action:'clear',id:clearCropHit ? undefined : objectHit?.building.id ?? treeHit?.tree.id,
+                runPlanTool({action:'clear',id:clearCropHit ? undefined : objectHit?.building.id ?? treeHit?.tree.id,
                   x:clearCropHit?.x ?? x,z:clearCropHit?.z ?? z});
               }
             }

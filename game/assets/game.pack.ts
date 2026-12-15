@@ -22,6 +22,9 @@ import villager17 from './models/villagers/villager-17.glb.meta.json';
 import buildings from './models/buildings.glb.meta.json';
 import gatheringStations from './models/gathering-stations.glb.meta.json';
 import homestead from './models/homestead.glb.meta.json';
+import blacksmith from './models/blacksmith-merchant.glb.meta.json';
+import chef from './models/chef-merchant.glb.meta.json';
+import tailor from './models/tailor-merchant.glb.meta.json';
 import guide from './models/guide-merchant.glb.meta.json';
 import plaza from './models/campfire-plaza.glb.meta.json';
 import flora from './models/wild-plants.glb.meta.json';
@@ -59,7 +62,7 @@ export default definePack({
         .map(asset => [asset.name, { $asset:asset.guid }])),
       characterMaterial:{$asset:villager01.subAssets.find(asset => asset.kind === 'material')!.guid},
       characters:villagers.map(characterConfig),
-      guide:characterConfig(guide),
+      guide:characterConfig(guide), chef:characterConfig(chef), tailor:characterConfig(tailor), blacksmith:characterConfig(blacksmith),
     },
   }}),
 });

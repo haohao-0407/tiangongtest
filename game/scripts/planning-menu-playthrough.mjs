@@ -22,20 +22,16 @@ export default async function planningMenu(play) {
     await wait(s => s.planningGridVisible);
   };
   const start = async (id, tool) => {
+    if (!(await workspace.isVisible())) await open();
     await control(id).click();
+    if (tool==='zone:farm') await control('farm-crop-cabbage').click();
     await workspace.waitFor({ state: 'hidden' });
     await wait(s => s.tool === tool && s.planningGridVisible);
   };
-  const returned = async () => {
-    await workspace.waitFor({ state: 'visible' });
-    assert.equal(await workspace.getAttribute('data-panel'), 'plan');
-    await wait(s => s.tool === 'inspect' && s.planningGridVisible);
-  };
-  const stillPlanning = async (state, tool, before) => {
-    assert.equal(state.tool, tool);
-    assert.equal(state.mapToolReturn, before.mapToolReturn);
-    assert.equal(state.planningGridVisible, true);
+  const backOnMap = async () => {
+    await wait(s => s.tool === 'inspect' && !s.planningGridVisible && !s.camera.overhead);
     assert.equal(await workspace.isVisible(), false);
+    assert.equal(await control('map-tool-return').isVisible(), false);
   };
 
   // A compact save makes the actual ground and overlays visible under the same camera.
@@ -142,7 +138,7 @@ export default async function planningMenu(play) {
   await play.advance(.1, { read });
   await page.keyboard.press('Escape');
   await page.mouse.up();
-  await returned();
+  await backOnMap();
   await play.advance(.2, { read });
   assert.deepEqual((await play.state(read)).planningGridMotion, { entries: 2, wave: null });
   assert.deepEqual((await play.state(read)).colony.terrainPlans, aimed.colony.terrainPlans);
@@ -166,7 +162,7 @@ export default async function planningMenu(play) {
   await capture('height-level-cut-and-fill');
   await page.keyboard.press('Escape');
   await page.mouse.up();
-  await returned();
+  await backOnMap();
 
   const verifyHeat = async (kind, tool, a, b, low, high, base) => {
     await start('tool-' + kind, tool);
@@ -203,16 +199,18 @@ export default async function planningMenu(play) {
     await verifyHeat('zone-' + kind, 'zone:' + kind, ...box, baseColors[kind]);
     await page.keyboard.press('Escape');
     await page.mouse.up();
-    await returned();
+    await backOnMap();
   }
   await verifyHeat('chop', 'chop', [4.1, 14.1], [4.9, 18.9], [4, 14], [4, 18], baseColors.chop);
   await page.keyboard.press('Escape');
   await page.mouse.up();
-  await returned();
+  await backOnMap();
   await verifyHeat('zone-stockpile', 'zone:stockpile', ...box, baseColors.stockpile);
   await page.mouse.up();
   await wait(s => !s.zonePreview && s.colony.zones.some(z => z.kind === 'stockpile' && z.w === 10 && z.d === 6 && z.anchorHeight === 7));
   await capture('height-stockpile-committed');
+  await backOnMap();
+  await start('tool-zone-stockpile','zone:stockpile');
   const stockpileMode = await wait(s => s.camera.overhead && s.camera.eye[0] === s.camera.target[0]);
   const { width, height: viewportHeight } = page.viewportSize();
   const { target, distance } = stockpileMode.camera;
@@ -224,41 +222,43 @@ export default async function planningMenu(play) {
   for (const [x, z] of [[18, 16], [20, 17]]) {
     await play.mouse.click(overheadPoint(x, z));
     const placed = await wait(s => s.colony.zones.some(zone => zone.kind === 'stockpile' && zone.x === x && zone.z === z));
-    await stillPlanning(placed, 'zone:stockpile', stockpileMode);
+    await backOnMap();
+    if (x === 18) {
+      await start('tool-zone-stockpile','zone:stockpile');
+      await wait(s=>s.camera.overhead);
+    }
     assert.equal(placed.zonePreview, null);
   }
   const placedZones = (await play.state(read)).colony.zones;
-  await capture('stockpile-tool-stays-active-after-two-placements');
+  await capture('stockpile-tool-closes-after-placement');
+  await start('tool-zone-stockpile','zone:stockpile');
   await play.mouse.click([.51, .48], { button: 'right' });
-  await returned();
+  await backOnMap();
   assert.deepEqual((await play.state(read)).colony.zones, placedZones);
-  await capture('right-click-returns-to-plan-panel');
+  await capture('right-click-closes-planning');
 
   await start('tool-level', 'level');
   await control('terrain-shape').selectOption('brush');
   await control('terrain-sample').click();
   await play.mouse.click([.51, .48]);
   await wait(s => !s.terrain.sample && s.status.startsWith('已取样'));
-  await returned();
   const height = (await play.state(read)).terrain.target;
-  await start('tool-level', 'level');
+  assert.equal((await play.state(read)).tool, 'level');
   await control('terrain-target').fill(String(height + 1));
   await control('terrain-sample').focus();
   await wait(s => s.terrain.target === height + 1);
-  const levelingMode = await play.state(read);
   await play.mouse.drag([.51, .48], [.56, .52], { button: 'left' });
   const submitted = await wait(s => s.colony.terrainPlans.length > initial.colony.terrainPlans.length);
   assert.equal(submitted.colony.terrainPlans.at(-1).target, height + 1);
   assert.ok(submitted.colony.terrainPlans.at(-1).cells.length > 1);
-  await stillPlanning(submitted, 'level', levelingMode);
+  await backOnMap();
+  await start('tool-level','level');
   await play.mouse.drag([.46, .53], [.43, .50], { button: 'left' });
   const repeated = await wait(s => s.colony.terrainPlans.length > submitted.colony.terrainPlans.length);
-  await stillPlanning(repeated, 'level', levelingMode);
-  await capture('level-tool-stays-active-after-two-strokes');
-  await page.keyboard.press('Escape');
-  await returned();
+  await capture('level-tool-closes-after-stroke');
+  await backOnMap();
   assert.deepEqual((await play.state(read)).colony.terrainPlans, repeated.colony.terrainPlans);
-  await capture('escape-returns-after-submitting');
+  await capture('finished-on-map');
 
   await control('menu-warehouse').click();
   await wait(s => !s.planningGridVisible);
@@ -269,7 +269,7 @@ export default async function planningMenu(play) {
   await capture('stored-plans-hidden-outside-planning');
   await open();
   const reopened = await play.state(read);
-  assert.equal(reopened.planningGridMotion.entries, 3);
+  assert.equal(reopened.planningGridMotion.entries, outside.planningGridMotion.entries + 1);
   await page.locator('#panel-close').click();
   await wait(s => !s.planningGridVisible && s.planningGridMotion.wave === null);
 
@@ -289,7 +289,5 @@ export default async function planningMenu(play) {
   await wait(s => s.camera.overhead);
   await capture('height-plans-after-reload');
   await page.keyboard.press('Escape');
-  await returned();
-  await page.locator('#panel-close').click();
-  await wait(s => !s.planningGridVisible);
+  await backOnMap();
 }

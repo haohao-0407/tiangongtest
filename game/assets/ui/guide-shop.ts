@@ -3,7 +3,7 @@ import { RESOURCE_NAMES, type ColonyCommand, type ColonySnapshot, type MerchantI
 import { SPECIALISTS, SPECIALIST_MARKET_RULES } from '../colony/specialist-catalog.ts';
 import { activeMarketEvent } from '../colony/market-calendar.ts';
 
-export function createGuideShop(doc:Document, portraitUrl:string, icon:(item:Resource, className:string)=>HTMLElement,
+export function createGuideShop(doc:Document, portraits:Record<'guide'|'chef'|'tailor'|'blacksmith',string>, icon:(item:Resource, className:string)=>HTMLElement,
   refresh:()=>void, submit:(command:ColonyCommand)=>void) {
   let order:{side:TradeSide; item:Resource; count:number}|null = null;
   let receipt = '', pending = false;
@@ -39,14 +39,15 @@ export function createGuideShop(doc:Document, portraitUrl:string, icon:(item:Res
       if (!h) return;
       const specialist=merchantId==='guide'?null:SPECIALISTS[merchantId];
       const layout=el('div','guide-layout'), figure=el('div','guide-figure');
-      if (merchantId==='guide') {
+      if (merchantId!=='cheesemaker') {
         layout.classList.add('guide-layout--portrait');
         figure.classList.add('guide-figure--portrait');
         const img=el('img','guide-portrait');
-        img.src=portraitUrl; img.alt='向导'; figure.append(img);
+        if (merchantId==='blacksmith') img.style.mixBlendMode='multiply';
+        img.src=portraits[merchantId]; img.alt=name(); figure.append(img);
       } else {
         const badge=el('div','merchant-emblem '+merchantId);
-        const symbol={chef:'🍞',tailor:'🧵',cheesemaker:'🧀',blacksmith:'⚒'}[merchantId];
+        const symbol='🧀';
         badge.append(el('span','',symbol),el('strong','',name()));
         figure.append(badge);
       }

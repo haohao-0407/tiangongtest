@@ -385,6 +385,11 @@
 @media(max-width:600px){.game-intro{border-width:0 8px 8px}.intro-go,.intro-go:hover{width:72px;height:72px}.intro-go-text{font-size:42px}}
 @media(prefers-reduced-motion:reduce){.intro-glyph,.intro-cta{transition:none}}
 
+.intro-go:disabled{opacity:1;cursor:wait}
+.intro-go:disabled .intro-go-text{font:900 31px/1 system-ui,sans-serif;transform:none;letter-spacing:-1px}
+.intro-go:disabled .intro-cta{visibility:hidden}
+@media(max-width:600px){.intro-go:disabled .intro-go-text{font-size:23px}}
+
 .merchant-rooms{display:grid;align-content:start;justify-items:start;gap:9px;color:#354437}
 .merchant-rooms h3,.merchant-rooms p{margin:0}.merchant-rooms button{padding:7px 12px;background:#365b43;color:#fff7df;border-radius:4px}
 .merchant-emblem{display:grid;align-content:center;justify-items:center;gap:12px;min-height:180px;background:#7a4e36;color:#fff2cd}

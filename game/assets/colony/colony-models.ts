@@ -12,13 +12,16 @@ export interface ColonyModelConfig {
   characterMaterial: string;
   characters: CharacterSource[];
   guide: CharacterSource;
+  chef: CharacterSource;
+  tailor: CharacterSource;
+  blacksmith: CharacterSource;
   buildings: Record<string, string>;
   homestead: Record<string, string>;
   plaza: Record<string, string>;
 }
 
 type BuildingModel = { mesh: AssetHandle<'mesh'>; scale: [number, number, number]; material?: AssetHandle<'material'> };
-const MERCHANT_OUTFITS: Record<Exclude<MerchantId, 'guide'>, number> = { chef: 2, tailor: 3, cheesemaker: 4, blacksmith: 5 };
+const MERCHANT_OFFSETS = { guide: 1, chef: 2, tailor: 3, blacksmith: 4 } as const;
 const STATION_MODELS = { stone: 'extractionStationStone', pigIron: 'extractionStationIron' } as const;
 const FACILITY_MODELS = [...Object.values(STATION_MODELS), 'milker', 'henNest'] as const;
 
@@ -34,12 +37,14 @@ export class ColonyModels {
 
   constructor(private readonly assets: AssetRegistry, private readonly loads: SceneAssets,
     private readonly config: ColonyModelConfig, private readonly homesteadMaterial: AssetHandle<'material'>) {
-    this.characterSources = [...config.characters, config.guide];
+    this.characterSources = [...config.characters, config.guide, config.chef, config.tailor, config.blacksmith];
   }
 
   residentOutfit(id: string) { return residentOutfit(id, this.config.characters.length); }
   merchantOutfit(id: MerchantId) {
-    return id === 'guide' ? this.characterSources.length : (MERCHANT_OUTFITS[id] - 1) % this.config.characters.length + 1;
+    const count = this.config.characters.length;
+    if (id === 'cheesemaker') return 3 % count + 1;
+    return count + MERCHANT_OFFSETS[id];
   }
 
   private buildingGuid(kind: string) {

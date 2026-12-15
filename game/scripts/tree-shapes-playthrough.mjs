@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
-import { enterWorld, reloadWorld } from './enter-world.mjs';
+import { reloadWorld } from './enter-world.mjs';
 
 const { treeParts } = await tsImport('../assets/voxel/trees.ts', import.meta.url);
 const READ = 'voxel.world';
@@ -109,7 +109,12 @@ export default async function treeShapes(play) {
     return hits;
   };
 
-  await enterWorld(play);
+  const { VoxelWorld } = await tsImport('../assets/voxel/model.ts', import.meta.url);
+  const { ColonySimulation } = await tsImport('../assets/colony/simulation.ts', import.meta.url);
+  const world = new VoxelWorld(SEED);
+  const fixture = { version: 2, voxel: world.serialize(), colony: new ColonySimulation(world).serialize() };
+  await page.evaluate(data => localStorage.setItem('homestead.colony.v2', JSON.stringify(data)), fixture);
+  await reloadWorld(play);
   await ready();
   await focusMap();
   if ((await read()).colony.speed !== 0) await page.getByTestId('speed-0').evaluate(button => button.click());

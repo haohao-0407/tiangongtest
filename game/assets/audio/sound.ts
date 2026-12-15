@@ -102,6 +102,15 @@ const URLS = {
 export type SoundId = keyof typeof URLS;
 
 let ctx: AudioContext | null = null;
+let mutedByPlatform = false, resumeAudio = false;
+export function pauseGameAudio(paused: boolean) {
+  if (paused === mutedByPlatform) return;
+  mutedByPlatform = paused;
+  if (paused) {
+    resumeAudio = ctx?.state === 'running';
+    if (resumeAudio) void ctx?.suspend().catch(() => {});
+  } else if (resumeAudio) void ctx?.resume().catch(() => {});
+}
 const buffers = new Map<SoundId, AudioBuffer>();
 const loading = new Map<SoundId, Promise<AudioBuffer | null>>();
 
@@ -109,6 +118,7 @@ const loading = new Map<SoundId, Promise<AudioBuffer | null>>();
 let unlocked = false;
 
 function context(): AudioContext | null {
+  if (mutedByPlatform) return null;
   if (typeof window === 'undefined') return null;
   if (!ctx) {
     const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;

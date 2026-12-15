@@ -7,7 +7,7 @@ const { BLOCK,VoxelWorld }=await tsImport('../assets/voxel/model.ts',import.meta
 const READ='voxel.world', SAVE='homestead.colony.v2';
 
 // A small empty settlement with one raised tile forces real earthwork before construction.
-function settlement(){
+export function settlement(){
   const world=VoxelWorld.deserialize(JSON.stringify({version:1,generatorVersion:1,seed:'plaza-acceptance',size:[48,24,48],edits:[]}));
   for (const tree of world.getTrees()) world.removeTree(tree.id,{recordHistory:false});
   const edits=[];

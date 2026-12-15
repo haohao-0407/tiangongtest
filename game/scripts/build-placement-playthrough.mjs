@@ -1,3 +1,4 @@
+import { settlement } from './campfire-finale-playthrough.mjs';
 import { enterWorld, reloadWorld, openGameMenu, clickGameControl } from './enter-world.mjs';
 import { returnToMap } from './return-to-map.mjs';
 import assert from 'node:assert/strict';
@@ -31,7 +32,7 @@ export default async function buildPlacement(play) {
         const cell = state.hoverCell;
         if (!cell || state.hoverBuildingId || state.hoverTreeId) continue;
         const [cx, height, cz] = cell;
-        if (height !== state.colony.buildings.find(b => b.complete)?.y) continue;
+        if (height !== 6 || state.colony.colonists.some(c=>Math.floor(c.position[0])===cx && Math.floor(c.position[2])===cz)) continue;
         if (state.colony.buildings.some(b => cx >= b.x && cx < b.x + b.w && cz >= b.z && cz < b.z + b.d)) continue;
         if (state.colony.zones.some(z => cx >= z.x && cx < z.x + z.w && cz >= z.z && cz < z.z + z.d)) continue;
         return [x, y];
@@ -41,6 +42,13 @@ export default async function buildPlacement(play) {
   };
 
   await wait(s => s.colony?.colonists.length > 0);
+  const initial=settlement();
+  initial.colony.resources.wood=24;
+  initial.colony.zones=[{id:'materials',kind:'stockpile',x:6,y:6,z:10,w:3,d:3,crop:'cabbage'}];
+  initial.colony.warehouseStacks=[{x:6,z:10,slot:0,resource:'wood',count:24}];
+  await page.evaluate(f=>localStorage.setItem('homestead.colony.v2',JSON.stringify(f)),initial);
+  await reloadWorld(play);
+  await wait(s=>s.seed==='plaza-acceptance' && s.colony.resources.wood===24);
   await openGameMenu(play, 'sandbox');
   await returnToMap(play);
   await wait(s => s.tool === 'inspect' && s.colony.speed === 0);
@@ -68,30 +76,28 @@ export default async function buildPlacement(play) {
     await capture('build-preview-with-menu-hidden');
   });
 
-  await play.step('control-click-keeps-placement-and-plain-click-returns', async () => {
+  await play.step('ordinary-click-keeps-placement', async () => {
     const first = await findGround(), before = await play.state(read);
-    await page.keyboard.down('Control');
-    try {
-      await play.mouse.click(first);
-      const placed = await wait(s => s.colony.buildings.length === before.colony.buildings.length + 1);
-      assert.equal(placed.tool, 'build:floor');
-      assert.equal(await workspace.isVisible(), false);
-    } finally {
-      await page.keyboard.up('Control');
-    }
+    await play.mouse.click(first);
+    const firstPlaced = await wait(s => s.colony.buildings.length === before.colony.buildings.length + 1);
+    assert.equal(firstPlaced.tool, 'build:floor');
+    assert.equal(await workspace.isVisible(), false);
     const firstBuilding = (await play.state(read)).colony.buildings.at(-1);
     await play.mouse.click(first);
     const rejected = await wait(s => s.status.includes('已有建筑或蓝图'));
     assert.equal(rejected.colony.buildings.at(-1).id, firstBuilding.id);
     assert.equal(rejected.tool, 'build:floor');
     assert.equal(await workspace.isVisible(), false);
-    await capture('control-click-keeps-placing');
+    await capture('ordinary-click-keeps-placing');
     const second = await findGround();
     await play.mouse.click(second);
     const placed = await wait(s => s.colony.buildings.length === before.colony.buildings.length + 2);
     assert.equal(placed.colony.buildings.at(-1).rotation, firstBuilding.rotation);
+    assert.equal(placed.tool,'build:floor');
+    assert.equal(await workspace.isVisible(),false);
+    await capture('two-plain-clicks-keep-building');
+    await page.keyboard.press('Escape');
     await returned();
-    await capture('single-click-restores-build-menu');
   });
 
   await play.step('escape-and-right-click-restore-the-build-menu', async () => {
@@ -116,10 +122,37 @@ export default async function buildPlacement(play) {
     await play.mouse.click(await findGround());
     const placed = await wait(s => s.colony.chests.length === before.colony.chests.length + 1);
     assert.ok(placed.colony.buildings.at(-1).complete);
+    assert.equal(placed.tool,'place-chest');
+    await play.mouse.click([.5,.48], {button:'right'});
     await returned();
     await capture('wooden-chest-placed');
   });
 
+  await page.locator('#panel-close').click();
+  await page.evaluate(f=>localStorage.setItem('homestead.colony.v2',JSON.stringify(f)),settlement());
+  await reloadWorld(play);
+  await wait(s=>s.seed==='plaza-acceptance' && s.colony.buildings.length===0);
+  await play.step('core-returns-after-one-placement',async()=>{
+    await control('menu-build').click();
+    await select('campfirePlaza');
+    await play.mouse.move([.5,.5]); await advance();
+    await play.mouse.click([.5,.5]);
+    await wait(s=>s.colony.buildings.some(b=>b.kind==='campfirePlaza'));
+    await returned();
+    await capture('core-returns');
+  });
+  await play.step('stockpile-closes-all-menus',async()=>{
+    await control('tab-plan').click();
+    await control('tool-zone-stockpile').click();
+    const s=await wait(s=>s.tool==='zone:stockpile' && s.camera.overhead);
+    const {width,height}=page.viewportSize();
+    const span=2*s.camera.distance*Math.tan(Math.PI/8);
+    const point=(x,z)=>[.5+(x-s.camera.target[0])*height/(span*width),.5+(z-s.camera.target[2])/span];
+    await play.mouse.drag(point(6.2,8.2),point(9.8,10.8),{button:'left'});
+    await wait(s=>s.colony.zones.some(z=>z.kind==='stockpile') && s.tool==='inspect' && !s.planningGridVisible);
+    assert.equal(await workspace.isVisible(),false);
+    await capture('stockpile-closed');
+  });
   await reloadWorld(play);
   await wait(s => s.tool === 'inspect' && s.colony?.colonists.length > 0);
   await control('menu-build').click();

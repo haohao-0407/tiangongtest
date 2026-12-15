@@ -5,8 +5,8 @@
     <div id="intro-clouds" class="intro-clouds" aria-hidden="true"></div>
     <div id="intro-title" class="intro-title">
       <span class="intro-glyph intro-glyph-left" aria-hidden="true"><span>森</span></span>
-      <button id="intro-go" class="intro-go" type="button" aria-label="进入森屿" data-testid="intro-go">
-        <span class="intro-go-text" aria-hidden="true">GO</span>
+      <button id="intro-go" disabled class="intro-go" type="button" aria-label="进入森屿" data-testid="intro-go">
+        <span class="intro-go-text" aria-hidden="true">100%</span>
         <span class="intro-cta" aria-hidden="true"><span>LET’S</span><span>PLAY</span></span>
       </button>
       <span class="intro-glyph intro-glyph-right" aria-hidden="true"><span>屿</span></span>
@@ -69,10 +69,10 @@
   <aside id="inspector" class="inspector panel" data-interactive hidden><div class="panel-heading"><div><span id="inspector-kicker" class="eyebrow">居民档案</span><h2 id="resident-name"></h2></div><button id="inspector-close" class="close" aria-label="关闭详情"><img class="action-art" src="ui/huan/game-icons/01_close.png" alt=""></button></div><div id="resident-content"></div></aside>
   <aside id="settings" class="settings panel" data-interactive hidden>
     <div class="panel-heading"><h2>世界与存档</h2><button id="settings-close" class="close" aria-label="关闭设置"><img class="action-art" src="ui/huan/game-icons/01_close.png" alt=""></button></div>
-    <label for="seed">世界种子 <span>同一种子 · 同一片土地</span></label><div class="seed-row"><input id="seed" value="森屿-042" maxlength="80" spellcheck="false" aria-label="世界种子"><button id="generate"><img class="action-art" src="ui/huan/game-icons/05_refresh.png" alt="">生成</button></div>
+    <label for="seed">世界种子 <span>同一种子 · 同一片土地</span></label><div class="seed-row"><input id="seed" placeholder="正在读取世界种子" maxlength="80" spellcheck="false" aria-label="世界种子"><button id="generate"><img class="action-art" src="ui/huan/game-icons/05_refresh.png" alt="">生成</button></div>
     <p id="world-size" class="muted">新地图默认 250 × 250 格</p><p id="generate-hint" class="muted">生成新世界会重置居民与当前规划。</p>
     <div class="button-grid"><button id="save">保存家园</button><button id="load">读取本机</button><button id="export">导出 JSON</button><button id="import">导入 JSON</button></div>
-    <div id="import-panel" hidden><label for="import-json">粘贴家园 JSON 存档</label><textarea id="import-json" rows="5" spellcheck="false" placeholder="打开导出的 JSON 文件，复制内容到这里。" aria-label="JSON 存档内容"></textarea><div class="button-grid"><button id="import-confirm">确认导入</button><button id="import-cancel">取消</button></div></div><p id="save-status" class="save-status" role="status">本机自动保存 · 无需登录</p><p class="muted">保存土地、居民、工作与研究进度。导出文件可供备份，或复制其内容在另一台电脑载入。</p>
+    <div id="import-panel" hidden><label for="import-json">粘贴家园 JSON 存档</label><textarea id="import-json" rows="5" spellcheck="false" placeholder="打开导出的 JSON 文件，复制内容到这里。" aria-label="JSON 存档内容"></textarea><div class="button-grid"><button id="import-confirm">确认导入</button><button id="import-cancel">取消</button></div></div><p id="save-status" class="save-status" role="status">进度保存在当前浏览器</p><p class="muted">进度仅保存在本机，清除浏览器数据前请先导出。换设备后可导入 JSON 继续。</p>
   </aside>
   <aside id="help" class="help panel" data-interactive hidden>
     <div class="panel-heading"><h2>慢慢建立一座家园</h2><button id="help-close" class="close" aria-label="关闭帮助"><img class="action-art" src="ui/huan/game-icons/01_close.png" alt=""></button></div><p>在规划面板选择等高整地，设定目标标高后拖涂或框选。松开左键生成蓝图，居民按整地优先级填挖；按 Shift 点击地面可以取样高度。</p><p>建筑自动附带地基整平任务，先整平，再施工。缺材料、地面被占用或走不到时会等待；可在规划与建造面板查看原因并取消剩余工程。</p>

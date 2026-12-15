@@ -759,19 +759,15 @@ export class ColonyView {
     for (const {npcId:id, position} of cast.merchants ?? []) {
       const actor = this.actorFor(this.merchants, id, this.models.merchantOutfit(id));
       actor.updateResident(position, time, interval, Math.PI/4);
-      if (id === 'guide') continue;
+      if (id !== 'cheesemaker') continue;
       const [x,y,z]=actor.position!, a=actor.facing;
       const sin=Math.sin(a), cos=Math.cos(a), rotation:Rotation=[0,Math.sin(a/2),0,Math.cos(a/2)];
       const prop=(dx:number,dy:number,dz:number,s:V3,c:string):Part=>({
         p:[x+dx*cos+dz*sin,y+dy,z-dx*sin+dz*cos],s,c,rotation,
       });
       const pieces:Part[]=[];
-      if (id==='chef') pieces.push(prop(0,1.77,0,[.46,.23,.43],'white'),prop(0,1.94,0,[.61,.22,.51],'white'));
-      if (id==='tailor') pieces.push(prop(.34,.94,.09,[.28,.47,.28],'#a15e92'),
-        prop(.34,1.19,.09,[.36,.06,.36],'cream'),prop(.34,.69,.09,[.36,.06,.36],'cream'));
-      if (id==='cheesemaker') pieces.push(prop(0,1.76,0,[.68,.09,.60],'gold'),prop(0,1.86,0,[.40,.16,.37],'cream'),
+      pieces.push(prop(0,1.76,0,[.68,.09,.60],'gold'),prop(0,1.86,0,[.40,.16,.37],'cream'),
         prop(.36,.82,.1,[.32,.24,.32],'#f1b745'));
-      if (id==='blacksmith') pieces.push(prop(.38,1,.08,[.10,.65,.11],'luggageTrim'),prop(.38,1.34,.08,[.49,.26,.26],'steel'));
       this.put('商人/'+id,pieces);
     }
   }

@@ -1,6 +1,8 @@
 import { dirtIcon } from './dirt-icon.ts';
 import { installRailMotion } from './rail-motion.ts';
-import { play as playSound, playThrottled, loop, stopLoop, setMasterVolume, unlockAudio } from '../audio/sound.ts';
+import { connectPlayer } from '../runtime/zaohua-platform-init.js';
+import { game, lifecycle } from 'zaohua-platform-sdk';
+import { pauseGameAudio, play as playSound, playThrottled, loop, stopLoop, setMasterVolume, unlockAudio } from '../audio/sound.ts';
 import { installPanelMotion } from './panel-motion.ts';
 import { installOpeningMotion, revealWorld } from './opening-motion.ts';
 import { STOCK_NAMES, pastureUsed } from '../colony/pasture.ts';
@@ -27,8 +29,7 @@ import buildingIcons from './building-icons.json';
 import { RECIPES, recipeCost, recipeFor } from '../colony/recipes.ts';
 
 const plazaIngredients=PLAZA_RECIPE.map(({name,quantity})=>quantity ? `${name} × ${quantity}` : name).join('、');
-const SAVE_KEY = 'homestead.colony.v2';
-const MANUAL_KEY = 'homestead.colony.v2.manual';
+const SAVE_BASE = 'homestead.colony.v2';
 
 /** 工作站 → 作业循环音。居民在对应建筑干活时才响 */
 const STATION_LOOPS: ReadonlyArray<[string, Parameters<typeof loop>[0]]> = [
@@ -102,6 +103,9 @@ const percent = (value: number) => Math.max(0, Math.min(100, Math.round(value)))
 
 export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiInstance> {
   if (!host.uiRoot) throw new Error('家园界面缺少挂载点');
+  const { scope, live } = await connectPlayer();
+  const SAVE_KEY = SAVE_BASE + scope, MANUAL_KEY = SAVE_KEY + '.manual';
+  let protectSave = false;
   const mounted = mountUi(asset, { root: host.uiRoot, layer: 50 });
   if (!mounted.ok) throw mounted.error;
   const ui = mounted.value, shadow = ui.host.shadowRoot!, port = host.presentationPort ?? host.port;
@@ -191,7 +195,32 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   let finaleBaseline = false;
   let lastSelectedFromWorld: string | null = null, lastSelectedBuilding: string | null = null, pendingLoadAt = 0;
   const send = (action: string, data: Record<string, unknown> = {}) => port?.postMessage({ type: 'voxel:command', action, ...data });
-  const intro = get('game-intro'), introGo = get<HTMLButtonElement>('intro-go');
+  let requestedPause = false, paused = false, reportedReady = false;
+  let frozen: Animation[] = [];
+  const updatePause = () => {
+    const next = requestedPause || doc.hidden;
+    if (next === paused) return;
+    paused = next;
+    ui.host.inert = paused;
+    pauseGameAudio(paused);
+    send('platform-pause', { value: paused });
+    if (paused) {
+      frozen = ui.host.getAnimations({ subtree: true }).filter(a => a.playState === 'running');
+      frozen.forEach(a => a.pause());
+    } else {
+      frozen.forEach(a => { if (a.playState === 'paused') a.play(); });
+      frozen = [];
+    }
+  };
+  on(doc, 'visibilitychange', updatePause);
+  if (live) releases.push(lifecycle.register({
+    pause() { requestedPause = true; updatePause(); },
+    resume() { requestedPause = false; updatePause(); },
+    getState: () => ({ paused }),
+  }));
+  releases.push(() => pauseGameAudio(false));
+  const intro = get('game-intro');
+  const introGo = get<HTMLButtonElement>('intro-go');
   worldUi.append(make('style','',`
     .item-menu{max-height:calc(100% - 8px);overflow:auto}
     .item-menu-sources:not(:empty){display:grid;gap:2px;border-top:1px solid #d8dccd;padding-top:4px}
@@ -234,22 +263,27 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   rotate!.querySelector('span')!.textContent='旋转建筑，或在村民菜单打开时附身，再按返回俯视';
   help.querySelector('.muted')!.textContent='右键门或床的任一部分可操作整座设施。沙盒保留无限材料与方块撤销。';
   let enterRequested = false, revealing = false;
-  let stopIntro: (() => void) | undefined = installOpeningMotion(get('intro-stage'), get('intro-grid'), get('intro-clouds'), get('intro-title'), introGo);
+  const opening = installOpeningMotion(get('intro-stage'), get('intro-grid'), get('intro-clouds'), get('intro-title'), introGo, () => paused);
   let stopReveal: (() => void) | undefined;
-  releases.push(() => { stopReveal?.(); stopIntro?.(); });
+  releases.push(() => { stopReveal?.(); opening.dispose(); });
   const enterWhenReady = () => {
+    if (introGo.disabled && (!port || (booted && !pendingLoadAt))) opening.activate();
+    if (live && booted && !pendingLoadAt && !reportedReady) {
+      reportedReady = true;
+      game.loaded();
+    }
     if (!enterRequested || revealing || intro.hidden || (port && (!booted || pendingLoadAt))) return;
     revealing = true;
     worldUi.hidden = false;
     worldUi.inert = true;
     const finish = () => {
-      stopIntro?.(); stopIntro = undefined; stopReveal = undefined;
+      opening.dispose(); stopReveal = undefined;
       intro.hidden = true;
       worldUi.inert = false;
       send('opening', { value: false });
     };
     if (win.matchMedia('(prefers-reduced-motion: reduce)').matches) finish();
-    else stopReveal = revealWorld(intro, introGo, win, finish);
+    else stopReveal = revealWorld(intro, introGo, win, finish, () => paused);
   };
   on(introGo, 'click', () => { enterRequested = true; enterWhenReady(); });
   const zoneMarquee=mountZoneMarquee(worldUi,send);
@@ -276,10 +310,17 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     releases.push(() => setAnimalCursor(null));
   }
   const colonyCommand = (command: ColonyCommand) => send('colony', { command });
-  const portrait = ui.resourceUrl('ui/guide-portrait.png');
+  const portrait = ui.resourceUrl('ui/guide-portrait.webp');
   if (!portrait.ok) { ui.dispose(); throw portrait.error; }
   const lessons=mountTutorial(worldUi,portrait.value,send);
-  const guideShop = createGuideShop(doc, portrait.value, itemIcon, ()=>renderPanel(true), colonyCommand);
+  const blacksmith = ui.resourceUrl('ui/blacksmith-portrait.webp');
+  if (!blacksmith.ok) { ui.dispose(); throw blacksmith.error; }
+  const chef = ui.resourceUrl('ui/chef-portrait.webp');
+  const tailor = ui.resourceUrl('ui/tailor-portrait.webp');
+  if (!chef.ok) { ui.dispose(); throw chef.error; }
+  if (!tailor.ok) { ui.dispose(); throw tailor.error; }
+  const guideShop = createGuideShop(doc, {guide:portrait.value, chef:chef.value, tailor:tailor.value, blacksmith:blacksmith.value},
+    itemIcon, ()=>renderPanel(true), colonyCommand);
   const updateMaterials = materialHud(worldUi, itemIcon, () => jumpTo('logs', '#material-details-title'));
   get('vital-gold').before(itemIcon('silver', 'coin-icon'));
   get('vital-gold').parentElement!.title = '银币';
@@ -530,7 +571,9 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     if(state?.camera?.mode==='god')hints.inspect='查看模式 · 按住左键抓起动物 · 右键打开操作';
     if (state?.selected === 10) hints['sandbox:build'] = '铺设道路 · 左键替换地表 · 路沿与台阶随连接自动更新';
     else if (state?.selected === 6) hints['sandbox:build'] = '砖墙 · 三格起宽、两格高自动排窗组 · 留空作入口 · 增删保留有效窗位';
-    const placementHint = mapToolSession?.menu === 'build' ? ' · Ctrl + 左键连续摆放' : '';
+    const placementHint = mapToolSession?.menu !== 'build' ? ''
+      : tool.startsWith('build:') && BUILDING_DEFS[tool.slice(6) as keyof typeof BUILDING_DEFS]?.category === 'core'
+        ? ' · 放置后返回建造' : ' · 可连续摆放';
     get('tool-hint').textContent = tool === 'level'
       ? `等高整地 · 标高 ${state?.terrain?.target ?? 6} · ${state?.terrain?.shape === 'rectangle' ? '左键拖框' : '左键拖涂'} · 松开提交 · Shift 取样`
       : tool.startsWith('herd:') ? '点击野外的牛、猪、羊或鸡，居民会将其领入选定的牧场' : tool.startsWith('build:') ? `建造 ${BUILDING_DEFS[tool.slice(6) as keyof typeof BUILDING_DEFS]?.name ?? ''} · 朝向 ${orientationText(state?.previewConnection?.rotation ?? state?.buildRotation)} · R 旋转${placementHint} · ${state?.buildHeight == null ? '取落点标高' : `地基标高 ${state.buildHeight}`}`
@@ -540,8 +583,9 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     const returnMenu = tool === 'inspect' ? null : mapToolSession?.menu;
     mapReturn.hidden = !returnMenu;
     if (returnMenu) {
-      if (returnMenu === 'plan') get('tool-hint').append(' · 右键或 Esc 返回规划面板');
-      mapReturn.textContent = '返回' + {build:'建造',plan:'规划',residents:'住户'}[returnMenu];
+      if (returnMenu === 'plan') get('tool-hint').append(' · 右键或 Esc 退出');
+      if (returnMenu === 'build') get('tool-hint').append(' · 右键或 Esc 返回建造');
+      mapReturn.textContent = {build:'返回建造',plan:'退出规划',residents:'返回住户'}[returnMenu];
     }
     syncTerrainControls();
   };
@@ -2030,14 +2074,19 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   }
 
   const requestSave = (intent: SaveIntent) => {
-    if (!booted || !state) return;
+    if (!booted || !state || pendingLoadAt) return;
+    if (intent !== 'export' && (scope === null || protectSave)) {
+      saySave(scope === null ? '未取得账号，本局仅临时游玩，请导出存档' : '读取失败，已保护原存档，请导出本局');
+      return;
+    }
     if (pendingSave) { if (intent !== 'auto') queuedSave = intent; return; }
     pendingSave = intent; savingStamp = latestStamp; savingSim = state.colony?.time ?? 0; lastSaveTime = Date.now(); send('save');
     if (intent !== 'auto') saySave(intent === 'export' ? '正在准备导出文件…' : '正在保存家园…');
   };
   const readSave = (manual: boolean) => {
-    try { return (manual ? win.localStorage.getItem(MANUAL_KEY) : null) ?? win.localStorage.getItem(SAVE_KEY) ?? win.localStorage.getItem(LEGACY_KEY); }
-    catch { saySave('浏览器不允许读取存档'); return null; }
+    if (scope === null) return null;
+    try { return (manual ? win.localStorage.getItem(MANUAL_KEY) : null) ?? win.localStorage.getItem(SAVE_KEY) ?? (scope === '' ? win.localStorage.getItem(LEGACY_KEY) : null); }
+    catch { protectSave = true; saySave('浏览器不允许读取存档'); return null; }
   };
   const requestLoad = (data: string, text: string) => { pendingLoadAt = Date.now(); send('load', { data }); saySave(text); };
   const loadSaved = () => { const data = readSave(true); if (data) requestLoad(data, '正在读取家园…'); else saySave('还没有本机存档'); };
@@ -2168,10 +2217,18 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       if (msg.ok) requestSave('auto');
       return;
     }
+    if (msg?.type === 'voxel:load-failed') {
+      pendingLoadAt = 0; protectSave = true;
+      saySave('读取失败，已保护原存档，请导出本局');
+      enterWhenReady();
+      return;
+    }
     if (msg?.type === 'voxel:loaded' && typeof msg.data === 'string') {
       pendingLoadAt = 0; lastSavedSim = 0; lastSavedStamp = ''; lastSaveTime = Date.now(); selectedResident = null; selectedBuilding = null; lastSelectedFromWorld = null; lastSelectedBuilding = null;
       get('import-panel').hidden = true; get<HTMLTextAreaElement>('import-json').value = '';
-      try { win.localStorage.setItem(SAVE_KEY, msg.data); saySave('家园已载入，自动存档已同步'); } catch { saySave('家园已载入，但本机存储不可用'); }
+      protectSave = false;
+      if (scope === null) saySave('本局仅临时游玩，请导出存档');
+      else try { win.localStorage.setItem(SAVE_KEY, msg.data); saySave('家园已载入，自动存档已同步'); } catch { saySave('家园已载入，但本机存储不可用'); }
       enterWhenReady();
       return;
     }
@@ -2201,6 +2258,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       const intent = pendingSave ?? 'auto', data = typeof msg.data === 'string' ? msg.data : JSON.stringify(msg.data);
       pendingSave = null;
       try {
+        if (scope === null || protectSave) throw new Error('Protected save');
         win.localStorage.setItem(SAVE_KEY, data); if (intent === 'manual') win.localStorage.setItem(MANUAL_KEY, data);
         lastSavedSim = savingSim; lastSavedStamp = savingStamp;
         if (intent === 'export') { download(data); saySave('已导出家园存档'); } else saySave(intent === 'manual' ? '手动存档已保存到本机' : '家园已自动保存');
@@ -2249,7 +2307,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       mapToolReturn = state.mapToolReturn ?? 0;
       const session = mapToolSession;
       mapToolSession = null;
-      if (session && !panel && viewMode === 'god' && !state.colony?.finale
+      if (session && session.menu !== 'plan' && !panel && viewMode === 'god' && !state.colony?.finale
           && get('settings').hidden && get('help').hidden && get('inspector').hidden) {
         openPanel(session.menu, false);
         get('panel-content').scrollTop = session.scrollTop;
@@ -2359,11 +2417,12 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
       booted = true; lastSavedStamp = latestStamp; lastSavedSim = c?.time ?? 0;
       markLoadTimeline('colony-hud-ready');
       send('setting', { key: 'sunShadows', value: sunShadows.value });
-      const data = readSave(false); if (data) requestLoad(data, '正在恢复上次的家园…');
+      const data = readSave(false); if (data !== null) requestLoad(data, '正在恢复上次的家园…');
+      else requestSave('auto');
     }
     enterWhenReady();
   };
-  if (port) { on(port, 'message', message); port.start?.(); send('opening', { value: true }); send('sync'); } else saySave('引擎通信不可用');
+  if (port) { on(port, 'message', message); port.start?.(); send('opening', { value: true }); send('sync'); } else { saySave('引擎通信不可用'); enterWhenReady(); }
 
   // 验收脚本要能在不开地图的情况下打开木箱面板（面板挂在 port 消息上，
   // 外部没法直接戳）。只暴露这一件事，不碰别的。
@@ -2502,6 +2561,7 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
   // 引擎的输入扫描会在 document 层拦掉 Escape（实测 document 捕获收不到，
   // 但手动 dispatch 到 shadow host 能收到），所以只能再往前站。
   const onKeydown = (event: KeyboardEvent) => {
+    if (paused) return;
     if (!cropPicker.open) { onEscape(event); return; }
     // Keep game shortcuts out of the engine while leaving native button activation intact.
     event.stopImmediatePropagation();
@@ -2631,9 +2691,11 @@ export async function createBuildUi(asset: UiAsset, host: GameHost): Promise<UiI
     // 选中态归引擎管，UI 只发指令——这样背包和快捷栏永远是同一份真相
     send('bagSelect', { index: next });
   }) as EventListener);
+  updatePause();
   const timer = win.setInterval(() => {
+    if (paused) return;
     if (!booted) { send('sync'); return; }
-    if (pendingLoadAt) { if (Date.now() - pendingLoadAt > 10000) { pendingLoadAt = 0; saySave('未收到载入确认，请查看底部提示'); enterWhenReady(); } else return; }
+    if (pendingLoadAt) { if (Date.now() - pendingLoadAt > 10000) { pendingLoadAt = 0; protectSave = true; saySave('载入超时，已保护原存档，请导出本局'); enterWhenReady(); } else return; }
     if (!intro.hidden) return;
     if (!state || pendingSave || Date.now() - lastSaveTime < 4000) return;
     const simElapsed = (state.colony?.time ?? 0) - lastSavedSim;

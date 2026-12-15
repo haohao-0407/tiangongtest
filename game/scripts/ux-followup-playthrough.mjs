@@ -83,11 +83,11 @@ export default async function verifyUxFollowup(play) {
     await page.mouse.up();
     const rejected = await wait(s=>/本次未提交/.test(s.status));
     assert.deepEqual(rejected.colony.zones,overview.colony.zones);
-    await expectText(control('map-tool-return'),/返回规划/);
+    await expectText(control('map-tool-return'),/退出规划/);
     await control('map-tool-return').click();
-    await expectPanel('plan');
-    await wait(s=>s.tool==='inspect' && s.planningGridVisible);
-    await control('tab-build').click();
+    await wait(s=>s.tool==='inspect' && !s.planningGridVisible);
+    assert.equal(await panel.isVisible(),false);
+    await openGameMenu(play,'build');
     await expectText(control('build-torch'),/格.*可先规划.*施工前等待材料/);
     assert.equal(await panel.locator('.selected-build,.building-controls,.building-tool-actions,.foundation-controls').count(),0);
     await capture('04-building-material-and-footprint');

@@ -1,22 +1,24 @@
 // Adapted from Antoine Wodniack's SCTA.astro (CC BY-NC 4.0).
 // See docs/third-party-ui.md for the pinned source and changes.
-import { CLOUD_CLUSTER } from '../colony/cloud-shape.ts';
+import { CLOUD_CLUSTER, INTRO_CLOUDS } from '../colony/cloud-shape.ts';
 
 type GridPoint = { x: number; y: number; vx: number; vy: number; wx: number; wy: number; dx: number; dy: number; dist: number };
 const SVG = 'http://www.w3.org/2000/svg';
 
 // Reveal the world from the center of GO, then cover the farthest corner.
-export function revealWorld(intro: HTMLElement, button: HTMLButtonElement, win: Window, finish: () => void) {
+export function revealWorld(intro: HTMLElement, button: HTMLButtonElement, win: Window, finish: () => void, paused: () => boolean) {
   const bounds = intro.getBoundingClientRect(), go = button.getBoundingClientRect();
   const x = go.left + go.width / 2 - bounds.left, y = go.top + go.height / 2 - bounds.top;
   const end = Math.hypot(Math.max(x, bounds.width - x), Math.max(y, bounds.height - y)) + 2;
   const duration = 780;
-  const start = win.performance.now();
+  let start = win.performance.now(), previous = start;
   let frame = 0;
   intro.dataset.revealing = 'true';
   // Make the mask coordinate origin match getBoundingClientRect, including the black frame.
   intro.style.maskOrigin = 'border-box';
   const tick = (now: number) => {
+    if (paused()) start += now - previous;
+    previous = now;
     const t = Math.min(1, Math.max(0, (now - start) / duration));
     if (t === 1) { finish(); return; }
     const radius = t * t * (3 - 2 * t) * end;
@@ -27,7 +29,7 @@ export function revealWorld(intro: HTMLElement, button: HTMLButtonElement, win: 
   return () => { win.cancelAnimationFrame(frame); };
 }
 
-export function installOpeningMotion(stage: HTMLElement, grid: HTMLElement, cloudLayer: HTMLElement, title: HTMLElement, button: HTMLButtonElement) {
+export function installOpeningMotion(stage: HTMLElement, grid: HTMLElement, cloudLayer: HTMLElement, title: HTMLElement, button: HTMLButtonElement, paused: () => boolean) {
   const doc = stage.ownerDocument, win = doc.defaultView!;
   const svg = doc.createElementNS(SVG, 'svg');
   const path = doc.createElementNS(SVG, 'path');
@@ -35,12 +37,9 @@ export function installOpeningMotion(stage: HTMLElement, grid: HTMLElement, clou
   svg.append(path); grid.append(svg);
 
   const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
-  const cloudStart = win.performance.now();
+
   // height, width fraction, opacity, phase and loop time. Larger clouds drift faster.
-  const clouds = ([
-    [12, .13, .68, .21, 68], [24, .21, .93, .70, 38], [44, .16, .82, .20, 50],
-    [57, .12, .67, .82, 63], [73, .23, .92, .39, 40], [87, .16, .76, .71, 56],
-  ] as const).map(([y, size, opacity, phase, seconds]) => {
+  const clouds = INTRO_CLOUDS.map(([y, size, opacity, phase, seconds]) => {
     const cloud = doc.createElementNS(SVG, 'svg');
     cloud.setAttribute('class', 'intro-cloud'); cloud.setAttribute('viewBox', '0 0 120 64');
     cloud.style.top = y + '%'; cloud.style.opacity = String(opacity);
@@ -57,7 +56,7 @@ export function installOpeningMotion(stage: HTMLElement, grid: HTMLElement, clou
     return { cloud, size, phase, seconds, width: 0 };
   });
   const moveClouds = (width: number, now: number) => {
-    const elapsed = reduced.matches ? 0 : (now - cloudStart) / 1000;
+    const elapsed = reduced.matches ? 0 : now / 1000;
     for (const c of clouds) {
       const progress = (c.phase + elapsed / c.seconds) % 1;
       const x = progress * (width + c.width * 2) - c.width;
@@ -73,7 +72,7 @@ export function installOpeningMotion(stage: HTMLElement, grid: HTMLElement, clou
   const animateGlyphs = () => {
     for (const animation of animations) animation.cancel();
     animations = [];
-    if (reduced.matches) return;
+    if (reduced.matches || button.disabled) return;
     animations.push(goText.animate([
       { transform: 'scale(.68, .91)', easing: 'ease-in' },
       { transform: 'scale(.78, 1.05)', offset: .79, easing: 'ease-out' },
@@ -82,11 +81,6 @@ export function installOpeningMotion(stage: HTMLElement, grid: HTMLElement, clou
     ], { duration: 3350, iterations: Infinity }));
     glyphs.forEach((glyph, i) => {
       const sign = i === 0 ? -1 : 1, delay = 120 + i * 105;
-      animations.push(glyph.animate([
-        { transform: 'translateY(22px) scale(.91)', opacity: 0 },
-        { transform: 'translateY(-5px) scale(1.025)', opacity: 1, offset: .76 },
-        { transform: 'translateY(0) scale(1)', opacity: 1 },
-      ], { duration: 640, delay, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' }));
       animations.push(glyph.animate([
         { transform: 'translateY(0)' }, { transform: 'translateY(' + sign * 5 + 'px)' },
         { transform: 'translateY(0)' }, { transform: 'translateY(' + -sign * 5 + 'px)' }, { transform: 'translateY(0)' },
@@ -147,7 +141,7 @@ export function installOpeningMotion(stage: HTMLElement, grid: HTMLElement, clou
     revealCircle(active);
     nextPulse = win.performance.now() + (active ? 420 : 1650);
   };
-  const onEnter = () => { hover = true; setCTA(); };
+  const onEnter = () => { if (button.disabled) return; hover = true; setCTA(); };
   const onLeave = () => { hover = false; setCTA(); };
   const onFocus = () => { focus = button.matches(':focus-visible'); setCTA(); };
   const onBlur = () => { focus = false; setCTA(); };
@@ -155,7 +149,7 @@ export function installOpeningMotion(stage: HTMLElement, grid: HTMLElement, clou
   const tick = (now: number) => {
     const delta = last ? Math.min(2, (now - last) / (1000 / 60)) : 1;
     last = now;
-    if (width && height && !reduced.matches) {
+    if (!paused() && width && height && !reduced.matches) {
       moveClouds(width, now);
       const active = hover || focus;
       mix += (Number(active) - mix) * Math.min(.25, .052 * delta);
@@ -192,14 +186,19 @@ export function installOpeningMotion(stage: HTMLElement, grid: HTMLElement, clou
   button.addEventListener('pointerleave', onLeave);
   button.addEventListener('focus', onFocus);
   button.addEventListener('blur', onBlur);
-  setSize(); animateGlyphs();
+  setSize();
+  const activate = () => {
+    button.disabled = false;
+    goText.textContent = 'GO';
+    animateGlyphs();
+  };
   frame = win.requestAnimationFrame(tick);
-  return () => {
+  return { activate, dispose() {
     win.cancelAnimationFrame(frame); resize.disconnect(); svg.remove();
     cloudLayer.replaceChildren();
     for (const animation of animations) animation.cancel();
     reduced.removeEventListener('change', preferenceChanged);
     button.removeEventListener('pointerenter', onEnter); button.removeEventListener('pointerleave', onLeave);
     button.removeEventListener('focus', onFocus); button.removeEventListener('blur', onBlur);
-  };
+  } };
 }
